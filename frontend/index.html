@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6f8fb" />
+    <script>
+      (() => {
+        const defaults = { enabled: false, darkStart: "19:00", darkEnd: "07:00", timeZone: "Asia/Shanghai" };
+        const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+        let mode = "auto";
+        let schedule = { ...defaults };
+        try {
+          const activeUser = (localStorage.getItem("ma_light_app_active_user") || "anonymous").trim().toLowerCase();
+          const storedMode = localStorage.getItem(`ma_light_app_theme_mode:${activeUser}`);
+          mode = ["auto", "light", "dark"].includes(storedMode) ? storedMode : "auto";
+
+          const storedSchedule = JSON.parse(localStorage.getItem("ma_light_app_theme_schedule") || "null");
+          if (storedSchedule && typeof storedSchedule === "object") {
+            schedule = {
+              enabled: storedSchedule.enabled === true,
+              darkStart: timePattern.test(storedSchedule.darkStart) ? storedSchedule.darkStart : defaults.darkStart,
+              darkEnd: timePattern.test(storedSchedule.darkEnd) ? storedSchedule.darkEnd : defaults.darkEnd,
+              timeZone: defaults.timeZone
+            };
+            if (schedule.darkStart === schedule.darkEnd) schedule = { ...defaults };
+          }
+        } catch {}
+
+        let dark = mode === "dark";
+        if (mode === "auto" && schedule.enabled) {
+          let now;
+          try {
+            const parts = new Intl.DateTimeFormat("en-GB", {
+              timeZone: defaults.timeZone,
+              hour: "2-digit",
+              minute: "2-digit",
+              hourCycle: "h23"
+            }).formatToParts(new Date());
+            now = Number(parts.find((part) => part.type === "hour")?.value) * 60
+              + Number(parts.find((part) => part.type === "minute")?.value);
+            if (!Number.isFinite(now)) throw new Error("Unsupported time format");
+          } catch {
+            const date = new Date();
+            now = date.getHours() * 60 + date.getMinutes();
+          }
+          const toMinutes = (value) => {
+            const [hour, minute] = value.split(":").map(Number);
+            return hour * 60 + minute;
+          };
+          const start = toMinutes(schedule.darkStart);
+          const end = toMinutes(schedule.darkEnd);
+          dark = start < end ? now >= start && now < end : now >= start || now < end;
+        }
+
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.dataset.theme = dark ? "maDark" : "maLight";
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#020617" : "#f6f8fb");
+      })();
+    </script>
+    <title>Ma's妙妙屋</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="妙妙屋" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

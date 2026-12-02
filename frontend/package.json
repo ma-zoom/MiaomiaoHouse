@@ -1,0 +1,43 @@
+{
+  "name": "@ma-light-app/frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test:router": "node --test tests/navigationPolicy.test.js tests/shellNavigation.test.js tests/homeScreenStart.test.js && vitest run --config vitest.router.config.js"
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.17.0",
+    "@paper-design/shaders": "^0.0.82",
+    "@prettier/plugin-xml": "^3.4.2",
+    "@tiptap/core": "3.31.3",
+    "@tiptap/extension-text-style": "3.31.3",
+    "@tiptap/pm": "3.31.3",
+    "@tiptap/starter-kit": "3.31.3",
+    "@tiptap/vue-3": "3.31.3",
+    "@univerjs/preset-sheets-core": "0.25.1",
+    "@univerjs/presets": "0.25.1",
+    "diff": "9.0.0",
+    "jsonc-parser": "3.3.1",
+    "markdown-it": "^14.3.0",
+    "prettier": "^3.8.4",
+    "prettier-plugin-java": "^2.9.7",
+    "sql-formatter": "^15.8.1",
+    "three": "^0.184.0",
+    "vue": "^3.5.13",
+    "vue-router": "4.6.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "autoprefixer": "^10.4.20",
+    "daisyui": "^4.12.22",
+    "jsdom": "29.1.1",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "vite": "^6.4.3",
+    "vitest": "4.1.8"
+  }
+}

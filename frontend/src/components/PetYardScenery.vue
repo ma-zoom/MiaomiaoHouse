@@ -1,0 +1,50 @@
+<script setup>
+import {computed} from "vue";
+import PetPavilionDrawing from "./PetPavilionDrawing.vue";
+import {petYardSceneryLayout,PET_SCENERY_PALETTES} from "../utils/petYardScenery.js";
+const props=defineProps({width:Number,height:Number,horizon:Number,dark:Boolean,petCount:{type:Number,default:0},selectedName:String,canInteract:Boolean,dropTarget:{type:Object,default:null},activity:Object,activities:{type:Array,default:()=>[]},occupancy:{type:Object,default:()=>({})},activityPoints:{type:Array,default:()=>[]},activityPoint:Object,weatherWet:Boolean,weatherSevere:Boolean,shelters:{type:Array,default:()=>[]}});
+const emit=defineEmits(["activity","finish"]);
+const activeKind=computed(()=>props.activity?.activity&&["entering","arrived","acting"].includes(props.activity.phase)?props.activity.action:"");
+const allActivities=computed(()=>props.activities.length?props.activities:props.activity?[props.activity]:[]);
+const resting=computed(()=>allActivities.value.some(m=>m.action==="pavilion"&&["entering","arrived","acting"].includes(m.phase))||props.shelters.length>0);
+const frontZ=computed(()=>Math.max(0,...props.shelters.map(s=>s.point.y),...props.activityPoints.filter(Boolean).map(p=>p.y),...(activeKind.value==="pavilion"?[props.activityPoint?.y||0]:[]))+11);
+const placeAvailable=kind=>props.canInteract&&!(kind!=="pavilion"&&props.weatherWet)&&(props.occupancy[kind]?.length||0)<3;
+const playing=computed(()=>allActivities.value.some(m=>m.action==="splash"&&m.phase==="acting"));
+const canFinish=kind=>props.activity?.activity&&props.activity.action===kind&&props.activity.phase==="acting";
+const controlLabel=kind=>canFinish(kind)?"结束"+props.selectedName+"的"+(kind==="splash"?"戏水":kind==="bench"?"长凳休息":"小憩"):"让"+(props.selectedName||"所选伙伴")+(kind==="splash"?"去水池戏水":kind==="bench"?"去长凳休息":props.weatherWet?(props.weatherSevere?"回屋避雨雪":"去亭下避雨"):"去凉亭歇息");
+function usePlace(kind){if(canFinish(kind))emit("finish");else if(placeAvailable(kind))emit("activity",kind);}
+const scenery=computed(()=>petYardSceneryLayout(props.width,props.height,props.horizon));
+const palette=computed(()=>PET_SCENERY_PALETTES[props.dark?"night":"day"]);
+const colors=computed(()=>Object.fromEntries(Object.entries(palette.value).map(([key,value])=>["--scenery-"+key,value])));
+const boxStyle=box=>({left:box.x+"px",top:box.y+"px",width:box.width+"px",height:box.height+"px"});
+</script>
+<template>
+ <div class="yard-scenery" :class="{'is-night':dark,'is-crowded':petCount>18,'is-playing':playing,'is-raining':weatherWet}" :style="colors" role="group" aria-label="院子活动区">
+  <svg v-for="(step,index) in scenery.steps" :key="'step'+index" class="scenery-stone" :style="boxStyle(step)" viewBox="0 0 20 12" shape-rendering="crispEdges"><path fill="var(--scenery-shadow)" d="M2 4h16v7H2z"/><path fill="var(--scenery-stone)" d="M4 1h12v2h3v6H2V3h2z"/><path fill="var(--scenery-stoneLight)" d="M4 2h11v2H4z"/></svg>
+  <PetPavilionDrawing class="scenery-pavilion" :style="boxStyle(scenery.pavilion)" :hide-front="resting" />
+  <PetPavilionDrawing v-if="resting" class="scenery-pavilion-front" :style="{...boxStyle(scenery.pavilion),zIndex:Math.round(frontZ)}" front-only :resting="activeKind==='pavilion' && activity?.phase==='acting'" :sheltering="shelters.length>0" />
+  <button v-for="place in ['splash','pavilion','bench']" :key="place" class="scenery-place-control" :class="['control-'+place,{'is-drop-target':dropTarget?.kind===place,'is-drop-blocked':dropTarget?.kind===place && !dropTarget.allowed}]" :style="boxStyle(place==='splash'?scenery.pond:place==='bench'?scenery.bench:scenery.pavilion)" type="button" :disabled="!placeAvailable(place)&&!canFinish(place)" :aria-label="controlLabel(place)" :title="controlLabel(place)" @click="usePlace(place)"><span class="scenery-capacity" :aria-label="(occupancy[place]?.length||0)+'位伙伴，最多3位'">{{ occupancy[place]?.length||0 }}/3</span></button>
+  <svg class="scenery-pond" :style="boxStyle(scenery.pond)" viewBox="0 0 140 92" shape-rendering="crispEdges">
+   <path fill="var(--scenery-shadow)" d="M16 24h110v51h-12v11H28V77H12V36h4z"/>
+   <path fill="var(--scenery-stoneShade)" d="M26 7h80v7h16v10h10v14h6v25h-10v12h-18v9H30v-6H14V66H4V37h5V23h17z"/>
+   <path fill="var(--scenery-stone)" d="M28 10h76v7h16v10h10v33h-10v13H99v7H32v-7H16V61H8V39h6V26h14z"/>
+   <path fill="var(--scenery-waterDeep)" d="M32 17h68v7h17v12h9v22h-12v12H96v6H36v-7H21V55H14V38h9V27h9z"/><path fill="var(--scenery-water)" d="M35 21h62v6h16v12h8v17h-11v10H93v6H39v-7H25V52H19V40h9V30h7z"/>
+   <path class="pond-shimmer" fill="var(--scenery-waterLight)" d="M42 28h21v2H42zM26 48h16v2H26zM78 49h18v2H78zM67 63h19v2H67z"/>
+   <path fill="var(--scenery-stoneLight)" d="M30 10h17v4H30zM68 10h17v4H68zM106 19h12v4h-12zM125 39h6v14h-6zM100 74h12v4h-12zM49 75h18v4H49zM9 43h5v14H9z"/>
+   <g transform="translate(61 40) rotate(-15)"><g class="pond-koi first"><path fill="var(--scenery-koi)" d="M-9-3h15v2h3v4H6v2H-9V2h-4v-6h4z"/><path fill="var(--scenery-koiWhite)" d="M-4-3h4v8h-4zM5-1h3v3H5z"/><path fill="var(--scenery-timberShade)" d="M5 0h1v1H5z"/></g></g>
+   <g transform="translate(88 58) rotate(165)"><g class="pond-koi second"><path fill="var(--scenery-koiWhite)" d="M-8-3H5v2h3v4H5v2H-8V2h-4v-6h4z"/><path fill="var(--scenery-koi)" d="M-3-3h4v8h-4zM4-1h3v3H4z"/><path fill="var(--scenery-timberShade)" d="M4 0h1v1H4z"/></g></g>
+   <path fill="var(--scenery-leaf)" d="M89 29h16v4h5v9H91v-5h-4v-5h2zM38 55h12v3h4v8H38v-4h-3v-4h3z"/><path fill="var(--scenery-leafLight)" d="M92 31h10v2H92zM39 57h9v2h-9z"/><path fill="var(--scenery-blossom)" d="M96 25h5v4h4v4H93v-4h3z"/><path fill="var(--scenery-koiWhite)" d="M97 28h4v3h-4z"/>
+   <g class="pond-bridge"><path fill="var(--scenery-timberShade)" d="M5 34h40v28H5z"/><path fill="var(--scenery-timberLight)" d="M7 40h36v15H7z"/><path fill="var(--scenery-timber)" d="M13 40h2v15h-2zM22 40h2v15h-2zM31 40h2v15h-2zM5 32h4v29H5zM41 32h4v29h-4zM5 34h40v4H5zM5 56h40v4H5z"/></g>
+   <path fill="var(--scenery-leaf)" d="M130 49h2v24h-2zM135 56h2v17h-2zM126 59h2v14h-2zM123 53h3v8h-3z"/>
+   <path fill="var(--scenery-stoneLight)" d="M114 15h15v8h-15z"/><path fill="var(--scenery-leafLight)" d="M117 13h10v8h-10zM117 10h3v4h-3zM124 10h3v4h-3z"/><path fill="var(--scenery-timberShade)" d="M118 11h1v2h-1zM125 11h1v2h-1zM120 17h4v1h-4z"/>
+  </svg>
+  <svg v-if="weatherWet" class="scenery-rain-ripples" :style="boxStyle(scenery.pond)" viewBox="0 0 140 92" aria-hidden="true"><ellipse v-for="i in 3" :key="i" class="rain-ripple" :cx="45+i*17" :cy="26+i*11" rx="7" ry="2" fill="none" stroke="var(--scenery-waterLight)" :style="{animationDelay:(i*-.4)+'s'}"/></svg>
+  <svg v-if="scenery.bench" class="scenery-bench" :style="boxStyle(scenery.bench)" viewBox="0 0 110 54" shape-rendering="crispEdges"><path fill="var(--scenery-shadow)" d="M7 39h96v10H7z"/><path fill="var(--scenery-stoneShade)" d="M18 29h13v16H18zM79 29h13v16H79z"/><path fill="var(--scenery-stone)" d="M8 18h94v14H8zM16 7h78v9H16zM19 12h6v11h-6zM85 12h6v11h-6z"/><path fill="var(--scenery-stoneLight)" d="M8 18h94v4H8zM16 7h78v3H16z"/><path fill="var(--scenery-leaf)" d="M2 30h8v15H2zM100 30h8v15h-8z"/><path fill="var(--scenery-blossom)" d="M0 27h6v6H0zM104 27h6v6h-6z"/></svg>
+  <svg v-for="(grass,index) in scenery.grass" :key="'grass'+index" class="scenery-grass" :style="boxStyle(grass)" viewBox="0 0 16 12" shape-rendering="crispEdges"><path fill="var(--scenery-leaf)" d="M7 2h2v9H7zM2 5h2v6H2zM12 4h2v7h-2z"/><path fill="var(--scenery-leafLight)" d="M5 7h2v4H5zM10 8h2v3h-2z"/></svg>
+ </div>
+</template>
+<style scoped>
+.yard-scenery{position:absolute;inset:0;overflow:visible;pointer-events:none}.yard-scenery *{pointer-events:none}.yard-scenery>svg{position:absolute;display:block;overflow:visible}.scenery-stone,.scenery-grass{opacity:.75}.scenery-pavilion,.scenery-pond,.scenery-bench{opacity:.96}.pond-shimmer{animation:pond-shimmer 5s ease-in-out infinite}.pond-koi{animation:koi-drift 7s ease-in-out infinite}.pond-koi.second{animation-delay:-3.5s}.pavilion-chime{transform-origin:60px 45px;animation:chime-sway 4s ease-in-out infinite}.is-night .pavilion-lantern{filter:drop-shadow(0 0 3px var(--scenery-lampGlow))}.is-night .pond-shimmer{opacity:.55}@keyframes pond-shimmer{50%{opacity:.35}}@keyframes koi-drift{50%{transform:translate(3px,1px)}}@keyframes chime-sway{25%{transform:rotate(-4deg)}75%{transform:rotate(4deg)}}@media(prefers-reduced-motion:reduce){.pond-shimmer,.pond-koi,.pavilion-chime{animation:none}}
+.scenery-place-control{position:absolute;z-index:2;border:0;background:transparent;cursor:pointer;pointer-events:auto!important;border-radius:25%;padding:0}.scenery-capacity{position:absolute;right:0;bottom:-12px;min-width:27px;padding:1px 4px;border:1px solid var(--pet-line);border-radius:6px;background:var(--pet-panel);color:var(--pet-muted);font:10px/1.4 sans-serif;pointer-events:none}.scenery-place-control:disabled{pointer-events:none!important}.scenery-place-control.is-drop-target{outline:3px dashed var(--pet-accent);outline-offset:4px;background:#ac83c224;box-shadow:0 0 0 5px #ffffff30}.scenery-place-control.is-drop-target.is-drop-blocked{outline-color:var(--pet-warn);background:#c88a5926}.scenery-place-control:focus-visible{outline:3px solid var(--pet-accent);outline-offset:3px}.scenery-place-control:not(:disabled):hover{background:#ffffff0d}.is-playing .pond-shimmer{animation-duration:.6s}.is-playing .pond-koi{animation:koi-dart .7s ease-in-out infinite alternate}.is-playing .pond-koi.second{animation-delay:-.35s}.pavilion-dozing{animation:pavilion-doze 2s ease-in-out infinite}@keyframes koi-dart{to{transform:translate(10px,-3px) rotate(12deg)}}@keyframes pavilion-doze{50%{opacity:.4;transform:translateY(-3px)}}@media(prefers-reduced-motion:reduce){.is-playing .pond-koi,.pavilion-dozing{animation:none}}
+.is-raining .pond-shimmer{animation-duration:1.5s}.rain-ripple{transform-box:fill-box;transform-origin:center;animation:rain-ripple 1.6s ease-out infinite}@keyframes rain-ripple{from{opacity:.8;transform:scale(.4)}to{opacity:0;transform:scale(1.6)}}@media(prefers-reduced-motion:reduce){.rain-ripple{animation:none}}
+</style>
