@@ -1,0 +1,12 @@
+import {describe,it,expect} from "vitest";
+import {PET_EASTER_EGGS,petGardenSize,petGardenEffects} from "./petEasterEggs.js";
+const types=["star-sprout","moss-turtle","cloud-puff","ember-fox"];
+const pets=n=>Array.from({length:n},(_,i)=>({id:`pet-${i}`,species:types[i%4],stage:"adult",sick:false,affinity:0}));
+describe("pet garden Easter eggs are purely derived",()=>{
+  it("documents exactly eight unique eggs",()=>{expect(PET_EASTER_EGGS).toHaveLength(8);expect(new Set(PET_EASTER_EGGS.map(e=>e.id)).size).toBe(8);});
+  it.each([0,1,4,8,31,100])("renders one flower per companion including eggs (%s)",count=>{const all=pets(count);if(all[0])all[0].stage="egg";const before=structuredClone(all),result=petGardenEffects(all,true,280);expect(result.flowers).toHaveLength(count);expect(new Set(result.flowers.map(f=>f.id)).size).toBe(count);expect(all).toEqual(before);for(const f of result.flowers){expect(f.x).toBeGreaterThanOrEqual(0);expect(f.x+8).toBeLessThanOrEqual(result.width);expect(f.y+17).toBeLessThanOrEqual(result.height);}});
+  it("uses four flower colors and lights a rainbow only with all species",()=>{expect(new Set(petGardenEffects(pets(4)).flowers.map(f=>f.color)).size).toBe(4);expect(petGardenEffects(pets(3)).rainbow).toBe(false);expect(petGardenEffects(pets(4)).rainbow).toBe(true);expect(petGardenEffects([{id:'old'}]).flowers[0].color).toBe(petGardenEffects(pets(1)).flowers[0].color);});
+  it("caps butterflies, night stars and affection fireflies",()=>{const all=pets(100).map(p=>({...p,affinity:70}));expect(petGardenEffects(all,true)).toMatchObject({butterflies:3,stars:12,fireflies:8});expect(petGardenEffects(all,false).stars).toBe(0);expect(petGardenEffects(pets(4)).butterflies).toBe(0);expect(petGardenEffects(pets(5)).butterflies).toBe(1);});
+  it("does not claim empty-house health and lights the egg window truthfully",()=>{expect(petGardenEffects([])).toMatchObject({healthyHearts:false,eggLamp:false,stars:0});const all=pets(2);all[0].stage="egg";expect(petGardenEffects(all).eggLamp).toBe(true);expect(petGardenEffects(all).healthyHearts).toBe(true);all[1].sick=true;expect(petGardenEffects(all).healthyHearts).toBe(false);});
+  it("packs additional flowers into the same-width corner garden",()=>{expect(petGardenSize(100,280).width).toBe(petGardenSize(1,280).width);expect(petGardenSize(100,280).rows).toBeGreaterThan(petGardenSize(1,280).rows);expect(petGardenSize(0).height).toBe(0);});
+});

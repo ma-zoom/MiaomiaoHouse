@@ -1,0 +1,9 @@
+{
+  "id": "yier-bubu",
+  "displayName": "Yier & Bubu",
+  "description": "A tiny couple pet: Yier the warm brown bear and Bubu the white panda-bear doing sweet little paired actions together.",
+  "spritesheetPath": "spritesheet.webp",
+  "kind": "animal",
+  "source": "codex-pets.net",
+  "sourceId": "dudu-bubu"
+}

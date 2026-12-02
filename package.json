@@ -1,0 +1,21 @@
+{
+  "name": "ma-light-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ma's妙妙屋 - Vue3 + Express + MySQL8 轻量项目",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -n backend,frontend -c cyan,green \"npm --workspace backend run dev\" \"wait-on -t 60000 http://127.0.0.1:8889/api/health && npm --workspace frontend run dev\"",
+    "dev:backend": "npm --workspace backend run dev",
+    "dev:frontend": "npm --workspace frontend run dev",
+    "test": "npm --workspace backend test",
+    "build": "npm --workspace frontend run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "wait-on": "^8.0.3"
+  }
+}
