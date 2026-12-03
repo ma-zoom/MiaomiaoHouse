@@ -380,14 +380,165 @@ html.dark .todo-mobile-more-menu {
   padding: 0 16px 16px 0 !important;
 }
 
-.todo-page.todo-modern .todo-desktop-calendar {
-  align-self: flex-start !important;
+.todo-page.todo-modern .todo-desktop-side {
+  display: flex;
+  flex: 0 0 var(--todo-left-width);
+  flex-direction: column;
+  align-self: stretch;
+  width: var(--todo-left-width);
+  min-height: 0;
   margin-left: 16px;
+  gap: 12px;
+}
+
+.todo-page.todo-modern .todo-desktop-calendar {
+  align-self: stretch !important;
+  flex: 0 0 auto;
+  width: auto;
+  margin-left: 0;
   padding: 16px 16px 14px !important;
   border: 0 !important;
   border-radius: 16px !important;
   background: var(--td-surface) !important;
   box-shadow: var(--td-shadow) !important;
+}
+
+.todo-page.todo-modern .todo-side-insight {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.todo-page.todo-modern .todo-side-card {
+  flex: 0 0 auto;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--td-surface);
+  box-shadow: var(--td-shadow);
+}
+
+.todo-page.todo-modern .todo-side-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.todo-page.todo-modern .todo-side-card-head h3 {
+  margin: 0;
+  color: var(--td-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.todo-page.todo-modern .todo-side-card-head span {
+  color: var(--td-text-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.todo-page.todo-modern .todo-side-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  color: var(--td-text-2);
+  font-size: 13px;
+}
+
+.todo-page.todo-modern .todo-side-stat strong {
+  color: var(--td-accent);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.todo-page.todo-modern .todo-side-progress {
+  height: 6px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--td-accent-soft);
+}
+
+.todo-page.todo-modern .todo-side-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--td-accent);
+}
+
+.todo-page.todo-modern .todo-side-note,
+.todo-page.todo-modern .todo-side-empty {
+  margin: 10px 0 0;
+  color: var(--td-text-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.todo-page.todo-modern .todo-side-reminders {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.todo-page.todo-modern .todo-side-reminders ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.todo-page.todo-modern .todo-side-reminders li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.todo-page.todo-modern .todo-side-remind-time {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 8px;
+  background: var(--td-accent-soft);
+  color: var(--td-accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.todo-page.todo-modern .todo-side-remind-time.is-sent {
+  background: var(--td-raised);
+  color: var(--td-text-2);
+  font-weight: 400;
+}
+
+.todo-page.todo-modern .todo-side-remind-text {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--td-text);
+  font-size: 13px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-page.todo-modern .todo-side-remind-text.is-done {
+  color: var(--td-text-3);
+  text-decoration: line-through;
+}
+
+.todo-page.todo-modern .todo-side-remind-state {
+  color: var(--td-text-3);
+  font-size: 12px;
 }
 
 .todo-page.todo-modern .todo-calendar-month {

@@ -1037,6 +1037,16 @@ const dayCompletionRate = computed(() => (
     : 0
 ));
 
+const selectedCarryoverCount = computed(() => (
+  selectedTodos.value.filter((todo) => carryoverDays(todo) > 0).length
+));
+
+const selectedReminders = computed(() => (
+  [...selectedTodos.value]
+    .filter((todo) => todo.remind_at)
+    .sort((a, b) => String(a.remind_at).localeCompare(String(b.remind_at)))
+));
+
 const selectedDateCompact = computed(() => {
   const date = parseDateKey(selectedDate.value);
   const weekLabel = ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
@@ -2378,7 +2388,8 @@ onUnmounted(() => {
 
       <!-- PC 端：可调宽月历侧栏 + 工作台 -->
       <div class="todo-desktop-layout todo-desktop-only hidden min-h-0 flex-1 px-5 pb-5 md:flex" :style="{ '--todo-left-width': `${leftWidth}px` }">
-      <aside class="todo-desktop-calendar w-[var(--todo-left-width)] shrink-0 self-start overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div class="todo-desktop-side">
+      <aside class="todo-desktop-calendar shrink-0 self-start overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <div class="todo-calendar-month">
         <div class="todo-calendar-month-nav">
           <span class="todo-calendar-month-title">{{ visibleMonthLabel }}</span>
@@ -2473,6 +2484,44 @@ onUnmounted(() => {
         </div>
       </div>
       </aside>
+      <section class="todo-side-insight" aria-label="当天概览">
+        <article class="todo-side-card">
+          <header class="todo-side-card-head">
+            <h3>当天概览</h3>
+            <span>{{ selectedDateCompact.date }}</span>
+          </header>
+          <p class="todo-side-stat">
+            <span>已完成 {{ dayStats.done }}/{{ dayStats.total }}</span>
+            <strong>{{ dayCompletionRate }}%</strong>
+          </p>
+          <div
+            class="todo-side-progress"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="dayCompletionRate"
+            :aria-label="`已完成 ${dayStats.done}/${dayStats.total}`"
+          >
+            <span :style="{ width: `${dayCompletionRate}%` }"></span>
+          </div>
+          <p v-if="selectedCarryoverCount" class="todo-side-note">顺延未完成 {{ selectedCarryoverCount }}</p>
+        </article>
+        <article class="todo-side-card todo-side-reminders">
+          <header class="todo-side-card-head">
+            <h3>当天提醒</h3>
+            <span>{{ selectedReminders.length }}</span>
+          </header>
+          <ul v-if="selectedReminders.length">
+            <li v-for="todo in selectedReminders" :key="todo.id">
+              <span class="todo-side-remind-time" :class="{ 'is-sent': todo.reminder_state === 'sent' }">{{ remindAtShort(todo.remind_at, todo.todo_date) }}</span>
+              <span class="todo-side-remind-text" :class="{ 'is-done': todo.completed }" :title="todo.content">{{ todo.content }}</span>
+              <span v-if="todo.reminder_state === 'sent'" class="todo-side-remind-state">已提醒</span>
+            </li>
+          </ul>
+          <p v-else class="todo-side-empty">当天没有提醒</p>
+        </article>
+      </section>
+      </div>
 
       <!-- 左右分栏拖拽条（仅 PC 端显示） -->
       <div
