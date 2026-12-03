@@ -1318,6 +1318,12 @@ function reminderTimeMinFor(dateKey) {
   return `${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
+function formatScheduleDate(value) {
+  const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return "";
+  return `${match[1]}年${Number(match[2])}月${Number(match[3])}日`;
+}
+
 function remindAtShort(value, dateKey) {
   if (!value) return "";
   const match = String(value).match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
@@ -1741,7 +1747,7 @@ onUnmounted(() => {
           </span>
           <span
             v-if="workspaceLoadStatus === 'ready' && workspace.isShared"
-            class="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-1 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300"
+            class="todo-share-badge inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-1 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300"
           >
             <Users class="h-3 w-3" /> 共同待办 · {{ workspace.memberCount }}人
           </span>
@@ -1830,21 +1836,22 @@ onUnmounted(() => {
       >
         <span class="mobile-date-heading flex min-w-0 items-center gap-2">
           <span class="mobile-date-calendar-mark"><CalendarDays class="h-5 w-5" /></span>
-          <span class="min-w-0">
+          <span class="mobile-date-line min-w-0">
             <span class="mobile-date-year">{{ selectedDateCompact.year }}.</span>
             <span class="mobile-date-day">{{ selectedDateCompact.date }}</span>
+            <span class="mobile-date-weekday">{{ selectedDateCompact.weekday.replace('星期', '周') }}</span>
           </span>
           <ChevronUp v-if="monthExpanded" class="mobile-date-chevron h-3.5 w-3.5 shrink-0" />
           <ChevronDown v-else class="mobile-date-chevron h-3.5 w-3.5 shrink-0" />
         </span>
         <span class="mobile-date-summary mobile-date-summary-full">
-          {{ selectedDateCompact.weekday }} · {{ workspaceLoadStatus === "loading"
+          {{ workspaceLoadStatus === "loading"
             ? "状态加载中"
             : workspaceLoadStatus === "error"
               ? "共享状态未知"
               : workspace.isShared
                 ? `${workspace.memberCount}人共享`
-                : "个人" }} · {{ dayStats.done }}/{{ dayStats.total }}
+                : "个人" }} · 已完成 {{ dayStats.done }}/{{ dayStats.total }}
         </span>
         <span class="mobile-date-summary mobile-date-summary-compact" aria-hidden="true">
           {{ selectedDateCompact.weekday.replace('星期', '周') }} · {{ dayStats.done }}/{{ dayStats.total }}
@@ -2002,7 +2009,7 @@ onUnmounted(() => {
                 <span v-if="dayStats.total > 0 && dayStats.done === dayStats.total" class="absolute text-[8px] font-bold text-emerald-500">✓</span>
               </div>
               <span class="todo-mobile-board-ribbon">{{ selectedDate === today ? "今日四象限" : `${selectedDateCompact.date}四象限` }}</span>
-              <span class="todo-mobile-board-progress">完成 {{ dayStats.done }}/{{ dayStats.total }}</span>
+              <span class="todo-mobile-board-progress">{{ dayStats.done }}/{{ dayStats.total }}</span>
             </div>
             <button
               type="button"
@@ -2210,7 +2217,7 @@ onUnmounted(() => {
                 <span v-if="dayStats.total > 0 && dayStats.done === dayStats.total" class="absolute text-[8px] font-bold text-emerald-500">✓</span>
               </div>
               <span class="todo-mobile-board-ribbon">{{ selectedDate === today ? "今日待办清单" : `${selectedDateCompact.date}清单` }}</span>
-              <span class="todo-mobile-board-progress">完成 {{ dayStats.done }}/{{ dayStats.total }}</span>
+              <span class="todo-mobile-board-progress">{{ dayStats.done }}/{{ dayStats.total }}</span>
             </div>
             <button
               type="button"
@@ -2228,20 +2235,20 @@ onUnmounted(() => {
             <div
               v-for="quadrant in QUADRANTS"
               :key="quadrant.key"
-              class="rounded-xl border p-3 shadow-sm transition-shadow dark:border-slate-800"
-              :class="[quadrant.cardBorder, quadrant.cardBg]"
+              class="todo-q-card rounded-xl border p-3 shadow-sm transition-shadow dark:border-slate-800"
+              :class="[quadrant.cardBorder, quadrant.cardBg, `is-${quadrant.color}`]"
             >
-              <div class="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
+              <div class="todo-q-head flex items-center justify-between px-1 py-1">
                 <div class="flex items-center gap-1.5" :class="quadrant.titleText">
-                  <span class="flex h-6 w-6 items-center justify-center rounded-lg" :class="quadrant.chipBg">
+                  <span class="todo-q-icon flex h-6 w-6 items-center justify-center rounded-lg" :class="quadrant.chipBg">
                     <component :is="quadrant.icon" class="h-3.5 w-3.5" />
                   </span>
                   <h3 class="text-xs font-bold">{{ quadrant.title }}</h3>
-                  <span class="text-[11px] opacity-75 font-medium">{{ quadrantStats(quadrant.key).done }}/{{ quadrantStats(quadrant.key).total }}</span>
+                  <span class="todo-q-count">{{ quadrantStats(quadrant.key).total - quadrantStats(quadrant.key).done }}</span>
                 </div>
                 <button
                   type="button"
-                  class="rounded-lg p-1 transition-colors"
+                  class="todo-q-add rounded-lg p-1 transition-colors"
                   :class="[quadrant.titleText, quadrant.hover]"
                   :aria-label="`在${quadrant.title}中添加待办`"
                   @click="openCreate(quadrant.key)"
@@ -2317,7 +2324,7 @@ onUnmounted(() => {
                   >
                     <button
                       type="button"
-                      class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 transition-colors disabled:cursor-wait disabled:opacity-50"
+                      class="flex h-7 w-7 shrink-0 items-center justify-center todo-check rounded-full border-2 transition-colors disabled:cursor-wait disabled:opacity-50"
                       :disabled="isTodoMutating(todo.id)"
                       :class="todo.completed ? quadrant.checkComplete : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'"
                       :aria-label="todo.completed ? `标记${todo.content}为未完成` : `标记${todo.content}为已完成`"
@@ -2371,16 +2378,33 @@ onUnmounted(() => {
 
       <!-- PC 端：可调宽月历侧栏 + 工作台 -->
       <div class="todo-desktop-layout todo-desktop-only hidden min-h-0 flex-1 px-5 pb-5 md:flex" :style="{ '--todo-left-width': `${leftWidth}px` }">
-      <aside class="todo-desktop-calendar w-[var(--todo-left-width)] shrink-0 self-stretch overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-      <div class="todo-calendar-overview flex items-start justify-between gap-3">
-        <div class="min-w-0">
-          <p class="truncate text-sm font-bold text-slate-900 dark:text-white">{{ selectedDateLabel }}</p>
-          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ dayStats.total }} 项待办 · {{ dayStats.done }} 项完成</p>
+      <aside class="todo-desktop-calendar w-[var(--todo-left-width)] shrink-0 self-start overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div class="todo-calendar-month">
+        <div class="todo-calendar-month-nav">
+          <span class="todo-calendar-month-title">{{ visibleMonthLabel }}</span>
+          <div class="todo-calendar-month-arrows">
+            <button
+              type="button"
+              class="desktop-icon-button"
+              aria-label="上个月"
+              @click="shiftMonth(-1)"
+            >
+              <ChevronLeft class="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              class="desktop-icon-button"
+              aria-label="下个月"
+              @click="shiftMonth(1)"
+            >
+              <ChevronRight class="h-4 w-4" />
+            </button>
+          </div>
         </div>
-        <div class="flex shrink-0 items-center gap-1">
+        <div class="todo-calendar-tools">
           <button
             type="button"
-            class="todo-calendar-action flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-500 transition-colors hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-wait disabled:opacity-60 dark:text-slate-400 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
+            class="todo-calendar-action"
             :disabled="carryoverAction.loading"
             :aria-label="`顺延${previousDateLabel}未完成待办到当前日期`"
             :title="`顺延${previousDateLabel}未完成待办`"
@@ -2392,36 +2416,13 @@ onUnmounted(() => {
           </button>
           <button
             type="button"
-            class="todo-calendar-today inline-flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700 transition-colors hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900"
+            class="todo-calendar-today"
             aria-label="回到今天"
             title="回到今天"
             @click="goToday"
           >
             <CalendarCheck2 class="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-      <div class="todo-calendar-progress mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800" aria-hidden="true">
-        <div class="h-full rounded-full bg-indigo-500 transition-[width] duration-300" :style="{ width: `${dayCompletionRate}%` }"></div>
-      </div>
-      <div class="todo-calendar-month mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-        <div class="mb-1.5 flex items-center justify-between">
-          <button
-            type="button"
-            class="desktop-icon-button"
-            aria-label="上个月"
-            @click="shiftMonth(-1)"
-          >
-            <ChevronLeft class="h-4 w-4" />
-          </button>
-          <span class="text-sm font-bold text-slate-800 dark:text-slate-100">{{ visibleMonthLabel }}</span>
-          <button
-            type="button"
-            class="desktop-icon-button"
-            aria-label="下个月"
-            @click="shiftMonth(1)"
-          >
-            <ChevronRight class="h-4 w-4" />
+            <span>回到今天</span>
           </button>
         </div>
         <div class="calendar-weekdays">
@@ -2496,23 +2497,23 @@ onUnmounted(() => {
       <div
         v-for="quadrant in QUADRANTS"
         :key="quadrant.key"
-        class="todo-desktop-quadrant flex min-h-0 flex-col overflow-hidden rounded-2xl border p-4 shadow-sm transition-[box-shadow,border-color] duration-200 hover:shadow-md"
-        :class="[quadrant.cardBorder, quadrant.cardBg]"
+        class="todo-desktop-quadrant todo-q-card flex min-h-0 flex-col overflow-hidden rounded-2xl border p-4 shadow-sm transition-[box-shadow,border-color] duration-200 hover:shadow-md"
+        :class="[quadrant.cardBorder, quadrant.cardBg, `is-${quadrant.color}`]"
         @dragover.prevent
         @drop="onDrop(quadrant.key, $event)"
       >
-        <div class="flex min-h-10 items-center justify-between gap-3">
+        <div class="todo-q-head flex min-h-10 items-center justify-between gap-3">
           <div class="flex min-w-0 items-center gap-2.5" :class="quadrant.titleText">
-            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" :class="quadrant.chipBg"><component :is="quadrant.icon" class="h-4 w-4" /></span>
+            <span class="todo-q-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-lg" :class="quadrant.chipBg"><component :is="quadrant.icon" class="h-4 w-4" /></span>
             <h3 class="truncate text-sm font-bold">{{ quadrant.title }}</h3>
           </div>
           <div class="flex items-center gap-1">
-            <span class="rounded-lg px-2 py-1 text-[11px] font-bold tabular-nums" :class="[quadrant.chipBg, quadrant.chipText]">
-              {{ quadrantStats(quadrant.key).done }}/{{ quadrantStats(quadrant.key).total }}
+            <span class="todo-q-count tabular-nums">
+              {{ quadrantStats(quadrant.key).total - quadrantStats(quadrant.key).done }}
             </span>
             <button
               type="button"
-              class="flex h-9 w-9 items-center justify-center rounded-xl transition-colors"
+              class="todo-q-add flex h-9 w-9 items-center justify-center rounded-xl transition-colors"
               :class="[quadrant.titleText, quadrant.hover]"
               :aria-label="`在${quadrant.title}中添加待办`"
               @click="openCreate(quadrant.key)"
@@ -2523,7 +2524,7 @@ onUnmounted(() => {
         </div>
 
         <div
-          class="todo-scrollbar flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5"
+          class="todo-q-body todo-scrollbar flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-2.5 pb-2.5 pr-1"
         >
           <p v-if="!quadrantTodos(quadrant.key).length" class="todo-empty-hint">
             <span class="todo-empty-copy"><span v-for="(line, index) in quadrant.emptyHint.split(/[，,]/)" :key="index">{{ line }}</span></span>
@@ -2540,7 +2541,7 @@ onUnmounted(() => {
           >
             <button
               type="button"
-              class="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 transition-colors disabled:cursor-wait disabled:opacity-50"
+              class="flex h-6 w-6 shrink-0 items-center justify-center todo-check rounded-full border-2 transition-colors disabled:cursor-wait disabled:opacity-50"
               :disabled="isTodoMutating(todo.id)"
               :class="todo.completed ? quadrant.checkComplete : 'border-gray-300 dark:border-gray-600'"
               :aria-label="todo.completed ? `标记${todo.content}为未完成` : `标记${todo.content}为已完成`"
@@ -2565,7 +2566,7 @@ onUnmounted(() => {
               </span>
               <span v-if="carryoverDays(todo) > 0" class="mt-0.5 flex items-center gap-1">
                 <span
-                  class="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px]"
+                  class="todo-carryover-chip inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px]"
                   :class="[quadrant.badgeBg, quadrant.chipText]"
                 >
                   <Repeat class="h-2.5 w-2.5" /> 顺延{{ carryoverDays(todo) }}天
@@ -2604,20 +2605,20 @@ onUnmounted(() => {
       <div
         v-for="quadrant in QUADRANTS"
         :key="quadrant.key"
-        class="flex flex-col rounded-lg border p-3 shadow-sm transition-shadow hover:shadow dark:border-gray-700 md:flex-1"
-        :class="[quadrant.cardBorder, quadrant.cardBg]"
+        class="todo-q-card flex flex-col rounded-lg border p-3 shadow-sm transition-shadow hover:shadow dark:border-gray-700 md:flex-1"
+        :class="[quadrant.cardBorder, quadrant.cardBg, `is-${quadrant.color}`]"
         @dragover.prevent
         @drop="onDrop(quadrant.key, $event)"
       >
-        <div class="flex items-center justify-between">
+        <div class="todo-q-head flex items-center justify-between">
           <div class="flex items-center gap-1.5" :class="quadrant.titleText">
-            <component :is="quadrant.icon" class="h-3.5 w-3.5" />
+            <span class="todo-q-icon"><component :is="quadrant.icon" class="h-3.5 w-3.5" /></span>
             <h3 class="text-xs font-medium">{{ quadrant.title }}</h3>
-            <span class="text-[11px] text-gray-400">{{ quadrantStats(quadrant.key).done }}/{{ quadrantStats(quadrant.key).total }}</span>
+            <span class="todo-q-count">{{ quadrantStats(quadrant.key).total - quadrantStats(quadrant.key).done }}</span>
           </div>
           <button
             type="button"
-            class="rounded p-1 transition-colors"
+            class="todo-q-add rounded p-1 transition-colors"
             :class="[quadrant.titleText, quadrant.hover]"
             :aria-label="`在${quadrant.title}中添加待办`"
             @click="openCreate(quadrant.key)"
@@ -2626,7 +2627,7 @@ onUnmounted(() => {
           </button>
         </div>
         <div
-          class="flex flex-1 flex-col gap-1 overflow-y-auto"
+          class="todo-q-body flex flex-1 flex-col gap-1 overflow-y-auto px-2 pb-2"
         >
           <p v-if="!quadrantTodos(quadrant.key).length" class="todo-empty-hint">
             <span class="todo-empty-copy"><span v-for="(line, index) in quadrant.emptyHint.split(/[，,]/)" :key="index">{{ line }}</span></span>
@@ -2643,7 +2644,7 @@ onUnmounted(() => {
             <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="quadrant.dot"></span>
             <button
               type="button"
-              class="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 transition-colors disabled:cursor-wait disabled:opacity-50"
+              class="flex h-6 w-6 shrink-0 items-center justify-center todo-check rounded-full border-2 transition-colors disabled:cursor-wait disabled:opacity-50"
               :disabled="isTodoMutating(todo.id)"
               :class="todo.completed ? quadrant.checkComplete : 'border-gray-300 dark:border-gray-600'"
               :aria-label="todo.completed ? `标记${todo.content}为未完成` : `标记${todo.content}为已完成`"
@@ -2846,18 +2847,15 @@ onUnmounted(() => {
           <Repeat class="h-4 w-4 shrink-0" />
           <span>该待办已顺延 {{ editingCarryoverDays }} 天</span>
         </div>
-        <fieldset v-if="workMode === 'quadrant'" class="mt-4" :disabled="editing.saving">
+        <fieldset v-if="workMode === 'quadrant'" class="todo-quad-picks mt-4" :disabled="editing.saving">
           <legend class="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">所属象限</legend>
-          <button type="button" class="min-h-11 rounded-lg px-3 text-sm text-slate-600 dark:text-slate-200" :aria-pressed="editing.quadrant === null" @click="editing.quadrant = null">未分类</button>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="todo-quad-pick-row">
+            <button type="button" :aria-pressed="editing.quadrant === null" @click="editing.quadrant = null">未分类</button>
             <button
               v-for="quadrant in QUADRANTS"
               :key="quadrant.key"
               type="button"
-              class="flex min-h-11 items-center gap-2 rounded-xl border px-3 text-left text-xs font-semibold transition-colors"
-              :class="editing.quadrant === quadrant.key
-                ? [quadrant.cardBorder, quadrant.chipBg, quadrant.chipText]
-                : 'border-gray-200 text-gray-600 dark:border-gray-600 dark:text-gray-300'"
+              :aria-pressed="editing.quadrant === quadrant.key"
               @click="editing.quadrant = quadrant.key"
             >
               <component :is="quadrant.icon" class="h-4 w-4" />
@@ -2871,6 +2869,7 @@ onUnmounted(() => {
             <label class="todo-edit-schedule-field" for="todo-edit-date">
               <span>待办日期</span>
               <input id="todo-edit-date" v-model="editing.todoDate" type="date" required />
+              <span class="todo-native-face" aria-hidden="true">{{ formatScheduleDate(editing.todoDate) }}</span>
             </label>
             <label class="todo-edit-schedule-field" for="todo-edit-remind-time">
               <span>提醒时间 <small>可选</small></span>
@@ -2880,6 +2879,7 @@ onUnmounted(() => {
                 type="time"
                 :min="editingReminderTimeMin"
               />
+              <span class="todo-native-face" :class="{ 'is-placeholder': !editing.remindTime }" aria-hidden="true">{{ editing.remindTime || "未设置" }}</span>
             </label>
           </div>
           <div class="todo-edit-schedule-note">
@@ -2916,11 +2916,11 @@ onUnmounted(() => {
       aria-describedby="delete-todo-message"
       @click.self="handleConfirmResult(false)"
     >
-      <div class="todo-dialog-surface w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900">
-        <span class="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300"><Trash2 class="h-5 w-5" /></span>
+      <div class="todo-dialog-surface todo-confirm-card w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900">
+        <span class="todo-confirm-icon flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300"><Trash2 class="h-5 w-5" /></span>
         <h4 id="delete-todo-title" class="mt-4 text-lg font-bold text-slate-950 dark:text-white">{{ confirmModal.title }}</h4>
         <p id="delete-todo-message" class="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{{ confirmModal.message }}</p>
-        <div class="mt-5 grid grid-cols-2 gap-2">
+        <div class="todo-confirm-actions mt-5 grid grid-cols-2 gap-2">
           <button
             ref="confirmCancelRef"
             type="button"
@@ -2984,18 +2984,15 @@ onUnmounted(() => {
           @keydown.enter="saveQuickTodoOnEnter"
         />
         <p v-if="quickAdd.error" class="mt-2 text-xs font-semibold text-rose-600 dark:text-rose-300" role="alert">{{ quickAdd.error }}</p>
-        <fieldset v-if="workMode === 'quadrant'" class="mt-4" :disabled="quickAdd.saving">
+        <fieldset v-if="workMode === 'quadrant'" class="todo-quad-picks mt-4" :disabled="quickAdd.saving">
           <legend class="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">所属象限</legend>
-          <button type="button" class="min-h-11 rounded-lg px-3 text-sm text-slate-600 dark:text-slate-200" :aria-pressed="quickAdd.quadrant === null" @click="quickAdd.quadrant = null">未分类</button>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="todo-quad-pick-row">
+            <button type="button" :aria-pressed="quickAdd.quadrant === null" @click="quickAdd.quadrant = null">未分类</button>
             <button
               v-for="quadrant in QUADRANTS"
               :key="quadrant.key"
               type="button"
-              class="flex min-h-11 items-center gap-2 rounded-xl border px-3 text-left text-xs font-semibold transition-colors"
-              :class="quickAdd.quadrant === quadrant.key
-                ? [quadrant.cardBorder, quadrant.chipBg, quadrant.chipText]
-                : 'border-gray-200 text-gray-600 dark:border-gray-600 dark:text-gray-300'"
+              :aria-pressed="quickAdd.quadrant === quadrant.key"
               @click="quickAdd.quadrant = quadrant.key"
             >
               <component :is="quadrant.icon" class="h-4 w-4" />
@@ -3009,10 +3006,12 @@ onUnmounted(() => {
             <label class="todo-edit-schedule-field" for="todo-quick-date">
               <span>待办日期</span>
               <input id="todo-quick-date" v-model="quickAdd.todoDate" type="date" required />
+              <span class="todo-native-face" aria-hidden="true">{{ formatScheduleDate(quickAdd.todoDate) }}</span>
             </label>
             <label class="todo-edit-schedule-field" for="todo-quick-remind-time">
               <span>提醒时间 <small>可选</small></span>
               <input id="todo-quick-remind-time" v-model="quickAdd.remindTime" type="time" :min="quickAddReminderTimeMin" />
+              <span class="todo-native-face" :class="{ 'is-placeholder': !quickAdd.remindTime }" aria-hidden="true">{{ quickAdd.remindTime || "未设置" }}</span>
             </label>
           </div>
           <div class="todo-edit-schedule-note">
@@ -3159,13 +3158,13 @@ onUnmounted(() => {
   }
 
   .todo-mobile-header {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex !important;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    padding: 8px 10px 7px;
-    border-bottom: 1px solid var(--todo-mobile-border);
-    background: var(--todo-mobile-paper-bg);
+    padding: 8px 12px 4px;
+    border-bottom: 0;
+    background: transparent;
   }
 
   .todo-mobile {
@@ -3217,14 +3216,14 @@ onUnmounted(() => {
   }
 
   .todo-mobile-header {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex !important;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     padding-right: max(16px, env(safe-area-inset-right));
     padding-left: max(16px, env(safe-area-inset-left));
-    border-bottom: 1px solid var(--todo-mobile-border);
-    background: var(--todo-mobile-paper-bg);
+    border-bottom: 0;
+    background: transparent;
   }
 
   .todo-mobile {

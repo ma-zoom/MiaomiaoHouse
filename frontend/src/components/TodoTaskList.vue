@@ -75,8 +75,8 @@ const groups = computed(() => {
           <button type="button" class="task-list-content" :aria-label="todo.content" :disabled="isMutating(todo.id)" @click="$emit('edit', todo)">
             <span class="task-list-title" :class="{ 'is-completed': todo.completed }">{{ todo.content }}</span>
             <span v-if="todo.remind_at || carryoverDays(todo) > 0 || attribution(todo)" class="task-list-metadata">
-              <span v-if="todo.remind_at" class="task-reminder"><Bell :size="12" aria-hidden="true" />{{ reminderLabel(todo.remind_at, todo.todo_date) }}{{ todo.reminder_state === 'sent' ? ' · 已提醒' : '' }}</span>
-              <span v-if="carryoverDays(todo) > 0">顺延 {{ carryoverDays(todo) }} 天</span>
+              <span v-if="todo.remind_at" class="task-reminder" :class="{ 'is-sent': todo.reminder_state === 'sent' }"><Bell :size="12" aria-hidden="true" />{{ reminderLabel(todo.remind_at, todo.todo_date) }}{{ todo.reminder_state === 'sent' ? ' · 已提醒' : '' }}</span>
+              <span v-if="carryoverDays(todo) > 0" class="task-carryover">顺延 {{ carryoverDays(todo) }} 天</span>
               <span v-if="attribution(todo)" class="task-attribution" :title="attribution(todo)">{{ attribution(todo) }}</span>
             </span>
           </button>
