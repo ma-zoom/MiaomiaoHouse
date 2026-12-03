@@ -6,8 +6,10 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
-  ChevronUp,
+  ArrowUpLeft,
+  ArrowUpRight,
+  ArrowDownLeft,
+  ArrowDownRight,
   Check,
   Clock,
   Flame,
@@ -18,7 +20,6 @@ import {
   LayoutGrid,
   List as ListIcon,
   CalendarCheck2,
-  CalendarDays,
   RefreshCw,
   RotateCwSquare,
   Users,
@@ -143,6 +144,14 @@ const QUADRANTS = [
 ];
 const QUADRANT_MAP = new Map(QUADRANTS.map((q) => [q.key, q]));
 const WEEK_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
+const RADIAL_HOLD_MS = 240;
+const RADIAL_AIM_DISTANCE = 36;
+const RADIAL_ARROWS = [
+  { key: 2, dx: -1, dy: -1, icon: ArrowUpLeft, direction: "is-up-left", color: "is-red" },
+  { key: 4, dx: 1, dy: -1, icon: ArrowUpRight, direction: "is-up-right", color: "is-blue" },
+  { key: 1, dx: -1, dy: 1, icon: ArrowDownLeft, direction: "is-down-left", color: "is-amber" },
+  { key: 3, dx: 1, dy: 1, icon: ArrowDownRight, direction: "is-down-right", color: "is-emerald" }
+];
 
 function todayKey() {
   const now = new Date();
@@ -504,6 +513,13 @@ const quickAdd = ref({
 });
 const quickAddInputRef = ref(null);
 const inlineCreateRowRef = ref(null);
+const radialStageRef = ref(null);
+const radialBox = ref({ left: 0, top: 0, ready: false });
+const radialAdd = ref({ active: false, quadrantKey: null });
+let radialTimer = 0;
+let radialOrigin = null;
+let radialHandledAt = 0;
+let radialObserver = null;
 
 const carryoverAction = ref({
   loading: false
@@ -1063,6 +1079,33 @@ const selectedDateLabel = computed(() => {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 星期${weekLabel}`;
 });
 
+const mobileDateHeading = computed(() => {
+  const date = parseDateKey(selectedDate.value);
+  const weekLabel = ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
+  return `${date.getMonth() + 1}/${date.getDate()} 周${weekLabel}`;
+});
+
+const mobileDateHint = computed(() => {
+  const parts = [];
+  if (selectedDate.value === today.value) parts.push("今天");
+  if (workspaceLoadStatus.value === "loading") parts.push("状态加载中");
+  else if (workspaceLoadStatus.value === "error") parts.push("共享状态未知");
+  else if (workspace.value.isShared) parts.push(`${workspace.value.memberCount}人共享`);
+  return parts.join(" · ");
+});
+
+const quickAddQuadrant = computed(() => QUADRANT_MAP.get(quickAdd.value.quadrant) || null);
+const showRadialAdd = computed(() => workMode.value === "quadrant"
+  && todoPreferences.ready.value
+  && !quickAdd.value.visible
+  && !(loading.value && !hasLoadedTodos.value)
+  && !(todosLoadError.value && !hasLoadedTodos.value));
+const radialStatus = computed(() => {
+  if (!radialAdd.value.active) return "";
+  const quadrant = QUADRANT_MAP.get(radialAdd.value.quadrantKey);
+  return quadrant ? `将添加到${quadrant.title}` : "滑向一个象限以添加";
+});
+
 const previousDateLabel = computed(() => {
   const date = parseDateKey(addDays(selectedDate.value, -1));
   return `${date.getMonth() + 1}月${date.getDate()}日`;
@@ -1209,6 +1252,10 @@ function selectDate(key) {
 
 function shiftWeek(days) {
   selectDate(addDays(selectedDate.value, days));
+}
+
+function shiftSelectedDate(days) {
+  shiftWeek(days);
 }
 
 function goToday() {
@@ -1682,6 +1729,117 @@ function handleVisibilityChange() {
   }
 }
 
+function syncRadialAnchor() {
+  const el = radialStageRef.value;
+  const rect = el?.getBoundingClientRect();
+  const next = !rect ? { left: 0, top: 0, ready: false } : {
+    left: Math.round(rect.left + rect.width / 2),
+    top: Math.round(rect.top + rect.height / 2),
+    ready: rect.width > 40 && rect.height > 40
+  };
+  const prev = radialBox.value;
+  if (prev.left === next.left && prev.top === next.top && prev.ready === next.ready) return;
+  radialBox.value = next;
+}
+
+function bindRadialStage(el) {
+  radialObserver?.disconnect();
+  radialObserver = null;
+  radialStageRef.value = el || null;
+  if (el && typeof ResizeObserver !== "undefined") {
+    radialObserver = new ResizeObserver(() => syncRadialAnchor());
+    radialObserver.observe(el);
+  }
+  // 测量写回坐标不能发生在渲染过程中，否则会把组件刷进递归更新。
+  queueMicrotask(() => syncRadialAnchor());
+}
+
+function quadrantFromRadialDelta(dx, dy) {
+  if (Math.hypot(dx, dy) < RADIAL_AIM_DISTANCE) return null;
+  const horizontal = dx >= 0 ? 1 : -1;
+  const vertical = dy >= 0 ? 1 : -1;
+  return RADIAL_ARROWS.find((item) => item.dx === horizontal && item.dy === vertical)?.key ?? null;
+}
+
+function clearRadialGesture() {
+  window.clearTimeout(radialTimer);
+  radialTimer = 0;
+  radialOrigin = null;
+  radialAdd.value = { active: false, quadrantKey: null };
+}
+
+function finishRadial(action) {
+  radialHandledAt = Date.now();
+  clearRadialGesture();
+  if (action === "cancel") return;
+  if (action === "default") openQuickAdd();
+  else openQuickAdd(action);
+}
+
+function onRadialPointerDown(event) {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  if (radialOrigin) return;
+  if (event.pointerType === "touch") event.preventDefault();
+  radialOrigin = { x: event.clientX, y: event.clientY, pointerId: event.pointerId, moved: false };
+  event.currentTarget.setPointerCapture?.(event.pointerId);
+  window.clearTimeout(radialTimer);
+  radialTimer = window.setTimeout(() => {
+    if (!radialOrigin || radialOrigin.pointerId !== event.pointerId) return;
+    const dx = radialOrigin.latestX == null ? 0 : radialOrigin.latestX - radialOrigin.x;
+    const dy = radialOrigin.latestY == null ? 0 : radialOrigin.latestY - radialOrigin.y;
+    radialAdd.value = { active: true, quadrantKey: quadrantFromRadialDelta(dx, dy) };
+  }, RADIAL_HOLD_MS);
+}
+
+function onRadialPointerMove(event) {
+  if (!radialOrigin || event.pointerId !== radialOrigin.pointerId) return;
+  const dx = event.clientX - radialOrigin.x;
+  const dy = event.clientY - radialOrigin.y;
+  radialOrigin.latestX = event.clientX;
+  radialOrigin.latestY = event.clientY;
+  if (Math.hypot(dx, dy) > 8) radialOrigin.moved = true;
+  if (!radialAdd.value.active && Math.hypot(dx, dy) >= RADIAL_AIM_DISTANCE) {
+    window.clearTimeout(radialTimer);
+    radialTimer = 0;
+    radialAdd.value = { active: true, quadrantKey: quadrantFromRadialDelta(dx, dy) };
+    return;
+  }
+  if (radialAdd.value.active) {
+    radialAdd.value = { active: true, quadrantKey: quadrantFromRadialDelta(dx, dy) };
+  }
+}
+
+function onRadialPointerUp(event) {
+  if (!radialOrigin || event.pointerId !== radialOrigin.pointerId) return;
+  const dx = event.clientX - radialOrigin.x;
+  const dy = event.clientY - radialOrigin.y;
+  const active = radialAdd.value.active;
+  const key = quadrantFromRadialDelta(dx, dy);
+  const moved = radialOrigin.moved;
+  event.currentTarget.releasePointerCapture?.(event.pointerId);
+  if (active && key != null) finishRadial(key);
+  else if (active) finishRadial("cancel");
+  else if (!moved) finishRadial("default");
+  else finishRadial("cancel");
+}
+
+function onRadialPointerCancel() {
+  clearRadialGesture();
+}
+
+function onRadialClick(event) {
+  if (Date.now() - radialHandledAt < 700) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  openQuickAdd();
+}
+
+function onRadialContextMenu(event) {
+  event.preventDefault();
+}
+
 onMounted(() => {
   restoreLeftWidth();
   void Promise.all([fetchWorkspace(), props.notificationTarget && todoPreferences.ready.value ? revealNotificationTodo(props.notificationTarget) : fetchTodos()]);
@@ -1691,15 +1849,24 @@ onMounted(() => {
   document.addEventListener("keydown", handleDialogKeydown);
   window.addEventListener("resize", cancelQuadrantGesture);
   window.addEventListener("resize", syncMobileInputViewport);
+  window.addEventListener("resize", syncRadialAnchor);
   window.addEventListener("orientationchange", syncMobileInputViewport);
+  window.addEventListener("orientationchange", syncRadialAnchor);
   window.visualViewport?.addEventListener("resize", syncMobileInputViewport);
   window.visualViewport?.addEventListener("scroll", syncMobileInputViewport);
+  window.visualViewport?.addEventListener("resize", syncRadialAnchor);
+  window.visualViewport?.addEventListener("scroll", syncRadialAnchor);
 });
 onUnmounted(() => {
   cancelQuadrantGesture();
+  clearRadialGesture();
+  radialObserver?.disconnect();
+  radialObserver = null;
   window.removeEventListener("resize", cancelQuadrantGesture);
   window.removeEventListener("resize", syncMobileInputViewport);
+  window.removeEventListener("resize", syncRadialAnchor);
   window.removeEventListener("orientationchange", syncMobileInputViewport);
+  window.removeEventListener("orientationchange", syncRadialAnchor);
   latestTodosRequestId += 1;
   if (todayRefreshTimer) clearTimeout(todayRefreshTimer);
   if (islandToastTimer) clearTimeout(islandToastTimer);
@@ -1712,6 +1879,8 @@ onUnmounted(() => {
   document.removeEventListener("keydown", handleDialogKeydown);
   window.visualViewport?.removeEventListener("resize", syncMobileInputViewport);
   window.visualViewport?.removeEventListener("scroll", syncMobileInputViewport);
+  window.visualViewport?.removeEventListener("resize", syncRadialAnchor);
+  window.visualViewport?.removeEventListener("scroll", syncRadialAnchor);
 });
 </script>
 
@@ -1831,42 +2000,30 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <!-- 移动端顶栏：参考手账周计划样式，日期与核心操作同层呈现。 -->
+    <!-- 移动端顶栏：左右切日期，模式与刷新同一行，不再展示周历条。 -->
     <header class="todo-mobile-header todo-mobile-only shrink-0 md:hidden">
       <h2 class="sr-only">个人待办</h2>
-      <button
-        type="button"
-        class="mobile-date-toggle min-w-0 text-left"
-        :aria-expanded="monthExpanded"
-        ref="monthPickerButtonRef"
-        aria-controls="mobile-todo-month-picker"
-        :disabled="!todoPreferences.ready.value"
-        :aria-label="`${selectedDateCompact.year}年${selectedDateCompact.date}，${selectedDateCompact.weekday}，${workspace.isShared ? `${workspace.memberCount}人共享` : '个人待办'}，已完成${dayStats.done}/${dayStats.total}，${monthExpanded ? '收起月历' : '展开月历'}`"
-        @click="monthExpanded = !monthExpanded"
-      >
-        <span class="mobile-date-heading flex min-w-0 items-center gap-2">
-          <span class="mobile-date-calendar-mark"><CalendarDays class="h-5 w-5" /></span>
-          <span class="mobile-date-line min-w-0">
-            <span class="mobile-date-year">{{ selectedDateCompact.year }}.</span>
-            <span class="mobile-date-day">{{ selectedDateCompact.date }}</span>
-            <span class="mobile-date-weekday">{{ selectedDateCompact.weekday.replace('星期', '周') }}</span>
-          </span>
-          <ChevronUp v-if="monthExpanded" class="mobile-date-chevron h-3.5 w-3.5 shrink-0" />
-          <ChevronDown v-else class="mobile-date-chevron h-3.5 w-3.5 shrink-0" />
-        </span>
-        <span class="mobile-date-summary mobile-date-summary-full">
-          {{ workspaceLoadStatus === "loading"
-            ? "状态加载中"
-            : workspaceLoadStatus === "error"
-              ? "共享状态未知"
-              : workspace.isShared
-                ? `${workspace.memberCount}人共享`
-                : "个人" }} · 已完成 {{ dayStats.done }}/{{ dayStats.total }}
-        </span>
-        <span class="mobile-date-summary mobile-date-summary-compact" aria-hidden="true">
-          {{ selectedDateCompact.weekday.replace('星期', '周') }} · {{ dayStats.done }}/{{ dayStats.total }}
-        </span>
-      </button>
+      <div class="mobile-date-stepper">
+        <button type="button" class="mobile-date-nav" aria-label="前一天" :disabled="!todoPreferences.ready.value" @click="shiftSelectedDate(-1)">
+          <ChevronLeft class="h-5 w-5" />
+        </button>
+        <button
+          type="button"
+          class="mobile-date-label"
+          :aria-expanded="monthExpanded"
+          ref="monthPickerButtonRef"
+          aria-controls="mobile-todo-month-picker"
+          :disabled="!todoPreferences.ready.value"
+          :aria-label="`${selectedDateCompact.year}年${mobileDateHeading}，${mobileDateHint || '选择日期'}，${monthExpanded ? '收起月历' : '打开月历'}`"
+          @click="monthExpanded = !monthExpanded"
+        >
+          <span class="mobile-date-main">{{ mobileDateHeading }}</span>
+          <span v-if="mobileDateHint" class="mobile-date-hint">{{ mobileDateHint }}</span>
+        </button>
+        <button type="button" class="mobile-date-nav" aria-label="后一天" :disabled="!todoPreferences.ready.value" @click="shiftSelectedDate(1)">
+          <ChevronRight class="h-5 w-5" />
+        </button>
+      </div>
       <nav class="todo-mobile-mode-switch todo-mode-options" aria-label="待办模式">
         <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')">普通清单</button>
         <button type="button" :aria-pressed="workMode === 'quadrant'" :disabled="modeSwitchDisabled" @click="switchWorkMode('quadrant')">四象限</button>
@@ -1941,51 +2098,11 @@ onUnmounted(() => {
     </div>
 
     <template v-else>
-      <!-- 移动端：周历 + 同屏 2×2 手账四象限，不依赖 hover 或拖拽。 -->
+      <!-- 移动端：日期步进 + 四象限。周历条不再渲染。 -->
       <main
         class="todo-mobile todo-mobile-only min-h-0 flex-1 md:hidden"
         :class="{ 'has-inline-create': quickAdd.visible && quickAdd.inline }"
       >
-        <section id="mobile-todo-calendar" class="todo-mobile-calendar-card shrink-0">
-          <div
-            ref="weekCalendarRef"
-            class="todo-mobile-week grid grid-cols-7"
-            :class="{ 'is-touch-interacting': isTouchingWeek }"
-            @touchstart="onWeekTouchStart"
-            @touchmove="onWeekTouchMove"
-            @touchend="onWeekTouchEnd"
-            @touchcancel="cancelWeekTouch"
-            @mousedown="onWeekMouseDown"
-          >
-            <button
-              v-for="(day, index) in weekDays"
-              :key="day.key"
-              type="button"
-              class="todo-mobile-week-day relative flex min-h-12 min-w-0 flex-col items-center justify-center px-1 py-1 text-xs"
-              :class="{
-                'has-pending': day.pendingCount > 0,
-                'is-selected': day.isSelected,
-                'is-today': day.isToday,
-                'is-weekend': day.weekLabel === '六' || day.weekLabel === '日',
-                'is-touch-focused': isTouchingWeek && touchHoverIndex === index
-              }"
-              :style="{
-                transform: `translate3d(${weekTransforms[index]?.translateX || 0}px, ${weekTransforms[index]?.translateY || 0}px, 0) scale(${weekTransforms[index]?.scale || 1})`,
-                zIndex: weekTransforms[index]?.zIndex || 1
-              }"
-              :aria-current="day.isToday ? 'date' : undefined"
-              :aria-pressed="day.isSelected"
-              :aria-label="`周${day.weekLabel}，${day.day}日${day.isToday ? '，今天' : ''}，${day.pendingCount}项未完成`"
-              @click="!isSwipeInteraction && selectDate(day.key)"
-            >
-              <span class="todo-mobile-week-label">{{ day.isToday ? '今天' : `周${day.weekLabel}` }}</span>
-              <span class="todo-mobile-week-number">{{ day.day }}</span>
-            </button>
-          </div>
-
-
-        </section>
-
         <!-- 移动端四象限模式 -->
         <TodoTaskList v-if="workMode === 'simple'" :items="sortedTodos" title="待办清单" mobile continuous :current-label="selectedDate === today ? '今天' : selectedDateCompact.date" :creating="quickAdd.visible && quickAdd.inline"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
@@ -2074,8 +2191,9 @@ onUnmounted(() => {
           </div>
 
           <section
+            :ref="bindRadialStage"
             class="todo-mobile-quadrants"
-            :class="{ 'is-single-quadrant': mobileQuadrantTab !== 'all' }"
+            :class="{ 'is-single-quadrant': mobileQuadrantTab !== 'all', 'is-radial-aiming': radialAdd.active }"
             aria-label="四象限待办"
           >
             <article
@@ -2085,8 +2203,8 @@ onUnmounted(() => {
               :class="[
                 `is-${quadrant.color}`,
                 {
-
-                  'is-fullwidth': mobileQuadrantTab !== 'all'
+                  'is-fullwidth': mobileQuadrantTab !== 'all',
+                  'is-radial-target': radialAdd.active && radialAdd.quadrantKey === quadrant.key
                 }
               ]"
             >
@@ -2187,16 +2305,16 @@ onUnmounted(() => {
                     </button>
                     <button type="button" class="todo-edit-trigger flex min-h-11 min-w-0 flex-1 flex-col justify-center py-1.5 pr-1 text-left disabled:cursor-wait disabled:opacity-50" :disabled="isTodoMutating(todo.id)" :aria-label="`编辑${todo.content}`" @click="swipeOffsetMap[todo.id] ? closeSwipeAction(todo.id) : openEdit(todo)">
                       <span class="todo-mobile-paper-content" :class="[todo.completed ? 'is-completed' : '', { 'is-expanded': mobileQuadrantTab !== 'all' }]">{{ todo.content }}</span>
-                      <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
+                      <div v-if="todo.remind_at || carryoverDays(todo) > 0" class="flex flex-wrap items-center gap-1.5 mt-0.5">
                         <span
                           v-if="todo.remind_at"
                           class="todo-reminder-chip"
                           :class="{ 'is-sent': todo.reminder_state === 'sent', 'is-canceled': todo.reminder_state === 'canceled' }"
                         >
-                          <Clock class="h-3 w-3" />{{ remindAtShort(todo.remind_at, todo.todo_date) }}
+                          <Clock class="h-3 w-3" />{{ remindAtShort(todo.remind_at, todo.todo_date) }}<template v-if="todo.reminder_state === 'sent'"> · 已提醒</template>
                         </span>
                         <span v-if="carryoverDays(todo) > 0" class="todo-carryover-chip">
-                          <Repeat class="h-2.5 w-2.5" /> 顺延{{ carryoverDays(todo) }}天
+                          <Repeat class="h-2.5 w-2.5" />顺延{{ carryoverDays(todo) }}天
                         </span>
                       </div>
                     </button>
@@ -2241,12 +2359,12 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <div class="todo-mobile-list-container flex-1 min-h-0 overflow-y-auto space-y-3 pt-2 pb-20">
+          <div :ref="bindRadialStage" class="todo-mobile-list-container flex-1 min-h-0 overflow-y-auto space-y-3 pt-2">
             <div
               v-for="quadrant in QUADRANTS"
               :key="quadrant.key"
               class="todo-q-card rounded-xl border p-3 shadow-sm transition-shadow dark:border-slate-800"
-              :class="[quadrant.cardBorder, quadrant.cardBg, `is-${quadrant.color}`]"
+              :class="[quadrant.cardBorder, quadrant.cardBg, `is-${quadrant.color}`, { 'is-radial-target': radialAdd.active && radialAdd.quadrantKey === quadrant.key }]"
             >
               <div class="todo-q-head flex items-center justify-between px-1 py-1">
                 <div class="flex items-center gap-1.5" :class="quadrant.titleText">
@@ -2354,28 +2472,18 @@ onUnmounted(() => {
                         class="todo-mobile-paper-content block break-words text-sm font-medium leading-5"
                         :class="todo.completed ? 'is-completed text-slate-400 dark:text-slate-500' : 'text-slate-800 dark:text-slate-100'"
                       >{{ todo.content }}</span>
-                      <div class="flex flex-wrap items-center gap-2 mt-1">
+                      <div v-if="todo.remind_at || carryoverDays(todo) > 0" class="flex flex-wrap items-center gap-2 mt-1">
                         <span
                           v-if="todo.remind_at"
                           class="todo-reminder-chip"
                           :class="{ 'is-sent': todo.reminder_state === 'sent', 'is-canceled': todo.reminder_state === 'canceled' }"
                         >
-                          <Clock class="h-3 w-3" />{{ remindAtShort(todo.remind_at, todo.todo_date) }}
+                          <Clock class="h-3 w-3" />{{ remindAtShort(todo.remind_at, todo.todo_date) }}<template v-if="todo.reminder_state === 'sent'"> · 已提醒</template>
                         </span>
                         <span v-if="carryoverDays(todo) > 0" class="todo-carryover-chip">
-                          <Repeat class="h-2.5 w-2.5" /> 顺延{{ carryoverDays(todo) }}天
+                          <Repeat class="h-2.5 w-2.5" />顺延{{ carryoverDays(todo) }}天
                         </span>
                       </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:text-indigo-600 active:bg-slate-100 dark:active:bg-slate-800"
-                      :disabled="isTodoMutating(todo.id)"
-                      :aria-label="`移动${todo.content}`"
-                      @click.stop="openMovingMenu(todo)"
-                    >
-                      <Move class="h-4 w-4" />
                     </button>
                   </div>
                 </div>
@@ -2384,6 +2492,39 @@ onUnmounted(() => {
           </div>
         </template>
         </template>
+        <div
+          v-if="showRadialAdd && radialBox.ready"
+          class="todo-radial-host"
+          :class="{ 'is-aiming': radialAdd.active }"
+          :style="{ left: `${radialBox.left}px`, top: `${radialBox.top}px` }"
+        >
+          <div v-if="radialAdd.active" class="todo-radial-rays" aria-hidden="true">
+            <span
+              v-for="arrow in RADIAL_ARROWS"
+              :key="arrow.key"
+              class="todo-radial-arrow"
+              :class="[arrow.direction, arrow.color, { 'is-hot': radialAdd.quadrantKey === arrow.key }]"
+            >
+              <component :is="arrow.icon" class="h-5 w-5" />
+            </span>
+          </div>
+          <p v-if="radialAdd.active" class="todo-radial-hint" role="status">按住 +，滑向象限即可添加</p>
+          <span class="sr-only" aria-live="polite">{{ radialStatus }}</span>
+          <button
+            type="button"
+            class="todo-radial-add"
+            aria-label="添加待办。轻点打开新建，按住后滑向象限可指定象限"
+            :aria-expanded="radialAdd.active"
+            @pointerdown="onRadialPointerDown"
+            @pointermove="onRadialPointerMove"
+            @pointerup="onRadialPointerUp"
+            @pointercancel="onRadialPointerCancel"
+            @click="onRadialClick"
+            @contextmenu="onRadialContextMenu"
+          >
+            <Plus class="h-7 w-7" />
+          </button>
+        </div>
       </main>
 
       <!-- PC 端：可调宽月历侧栏 + 工作台 -->
@@ -2984,17 +3125,6 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
-    <button
-      v-if="workMode === 'quadrant' && !quickAdd.visible && todoPreferences.ready.value"
-      type="button"
-      class="todo-quick-fab md:hidden"
-      aria-label="快捷添加待办"
-      title="快捷添加待办"
-      @click="openQuickAdd(undefined, workMode === 'simple')"
-    >
-      <Plus class="h-6 w-6" />
-    </button>
-
     <div
       v-if="quickAdd.visible && !quickAdd.inline"
       ref="quickDialogRef"
@@ -3008,8 +3138,11 @@ onUnmounted(() => {
       <div class="todo-quick-dialog todo-mobile-sheet w-full md:max-w-lg md:rounded-2xl max-h-[85vh] overflow-y-auto rounded-t-3xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl dark:bg-slate-900">
         <div class="mb-3 flex items-start justify-between gap-3">
           <div class="min-w-0 pt-0.5">
-            <h4 id="quick-add-todo-title" class="text-lg font-bold text-slate-950 dark:text-white">快捷记一条</h4>
+            <h4 id="quick-add-todo-title" class="text-lg font-bold text-slate-950 dark:text-white"><span class="todo-quick-title-mobile">新建待办</span><span class="todo-quick-title-desktop">快捷记一条</span></h4>
             <p class="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">记录待办，可调整日期与提醒</p>
+            <p v-if="workMode === 'quadrant' && quickAddQuadrant" class="todo-quick-picked">
+              <span :class="`is-${quickAddQuadrant.color}`">{{ quickAddQuadrant.title }}</span>
+            </p>
           </div>
           <button type="button" class="mobile-icon-button -mr-1" :disabled="quickAdd.saving" aria-label="关闭快捷添加" @click="closeQuickAdd">
             <X class="h-5 w-5" />
@@ -3208,10 +3341,10 @@ onUnmounted(() => {
 
   .todo-mobile-header {
     display: flex !important;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 8px;
-    padding: 8px 12px 4px;
+    gap: 4px;
+    padding: 2px 6px 0;
     border-bottom: 0;
     background: transparent;
   }
@@ -3266,11 +3399,11 @@ onUnmounted(() => {
 
   .todo-mobile-header {
     display: flex !important;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 8px;
-    padding-right: max(16px, env(safe-area-inset-right));
-    padding-left: max(16px, env(safe-area-inset-left));
+    gap: 4px;
+    padding-right: max(8px, env(safe-area-inset-right));
+    padding-left: max(8px, env(safe-area-inset-left));
     border-bottom: 0;
     background: transparent;
   }
@@ -4729,7 +4862,9 @@ button.calendar-day:disabled {
 
 /* Quick entry is a compact centered dialog on desktop, a bottom sheet on phones. */
 .todo-quick-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-.todo-quick-cancel, .todo-quick-desktop-label { display: none; }
+.todo-quick-cancel { display: none; }
+.todo-quick-desktop-label { display: block; }
+.todo-quick-title-mobile, .todo-quick-picked { display: none; }
 @media (min-width: 821px) {
   .todo-quick-backdrop { align-items: center; padding: 24px; }
   .todo-quick-dialog {
@@ -4752,7 +4887,9 @@ button.calendar-day:disabled {
 @media (min-width: 821px) and (max-width: 960px) and (max-height: 500px) and (orientation: landscape) and (hover: none) and (pointer: coarse) {
   .todo-quick-fab { display: grid; }
   .todo-quick-dialog { max-height: 100%; }
-  .todo-quick-desktop-label, .todo-quick-cancel { display: none; }
+  .todo-quick-cancel { display: none; }
+  .todo-quick-title-desktop { display: none; }
+  .todo-quick-title-mobile, .todo-quick-picked { display: block; }
   .todo-quick-actions { padding-top: 0; border-top: 0; }
   .todo-quick-save { width: 100%; }
 }
@@ -5019,7 +5156,7 @@ html.dark .todo-island-toast {
   .todo-empty-hint { font-size: 12px; line-height: 1.7; padding: 8px 2px; }
   .todo-empty-hint::before, .todo-empty-hint::after { display: none; }
   .todo-mobile-quadrants.is-single-quadrant .todo-mobile-quadrant-body,
-  .todo-mobile-quadrants:not(.is-single-quadrant) > article:nth-child(4) .todo-mobile-quadrant-body { padding-bottom: 64px; }
+  .todo-mobile-quadrants:not(.is-single-quadrant) > article:nth-child(4) .todo-mobile-quadrant-body { padding-bottom: 8px; }
   .todo-quick-fab {
     position: absolute;
     right: calc(16px + env(safe-area-inset-right));
@@ -5030,7 +5167,7 @@ html.dark .todo-island-toast {
     color: var(--mobile-surface, #ffffff);
     box-shadow: 0 6px 18px rgb(15 118 110 / .2);
   }
-  .todo-mobile-list-container { padding-bottom: 64px; }
+  .todo-mobile-list-container { padding-bottom: 12px; }
 
 }
 @media (max-width: 360px) {
@@ -5055,25 +5192,110 @@ html.dark .todo-island-toast {
     min-height: 180px;
   }
 }
-/* 移动日期、模式与两个操作入口合并为一行，给正文留出更多空间。 */
+/* 移动日期步进、模式与刷新挤在一行，把高度留给四象限。 */
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
   .todo-page > .todo-mobile-header {
-    grid-template-columns: minmax(64px, .8fr) minmax(124px, 1.4fr) 88px;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: 4px;
-    min-height: 56px;
-    padding: 4px 8px;
+    min-height: 52px;
+    padding: 2px 4px 0;
   }
-  .todo-mobile-header .mobile-header-tools { grid-template-columns: repeat(2, 44px); }
-  .todo-mobile-header .mobile-date-toggle { min-height: 44px; padding: 2px 0; }
-  .todo-mobile-header .mobile-date-heading { gap: 2px; }
-  .todo-mobile-header .mobile-date-calendar-mark,
-  .todo-mobile-header .mobile-date-year,
-  .todo-mobile-header .mobile-date-summary-full { display: none; }
-  .todo-mobile-header .mobile-date-summary-compact { display: block; margin-top: 3px; font-size: 11px; }
-  .todo-mobile-header .mobile-date-day { margin: 0; font-size: 14px; }
-  .todo-mobile-header .mobile-date-chevron { width: 12px; height: 12px; }
+  .todo-mobile-header .mobile-header-tools { display: flex; grid-template-columns: none; }
   .todo-mobile-mode-switch { min-width: 0; gap: 2px; padding: 2px; }
-  .todo-mobile-mode-switch button { flex: 1; min-width: 0; padding: 0 4px; white-space: nowrap; font-size: 12px; }
+  .todo-mobile-mode-switch button { flex: 1; min-width: 0; min-height: 32px; padding: 0 6px; white-space: nowrap; font-size: 12px; }
+  .todo-quick-title-desktop { display: none; }
+  .todo-quick-title-mobile { display: inline; }
+  .todo-quick-picked { display: block; margin: 8px 0 0; }
+  .todo-quick-picked span {
+    display: inline-flex;
+    min-height: 26px;
+    align-items: center;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--q, #fb7185) 18%, transparent);
+    color: var(--q, #fb7185);
+    font-size: 12px;
+    font-weight: 600;
+  }
+}
+
+.mobile-date-stepper { display: flex; min-width: 0; flex: 0 1 auto; align-items: center; }
+.mobile-date-nav, .mobile-date-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--td-text, var(--todo-mobile-ink));
+}
+.mobile-date-nav { width: 44px; height: 44px; flex: 0 0 44px; color: var(--td-text-2, var(--todo-mobile-muted)); }
+.mobile-date-label { min-width: 72px; min-height: 44px; flex-direction: column; padding: 0 2px; }
+.mobile-date-main { font-size: 16px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; white-space: nowrap; }
+.mobile-date-hint { margin-top: 1px; color: var(--td-accent, #2dd4bf); font-size: 11px; font-weight: 500; line-height: 1.2; white-space: nowrap; }
+.todo-radial-host { position: fixed; z-index: 30; width: 0; height: 0; pointer-events: none; }
+.todo-radial-add {
+  pointer-events: auto;
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  width: 62px;
+  height: 62px;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 999px;
+  background: #2ee6c8;
+  color: #08332e;
+  box-shadow: 0 0 0 6px rgba(46, 230, 200, 0.16), 0 10px 26px rgba(46, 230, 200, 0.42);
+  touch-action: none;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.todo-radial-host.is-aiming .todo-radial-add { box-shadow: 0 0 0 8px rgba(46, 230, 200, 0.24), 0 0 32px rgba(46, 230, 200, 0.72); }
+.todo-radial-arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 999px;
+  color: #fff;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
+}
+.todo-radial-arrow.is-up-left { transform: translate(calc(-50% - 74px), calc(-50% - 74px)); }
+.todo-radial-arrow.is-up-right { transform: translate(calc(-50% + 74px), calc(-50% - 74px)); }
+.todo-radial-arrow.is-down-left { transform: translate(calc(-50% - 74px), calc(-50% + 74px)); }
+.todo-radial-arrow.is-down-right { transform: translate(calc(-50% + 74px), calc(-50% + 74px)); }
+.todo-radial-arrow.is-red { background: #fb7185; }
+.todo-radial-arrow.is-blue { background: #60a5fa; }
+.todo-radial-arrow.is-amber { background: #fbbf24; color: #3b2a08; }
+.todo-radial-arrow.is-emerald { background: #34d399; color: #064e3b; }
+.todo-radial-arrow.is-hot { box-shadow: 0 0 0 3px #fff, 0 8px 18px rgba(0, 0, 0, 0.28); }
+.todo-radial-hint {
+  position: absolute;
+  left: 0;
+  top: 108px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.todo-mobile-quadrant-card.is-radial-target,
+.todo-mobile .todo-q-card.is-radial-target {
+  outline: 2px solid var(--q, #fb7185);
+  outline-offset: 1px;
 }
 .todo-more-action { display: flex; width: 100%; min-height: 44px; align-items: center; gap: 10px; border: 0; border-radius: 8px; padding: 8px 10px; background: transparent; color: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .todo-more-action:hover, .todo-more-action:active { background: #eaf5f2; }
