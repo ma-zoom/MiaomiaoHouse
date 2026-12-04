@@ -1645,7 +1645,7 @@ function syncRadialAnchor() {
     return;
   }
 
-  // 短屏和横屏可以滚动整个工作区；定位以未滚动时的可见区域为准。
+  // 以工作区的可见范围定位，避免滚动偏移带动中央按钮。
   const { top, bottom } = workbench.getBoundingClientRect();
   const stageTop = Math.min(rect.top + workbench.scrollTop, bottom);
   const stageBottom = Math.min(stageTop + rect.height, bottom);
@@ -3169,15 +3169,6 @@ onUnmounted(() => {
 
   .todo-mobile {
     display: flex !important;
-    flex-direction: column;
-    overflow: hidden;
-    padding: 0 8px calc(8px + env(safe-area-inset-bottom));
-  }
-
-  .todo-mobile.has-expanded-content {
-    overflow-y: auto !important;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
   }
 
   .todo-mobile-sheet {
@@ -3226,20 +3217,7 @@ onUnmounted(() => {
     background: transparent;
   }
 
-  .todo-mobile {
-    flex-direction: column;
-    padding-right: max(16px, env(safe-area-inset-right));
-    padding-bottom: calc(10px + env(safe-area-inset-bottom));
-    padding-left: max(16px, env(safe-area-inset-left));
-    overflow-y: auto;
-  }
-
   .todo-mobile-quadrants {
-    display: grid;
-    min-height: auto !important;
-    flex: 0 0 auto !important;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: repeat(2, minmax(160px, auto)) !important;
     gap: 12px !important;
   }
 
@@ -3274,14 +3252,6 @@ onUnmounted(() => {
     .todo-mobile-header {
       padding-right: max(16px, env(safe-area-inset-right));
       padding-left: max(16px, env(safe-area-inset-left));
-    }
-
-    .todo-mobile {
-      padding-right: max(16px, env(safe-area-inset-right));
-      padding-bottom: calc(20px + env(safe-area-inset-bottom));
-      padding-left: max(16px, env(safe-area-inset-left));
-      scroll-padding-bottom: calc(20px + env(safe-area-inset-bottom));
-      -webkit-overflow-scrolling: touch;
     }
   }
 }
@@ -3868,7 +3838,10 @@ html.dark .todo-edit-header-button.is-cancel {
 }
 
 .todo-mobile {
-  overscroll-behavior: contain;
+  flex-direction: column;
+  overflow: hidden;
+  overflow: clip;
+  overscroll-behavior: none;
   color: var(--todo-mobile-ink);
 }
 
@@ -4254,17 +4227,6 @@ html.dark .todo-reminder-chip.is-sent {
   padding: 6px 0 0;
   background: transparent;
   box-shadow: none;
-}
-
-.todo-mobile.has-expanded-content .todo-mobile-quadrants {
-  min-height: auto;
-  flex: 0 0 auto;
-  grid-template-rows: auto;
-  padding-bottom: 8px;
-}
-
-.todo-mobile.has-expanded-content .todo-mobile-quadrant-card:not(.is-creating) {
-  min-height: 170px;
 }
 
 .todo-mobile-quadrant-body::-webkit-scrollbar {
@@ -4832,10 +4794,6 @@ html.dark .todo-island-toast {
     --todo-mobile-muted: var(--mobile-muted, #b4c4d8);
     --todo-mobile-border: var(--mobile-border, #314259);
   }
-  .todo-mobile {
-    margin-bottom: calc(8px + env(safe-area-inset-bottom));
-    padding: 8px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
-  }
   .todo-mobile-board-title { min-height: 44px; padding: 4px 0; }
   .todo-mobile-board-heading { min-width: 0; gap: 6px; }
   .todo-mobile-board-ribbon {
@@ -4870,16 +4828,6 @@ html.dark .todo-island-toast {
 }
 @media (max-width: 360px) {
   .todo-mobile-quadrant-icon { display: none; }
-}
-@media (max-width: 820px) and (max-height: 650px) {
-  .todo-mobile { overflow-y: auto !important; }
-  .todo-mobile-quadrants { min-height: 400px; flex-shrink: 0; }
-}
-@media (max-width: 820px) and (max-height: 650px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
-  .todo-mobile > .todo-task-list {
-    min-height: 260px;
-    flex-shrink: 0;
-  }
 }
 
 /* 移动日期步进、模式与刷新挤在一行，把高度留给四象限。 */

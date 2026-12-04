@@ -6,6 +6,7 @@ import * as routeDefinitions from "../src/router/routes.js";
 import { createDefaultMenuCatalog, DEFAULT_MENU_CATALOG, PAGE_PATHS } from "../src/navigation/menuCatalog.js";
 import AppShell from "../src/components/AppShell.vue";
 import AccountingView from "../src/components/AccountingView.vue";
+import DocScheduleView from "../src/components/DocScheduleView.vue";
 import DeveloperGuideView from "../src/components/DeveloperGuideView.vue";
 import App from "../src/App.vue";
 import { clearAppToasts, useAppToasts } from "../src/utils/appToast.js";
@@ -15,7 +16,9 @@ const fixture = vi.hoisted(() => ({
   listMenus: vi.fn(), transactions: vi.fn(), login: vi.fn(), currentUser: vi.fn(),
   getHomePreferences: vi.fn(async () => ({ preferences: { fluidBackgroundEnabled: true } })),
   saveHomePreferences: vi.fn(async (_, preferences) => ({ preferences })),
-  forceRefreshCurrentPage: vi.fn(async () => {})
+  forceRefreshCurrentPage: vi.fn(async () => {}),
+  getDocScheduleBlocks: vi.fn(),
+  getDocScheduleCalendar: vi.fn()
 }));
 
 vi.mock("../src/api/client.js", () => ({
@@ -30,7 +33,13 @@ vi.mock("../src/api/client.js", () => ({
   getAccountingBootstrap: vi.fn(async () => ({ book: { name: "测试账本" }, categories: [], accounts: [] })),
   getAccountingCalendar: vi.fn(async () => ({ days: [], summary: {} })),
   getAccountingTransactions: fixture.transactions,
-  getHolidayOverrides: vi.fn(async () => ({ items: [] }))
+  getHolidayOverrides: vi.fn(async () => ({ items: [] })),
+  getDocScheduleBlocks: fixture.getDocScheduleBlocks,
+  createDocScheduleBlock: vi.fn(async (_token, item) => ({ item })),
+  getDocScheduleCalendar: fixture.getDocScheduleCalendar,
+  getDocScheduleCategoryMeta: vi.fn(async () => ({ items: [] })),
+  getDocScheduleWeeklyReports: vi.fn(async () => ({ items: [] })),
+  getDocScheduleDocumentLinks: vi.fn(async () => ({ links: [] }))
 }));
 vi.mock("../src/theme.js", () => ({ setThemeScope: vi.fn(), startThemeController: vi.fn(), stopThemeController: vi.fn() }));
 vi.mock("../src/utils/forceRefreshPage.js", () => ({ forceRefreshCurrentPage: fixture.forceRefreshCurrentPage }));
@@ -153,6 +162,8 @@ beforeEach(() => {
   fixture.getHomePreferences.mockReset().mockResolvedValue({ preferences: { fluidBackgroundEnabled: true } });
   fixture.saveHomePreferences.mockReset().mockImplementation(async (_, preferences) => ({ preferences }));
   fixture.forceRefreshCurrentPage.mockReset().mockResolvedValue();
+  fixture.getDocScheduleBlocks.mockReset().mockResolvedValue({ items: [] });
+  fixture.getDocScheduleCalendar.mockReset().mockImplementation(async (_token, month, pageSize) => ({ month, pageSize, days: [] }));
   probes.clear(); mounted.length = 0; removed.length = 0;
   localStorage.clear();
 });
@@ -518,6 +529,133 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(toasts.length).toBe(1);
     expect(toasts[0].type).toBe("error");
     clearAppToasts();
+  });
+
+  it("工作日报可独立切换流体背景，重新打开时恢复当前账号的设置", async () => {
+    const resolvePage = (key) => key === "doc-schedule" ? DocScheduleView : probePage(key);
+    const alice = user({ id: 1, username: "Alice" });
+    const { app, container, router } = await mountShell("/doc-schedule", alice, createMemoryHistory(), resolvePage);
+    const toggle = container.querySelector(".doc-fluid-background-toggle");
+    const workspace = container.querySelector(".doc-schedule-workspace");
+    const background = () => container.querySelector(".ambient-mesh-backdrop");
+
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(background()?.classList.contains("doc-schedule-mesh")).toBe(true);
+    toggle.focus();
+    toggle.click();
+    await nextTick();
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(background()).toBeNull();
+    expect(container.querySelector(".doc-schedule-workspace")).toBe(workspace);
+    expect(workspace.classList.contains("has-fluid-background")).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+    expect(localStorage.getItem("ma_doc_schedule_fluid_background:alice")).toBe("false");
+    expect(fixture.saveHomePreferences).not.toHaveBeenCalled();
+
+    await router.push("/");
+    await flush();
+    expect(container.querySelector(".fluid-bg-toggle").getAttribute("aria-checked")).toBe("true");
+    expect(background()?.classList.contains("doc-schedule-mesh")).toBe(false);
+    apps.splice(apps.indexOf(app), 1);
+    app.unmount();
+
+    const restored = await mountShell("/doc-schedule", alice, createMemoryHistory(), resolvePage);
+    const restoredToggle = restored.container.querySelector(".doc-fluid-background-toggle");
+    expect(restoredToggle.getAttribute("aria-checked")).toBe("false");
+    restoredToggle.click();
+    await nextTick();
+    expect(restoredToggle.getAttribute("aria-checked")).toBe("true");
+    expect(restored.container.querySelector(".doc-schedule-mesh")).not.toBeNull();
+
+    restoredToggle.click();
+    await nextTick();
+    restored.currentUser.value = user({ id: 2, username: "Bob" });
+    await flush();
+    expect(restored.container.querySelector(".doc-fluid-background-toggle").getAttribute("aria-checked")).toBe("true");
+    expect(localStorage.getItem("ma_doc_schedule_fluid_background:bob")).toBeNull();
+  });
+
+  it("快速日期导航记住每页天数并按相同页大小翻页和跳转日历", async () => {
+    const now = new Date();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const rows = [20, 19, 18, 17, 16, 15, 14].map((day) => ({
+      id: `daily-${day}`, schedule_date: `${month}-${day}`, record_type: "daily",
+      block_type: "text", content: `${day} 日的记录`, sequence: 1000
+    }));
+    fixture.getDocScheduleBlocks.mockImplementation(async (_token, _start, _end, { recordType, page, pageSize }) => {
+      if (recordType !== "daily") return { items: [] };
+      const totalDates = rows.length;
+      const totalPages = Math.ceil(totalDates / pageSize);
+      return {
+        items: rows.slice((page - 1) * pageSize, page * pageSize),
+        pagination: { page, pageSize, totalDates, totalPages, hasPrevPage: page > 1, hasNextPage: page < totalPages }
+      };
+    });
+    fixture.getDocScheduleCalendar.mockImplementation(async (_token, requestedMonth, pageSize) => ({
+      month: requestedMonth, pageSize, days: requestedMonth === month
+        ? rows.map((row, index) => ({ date: row.schedule_date, count: 1, page: Math.floor(index / pageSize) + 1 }))
+        : []
+    }));
+    const key = "ma_doc_schedule_page_size:alice";
+    localStorage.setItem(key, "99");
+    const alice = user({ username: "Alice" });
+    const resolvePage = (name) => name === "doc-schedule" ? DocScheduleView : probePage(name);
+    const { router, container, currentUser } = await mountShell("/doc-schedule", alice, createMemoryHistory(), resolvePage);
+    const picker = () => container.querySelector('select[title="每页日期数量"]');
+    const dates = () => container.querySelectorAll(".doc-date-nav-list > button");
+    const dailyRequests = () => fixture.getDocScheduleBlocks.mock.calls
+      .map((call) => call[3]).filter((query) => query.recordType === "daily");
+    async function choose(size) {
+      picker().value = String(size);
+      picker().dispatchEvent(new Event("change", { bubbles: true }));
+      await vi.waitFor(() => {
+        expect(picker().value).toBe(String(size));
+        expect(dates()).toHaveLength(size);
+        expect(picker().disabled).toBe(false);
+      });
+    }
+    await vi.waitFor(() => expect(dates()).toHaveLength(6));
+    expect(dailyRequests()[0]).toMatchObject({ page: 1, pageSize: 6 });
+    expect([...picker().options].map((item) => item.textContent)).toEqual(["2天/页", "3天/页", "6天/页", "7天/页", "10天/页", "15天/页"]);
+
+    await choose(2);
+    expect(localStorage.getItem(key)).toBe("2");
+    expect(dailyRequests().at(-1)).toMatchObject({ page: 1, pageSize: 2 });
+    container.querySelector('button[aria-label="下一页"]').click();
+    await vi.waitFor(() => {
+      expect(dailyRequests().at(-1)).toMatchObject({ page: 2, pageSize: 2 });
+      expect(container.querySelector(`#date-section-${month}-18`)).not.toBeNull();
+    });
+
+    const dateButton = () => container.querySelector(`[data-calendar-date="${month}-16"]`);
+    await vi.waitFor(() => expect(dateButton().disabled).toBe(false));
+    dateButton().click();
+    await vi.waitFor(() => {
+      expect(dailyRequests().at(-1)).toMatchObject({ page: 3, pageSize: 2 });
+      expect(dateButton().parentElement.getAttribute("aria-selected")).toBe("true");
+    });
+
+    await choose(3);
+    expect(localStorage.getItem(key)).toBe("3");
+    expect(dailyRequests().at(-1)).toMatchObject({ page: 1, pageSize: 3 });
+    await router.push("/");
+    await flush();
+    fixture.getDocScheduleBlocks.mockClear();
+    fixture.getDocScheduleCalendar.mockClear();
+    await router.push("/doc-schedule");
+    await vi.waitFor(() => {
+      expect(picker().value).toBe("3");
+      expect(dates()).toHaveLength(3);
+      expect(fixture.getDocScheduleCalendar).toHaveBeenCalledWith("test-token", month, 3, expect.anything());
+    });
+    expect(dailyRequests()[0]).toMatchObject({ page: 1, pageSize: 3 });
+
+    fixture.getDocScheduleBlocks.mockClear();
+    currentUser.value = user({ id: 2, username: "Bob" });
+    await vi.waitFor(() => expect(dates()).toHaveLength(6));
+    expect(picker().value).toBe("6");
+    expect(dailyRequests()[0]).toMatchObject({ page: 1, pageSize: 6 });
+    expect(localStorage.getItem("ma_doc_schedule_page_size:bob")).toBeNull();
   });
 
   it("左下角用户卡片在退出按钮左侧提供强制刷新按钮并在失败时恢复", async () => {

@@ -371,94 +371,94 @@ textarea {
   isolation: isolate;
 }
 
-/* 主页动态流体背景层透出：桌面端主卡片、侧栏、日历格子与控制条统一采用轻透 Liquid Glass 层级（左侧栏融合背景仅作用于 PC 端） */
+/* 主页与工作日报的桌面侧栏共用流体背景的半透明样式。 */
 @media (min-width: 961px), (min-width: 821px) and (pointer: fine) {
-  .app-shell.is-home-shell .sidebar {
+  .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar {
     background: rgba(255, 255, 255, 0.22);
     border-right-color: rgba(255, 255, 255, 0.48);
     -webkit-backdrop-filter: blur(24px) saturate(175%);
     backdrop-filter: blur(24px) saturate(175%);
   }
 
-  html.dark .app-shell.is-home-shell .sidebar {
+  html.dark .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar {
     background: rgba(11, 20, 36, 0.34);
     border-right-color: rgba(255, 255, 255, 0.14);
   }
 
-  .app-shell.is-home-shell .sidebar .sidebar-brand {
+  .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-brand {
     border-bottom-color: rgba(15, 23, 42, 0.08);
   }
 
-  html.dark .app-shell.is-home-shell .sidebar .sidebar-brand {
+  html.dark .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-brand {
     border-bottom-color: rgba(255, 255, 255, 0.10);
   }
 
-  .app-shell.is-home-shell .sidebar .sidebar-link:hover {
+  .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-link:hover {
     background: rgba(255, 255, 255, 0.30);
     color: #0f172a;
   }
 
-  .app-shell.is-home-shell .sidebar .sidebar-link.active-parent {
+  .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-link.active-parent {
     background: rgba(255, 255, 255, 0.32);
     color: #0f766e;
   }
 
-  .app-shell.is-home-shell .sidebar .sidebar-link.active {
+  .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-link.active {
     background: rgba(255, 255, 255, 0.46);
     border: 1px solid rgba(255, 255, 255, 0.65);
     color: #0f766e;
     box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.72);
   }
 
-  html.dark .app-shell.is-home-shell .sidebar .sidebar-link:hover {
+  html.dark .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-link:hover {
     background: rgba(255, 255, 255, 0.08);
     color: #f8fafc;
   }
 
-  html.dark .app-shell.is-home-shell .sidebar .sidebar-link.active-parent {
+  html.dark .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-link.active-parent {
     background: rgba(20, 184, 166, 0.14);
     color: #5eead4;
   }
 
-  html.dark .app-shell.is-home-shell .sidebar .sidebar-link.active {
+  html.dark .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-link.active {
     background: rgba(20, 184, 166, 0.20);
     border: 1px solid rgba(94, 234, 212, 0.28);
     color: #5eead4;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
 
-  .app-shell.is-home-shell .sidebar .sidebar-user-card {
+  .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-user-card {
     background: rgba(255, 255, 255, 0.32);
     border-color: rgba(255, 255, 255, 0.58);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
   }
 
-  html.dark .app-shell.is-home-shell .sidebar .sidebar-user-card {
+  html.dark .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .sidebar-user-card {
     background: rgba(20, 32, 54, 0.38);
     border-color: rgba(255, 255, 255, 0.14);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
   }
 
-  .app-shell.is-home-shell .sidebar .notification-trigger {
+  .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .notification-trigger {
     background: rgba(255, 255, 255, 0.34);
     border-color: rgba(255, 255, 255, 0.60);
     color: #1e293b;
   }
 
-  html.dark .app-shell.is-home-shell .sidebar .notification-trigger {
+  html.dark .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .notification-trigger {
     background: rgba(20, 32, 54, 0.40);
     border-color: rgba(255, 255, 255, 0.15);
     color: #e2e8f0;
   }
 
-  .app-shell.is-home-shell .sidebar .codex-quota-card {
+  .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .codex-quota-card {
     --quota-surface: rgba(255, 255, 255, 0.32);
     --quota-border: rgba(255, 255, 255, 0.58);
     --quota-track: rgba(15, 23, 42, 0.09);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
   }
 
-  html.dark .app-shell.is-home-shell .sidebar .codex-quota-card {
+  html.dark .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar .codex-quota-card {
     --quota-surface: rgba(20, 32, 54, 0.40);
     --quota-border: rgba(255, 255, 255, 0.14);
     --quota-track: rgba(148, 163, 184, 0.18);
@@ -709,13 +709,13 @@ html.dark .app-shell.is-home-shell.is-home-standby .clock-card {
 }
 
 @media (min-width: 961px) and (prefers-reduced-transparency: reduce), (min-width: 821px) and (pointer: fine) and (prefers-reduced-transparency: reduce) {
-  .app-shell.is-home-shell .sidebar {
+  .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar {
     background: rgba(255, 255, 255, 0.48);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
-  html.dark .app-shell.is-home-shell .sidebar {
+  html.dark .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar {
     background: rgba(11, 20, 36, 0.54);
   }
 }
@@ -6935,6 +6935,27 @@ html .weather-view.weather-local-night :is(input, textarea, select) {
     height: var(--mobile-visible-height, 100dvh);
     margin: 0;
   }
+
+  /* 移动待办的文档固定在视口内，任务滚动留在内部列表。 */
+  html:has(.app-shell.is-personal-todo-shell),
+  body:has(.app-shell.is-personal-todo-shell) {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .bg-app:has(> .app-shell.is-personal-todo-shell) {
+    height: 100%;
+    min-height: 0;
+    overflow: clip;
+  }
+
+  .app-shell.is-viewport-workbench-shell.is-personal-todo-shell {
+    position: fixed;
+    inset: 0;
+    overscroll-behavior: none;
+  }
+
   .app-shell.is-short-visible-workbench > .mobile-app-bar { display: none; }
   .app-shell.is-viewport-workbench-shell .workspace.is-doc-schedule-workspace {
     height: 100%; min-height: 0; overflow: hidden; padding: 0;

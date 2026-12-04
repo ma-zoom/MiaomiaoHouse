@@ -15,7 +15,7 @@ export function createPageBindings(key, context) {
     conversion: token,
     "ai-chat": token,
     weather: { ...scoped, weatherSession: context.weatherSession },
-    "doc-schedule": scoped,
+    "doc-schedule": { ...scoped, fluidBackgroundEnabled: context.docScheduleFluidBackgroundEnabled },
     notes: { ...token, userId: Number(currentUser?.id) },
     "personal-todo": { ...scoped, notificationTarget: context.todoNotificationTarget,
       canSwitchToAccounting: canAccess("accounting"), canSwitchToWeather: canAccess("weather") },
@@ -34,6 +34,7 @@ export function createPageBindings(key, context) {
     home: { openPetRoom: context.openPetRoom, viewWeather: () => navigate("weather"), navigate,
       refreshUser: context.refreshUser },
     "personal-todo": { switchToAccounting: () => navigate("accounting"), switchToWeather: () => navigate("weather") },
+    "doc-schedule": { toggleFluidBackground: context.toggleDocScheduleFluidBackground },
     accounting: { switchToTodo: () => navigate("personal-todo") },
     "menstrual-cycle": { clearData: context.openMenstrualClear },
     users: { refreshMenus: context.refreshMenus, refreshUser: context.refreshUser }

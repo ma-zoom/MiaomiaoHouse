@@ -400,7 +400,7 @@ html.dark .monthly-overview { --monthly-bg: var(--ma-dark-surface, #111827); --m
 .monthly-overview .monthly-copy-button { color: #fff; background: #2563eb; border-color: #2563eb; }
 .monthly-overview .monthly-copy-button:hover:not(:disabled) { background: #1d4ed8; color: #fff; }
 .monthly-body { display: flex; gap: 12px; flex: 1; min-height: 0; }
-.monthly-sidebar { display: flex; flex-direction: column; width: 164px; flex-shrink: 0; background: var(--monthly-bg); border: 1px solid var(--monthly-border); border-radius: 13px; min-height: 0; overflow: hidden; }
+.monthly-sidebar { display: flex; flex-direction: column; width: 164px; flex-shrink: 0; background: var(--doc-fluid-panel, var(--monthly-bg)); border: 1px solid var(--monthly-border); border-radius: 13px; min-height: 0; overflow: hidden; }
 .monthly-nav-heading { gap: 7px; padding: 12px; border-bottom: 1px solid var(--monthly-border); font-size: 12px; }
 .monthly-nav-heading svg { color: var(--monthly-accent); }
 .monthly-nav-heading span { margin-left: auto; color: var(--monthly-muted); font-size: 11px; }
@@ -419,8 +419,8 @@ html.dark .monthly-overview { --monthly-bg: var(--ma-dark-surface, #111827); --m
 .monthly-nav-hint { border-top: 1px solid var(--monthly-border); padding: 9px; text-align: center; font-size: 11px; color: var(--monthly-muted); }
 .monthly-reading-column { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .monthly-reader { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 0 5px 0 0; flex: 1; scroll-padding-block: 12px; }
-.monthly-day { border: 1px solid var(--monthly-border); border-radius: 14px; background: var(--monthly-bg); overflow: hidden; margin-bottom: 14px; scroll-margin-top: 12px; box-shadow: 0 2px 8px #0f172a04; }
-.monthly-day-heading { position: relative; gap: 12px; padding: 11px 16px; border-bottom: 1px solid var(--monthly-border); background: linear-gradient(110deg, var(--monthly-tint), var(--monthly-bg) 72%); }
+.monthly-day { border: 1px solid var(--monthly-border); border-radius: 14px; background: var(--doc-fluid-content, var(--monthly-bg)); overflow: hidden; margin-bottom: 14px; scroll-margin-top: 12px; box-shadow: 0 2px 8px #0f172a04; }
+.monthly-day-heading { position: relative; gap: 12px; padding: 11px 16px; border-bottom: 1px solid var(--monthly-border); background: var(--doc-fluid-inset, linear-gradient(110deg, var(--monthly-tint), var(--monthly-bg) 72%)); }
 .monthly-date-stamp { display: flex; align-items: baseline; justify-content: center; flex-direction: column; width: 42px; flex-shrink: 0; color: var(--monthly-accent); line-height: 1; }
 .monthly-date-stamp strong { font-size: 27px; font-weight: 800; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
 .monthly-date-stamp span { font-size: 10px; margin-top: 4px; letter-spacing: 1px; }

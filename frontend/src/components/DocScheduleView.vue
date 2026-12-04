@@ -65,6 +65,7 @@ import { attachCategoryMeta, categoryMetaKey, categoryTitle } from "../../../sha
 import { escapeReportHtml } from "../utils/monthlyDailyReport.js";
 import WeeklyTodoDayPicker from "./WeeklyTodoDayPicker.vue";
 import DocMiniCalendar from "./DocMiniCalendar.vue";
+import FluidBackgroundToggle from "./FluidBackgroundToggle.vue";
 import { useDocScheduleCalendar } from "../utils/docScheduleCalendar.js";
 import { createScheduleRecovery } from "../utils/docScheduleRecovery.js";
 import { useSwipeNavigation } from "../utils/useSwipeNavigation.js";
@@ -89,8 +90,10 @@ const props = defineProps({
   storageScope: {
     type: String,
     default: "anonymous"
-  }
+  },
+  fluidBackgroundEnabled: Boolean
 });
+const emit = defineEmits(["toggleFluidBackground"]);
 
 // Track all writes so an older save/reorder cannot restore a moved row's date.
 const openingWorkReport = ref(false);
@@ -327,7 +330,8 @@ function handleConfirmResult(result) {
 }
 
 const DEFAULT_SCHEDULE_PAGE_SIZE = 6;
-const schedulePageSizeOptions = [6, 7, 10, 15];
+const SCHEDULE_PAGE_SIZE_STORAGE_KEY = "ma_doc_schedule_page_size";
+const schedulePageSizeOptions = [2, 3, 6, 7, 10, 15];
 
 function createSchedulePagination(page = 1, pageSize = DEFAULT_SCHEDULE_PAGE_SIZE, totalDates = 0) {
   const totalPages = Math.max(1, Math.ceil(totalDates / pageSize));
@@ -343,8 +347,9 @@ function createSchedulePagination(page = 1, pageSize = DEFAULT_SCHEDULE_PAGE_SIZ
 }
 
 const schedulePage = ref(1);
-const schedulePageSize = ref(DEFAULT_SCHEDULE_PAGE_SIZE);
-const schedulePagination = ref(createSchedulePagination());
+const storedPageSize = Number(getScopedStorageItem(SCHEDULE_PAGE_SIZE_STORAGE_KEY, props.storageScope));
+const schedulePageSize = ref(schedulePageSizeOptions.includes(storedPageSize) ? storedPageSize : DEFAULT_SCHEDULE_PAGE_SIZE);
+const schedulePagination = ref(createSchedulePagination(schedulePage.value, schedulePageSize.value));
 const loadingSchedulePage = ref(false);
 const activeDocScheduleTab = ref("records");
 const mobileTabOrder = ["records", "monthly", "reports", "private", "links"];
@@ -1255,7 +1260,7 @@ function fetchWeeklyWorkspace(periodStart) {
 }
 
 // 载入数据
-async function loadBlocks(page = schedulePage.value) {
+async function loadBlocks(page = schedulePage.value, pageSize = schedulePageSize.value) {
   loading.value = true;
   try {
     if (blocks.value.length) await flushPendingBlockWrites();
@@ -1263,7 +1268,7 @@ async function loadBlocks(page = schedulePage.value) {
     const [res, privateRes, weeklyRes] = await Promise.all([
       getDocScheduleBlocks(props.sessionToken, null, null, {
         page,
-        pageSize: schedulePageSize.value,
+        pageSize,
         recordType: "daily"
       }),
       getDocScheduleBlocks(props.sessionToken, PRIVATE_TODO_DATE, PRIVATE_TODO_DATE, {
@@ -1275,7 +1280,7 @@ async function loadBlocks(page = schedulePage.value) {
     const normalItems = res.items || [];
     const privateItems = privateRes.items || [];
     const weeklyItems = weeklyRes;
-    schedulePagination.value = res.pagination || createSchedulePagination(page, schedulePageSize.value, normalItems.length);
+    schedulePagination.value = res.pagination || createSchedulePagination(page, pageSize, normalItems.length);
     schedulePage.value = schedulePagination.value.page;
     schedulePageSize.value = schedulePagination.value.pageSize;
 
@@ -1457,12 +1462,12 @@ async function changeSchedulePage(page) {
 
 async function changeSchedulePageSize(event) {
   const nextSize = Number(event.target.value);
-  if (refreshingRecords.value || loadingSelectedWeeklyReport.value || importingPreviousWeeklyTodos.value || !schedulePageSizeOptions.includes(nextSize) || loadingSchedulePage.value) return;
-  schedulePageSize.value = nextSize;
-  schedulePage.value = 1;
+  if (loading.value || refreshingRecords.value || loadingSchedulePage.value || loadingSelectedWeeklyReport.value
+    || importingPreviousWeeklyTodos.value || !schedulePageSizeOptions.includes(nextSize)) return;
+  setScopedStorageItem(SCHEDULE_PAGE_SIZE_STORAGE_KEY, props.storageScope, String(nextSize));
   loadingSchedulePage.value = true;
   try {
-    await loadBlocks(1);
+    await loadBlocks(1, nextSize);
   } catch (error) {
     console.error("切换日报分页大小失败", error);
   } finally {
@@ -1479,7 +1484,7 @@ async function createInitialBlock(dateStr) {
     schedule_date: dateStr,
     record_type: isPrivate ? "private_todo" : isWeekly ? "weekly" : "daily",
     period_start: isWeekly ? `${String(Number(dateStr.slice(0, 4)) - WEEKLY_REPORT_YEAR_OFFSET).padStart(4, "0")}${dateStr.slice(4)}` : null,
-    block_type: isPrivate ? "todo" : "text",
+    block_type: isWeekly ? "text" : "todo",
     content: "",
     completed: false,
     parent_category: isWeekly ? "本周" : "默认",
@@ -1899,11 +1904,12 @@ async function handleKeydown(event, block) {
       newSequence = block.sequence + 1000;
     }
 
+    const record = getRecordMetadata(block.schedule_date);
     const newBlock = {
       id: newId,
       schedule_date: block.schedule_date,
-      ...getRecordMetadata(block.schedule_date),
-      block_type: block.block_type,
+      ...record,
+      block_type: record.record_type === "daily" ? "todo" : block.block_type,
       content: newBlockContent,
       completed: false,
       parent_category: block.parent_category || "默认",
@@ -2207,6 +2213,18 @@ async function changeBlockCategory(block, targetParent, targetSub) {
   }
 }
 
+function findEmptyDefaultBlocks(dateStr, parentCatName = "默认") {
+  return blocks.value.filter((block) =>
+    block.schedule_date === dateStr
+    && (block.parent_category || "默认") === parentCatName
+    && (block.category || "常规") === "常规"
+    && (block.block_type === "text" || ((block.record_type || "daily") === "daily" && block.block_type === "todo"))
+    && !String(block.content || "").trim()
+    && !block.completed
+    && !block.todo_time
+  );
+}
+
 // 快速在当天内创建新分类
 async function createCategoryForDate(dateStr, parentCatName) {
   const popoverKey = `${dateStr}_${parentCatName}`;
@@ -2218,37 +2236,17 @@ async function createCategoryForDate(dateStr, parentCatName) {
 
   const newId = generateUUID();
 
-  // 查找并自动清理本大分类下原本自带的常规空文本行（防多余占位行）
-  const emptyDefaultBlocks = blocks.value.filter(
-    (b) =>
-      b.schedule_date === dateStr &&
-      (b.parent_category || "默认") === parentCatName &&
-      (b.category || "常规") === "常规" &&
-      b.block_type === "text" &&
-      String(b.content || "").trim() === "" &&
-      !b.completed &&
-      !b.todo_time
-  );
-  if (emptyDefaultBlocks.length > 0) {
-    const emptyIds = new Set(emptyDefaultBlocks.map((b) => b.id));
-    blocks.value = blocks.value.filter((b) => !emptyIds.has(b.id));
-    emptyDefaultBlocks.forEach(async (b) => {
-      try {
-        await deleteDocScheduleBlock(props.sessionToken, b.id);
-      } catch (err) {
-        console.error("自动清理默认空文本行失败", err);
-      }
-    });
-  }
-
+  // 记录常规占位行，等子分类创建成功后再清理。
+  const emptyDefaultBlocks = findEmptyDefaultBlocks(dateStr, parentCatName);
   const sameDayBlocks = blocks.value.filter((b) => b.schedule_date === dateStr);
   const maxSeq = sameDayBlocks.reduce((max, b) => Math.max(max, b.sequence), 0);
 
+  const record = getRecordMetadata(dateStr);
   const newBlock = {
     id: newId,
     schedule_date: dateStr,
-    ...getRecordMetadata(dateStr),
-    block_type: "text",
+    ...record,
+    block_type: record.record_type === "daily" ? "todo" : "text",
     content: "",
     completed: false,
     parent_category: parentCatName,
@@ -2260,16 +2258,23 @@ async function createCategoryForDate(dateStr, parentCatName) {
   syncStatus.value = "saving";
   try {
     await createDocScheduleBlock(props.sessionToken, newBlock);
+    const emptyIds = new Set(emptyDefaultBlocks.map((block) => block.id));
+    await Promise.all(findEmptyDefaultBlocks(dateStr, parentCatName)
+      .filter((block) => emptyIds.has(block.id))
+      .map(async (block) => {
+        await deleteDocScheduleBlock(props.sessionToken, block.id);
+        blocks.value = blocks.value.filter((item) => item.id !== block.id);
+      }));
     syncStatus.value = "synced";
   } catch (error) {
     syncStatus.value = "error";
-    console.error("创建分类新行失败", error);
+    console.error("创建分类或清理占位行失败", error);
   }
   focusBlock(newId);
 }
 
 // 快速在大分类下直接创建新行（归属于常规分类）
-async function createDirectBlockForParent(dateStr, parentCatName, blockType = "text") {
+async function createDirectBlockForParent(dateStr, parentCatName, blockType = "todo") {
   const newId = generateUUID();
   const sameDayBlocks = blocks.value.filter((b) => b.schedule_date === dateStr);
   const maxSeq = sameDayBlocks.reduce((max, b) => Math.max(max, b.sequence), 0);
@@ -2774,11 +2779,12 @@ async function createParentCategoryForDate(dateStr) {
   const sameDayBlocks = blocks.value.filter((b) => b.schedule_date === dateStr);
   const maxSeq = sameDayBlocks.reduce((max, b) => Math.max(max, b.sequence), 0);
 
+  const record = getRecordMetadata(dateStr);
   const newBlock = {
     id: newId,
     schedule_date: dateStr,
-    ...getRecordMetadata(dateStr),
-    block_type: "text",
+    ...record,
+    block_type: record.record_type === "daily" ? "todo" : "text",
     content: "",
     completed: false,
     parent_category: parentCatName,
@@ -3376,16 +3382,7 @@ async function importSelectedLastReportCategories() {
     return;
   }
 
-  const emptyDefaultBlocks = blocks.value.filter(
-    (b) =>
-      b.schedule_date === todayStr.value &&
-      (b.parent_category || "默认") === "默认" &&
-      (b.category || "常规") === "常规" &&
-      b.block_type === "text" &&
-      String(b.content || "").trim() === "" &&
-      !b.completed &&
-      !b.todo_time
-  );
+  const emptyDefaultBlocks = findEmptyDefaultBlocks(todayStr.value);
   if (emptyDefaultBlocks.length > 0) {
     const emptyIds = new Set(emptyDefaultBlocks.map((b) => b.id));
     blocks.value = blocks.value.filter((b) => !emptyIds.has(b.id));
@@ -3414,7 +3411,7 @@ async function importSelectedLastReportCategories() {
     newBlocks.push({
       id: generateUUID(),
       schedule_date: todayStr.value,
-      block_type: "text",
+      block_type: "todo",
       content: "",
       completed: false,
       parent_category: category.parent || "默认",
@@ -3543,17 +3540,8 @@ async function copyLastUnfinishedTodosToToday() {
   );
   if (!confirmed) return;
 
-  // 4. 静默清理今日生成的、没有内容的常规文本占位行
-  const emptyDefaultBlocks = blocks.value.filter(
-    (b) =>
-      b.schedule_date === todayStr.value &&
-      (b.parent_category || "默认") === "默认" &&
-      (b.category || "常规") === "常规" &&
-      b.block_type === "text" &&
-      String(b.content || "").trim() === "" &&
-      !b.completed &&
-      !b.todo_time
-  );
+  // 4. 静默清理今日生成的、没有内容的常规占位行
+  const emptyDefaultBlocks = findEmptyDefaultBlocks(todayStr.value);
   if (emptyDefaultBlocks.length > 0) {
     const emptyIds = new Set(emptyDefaultBlocks.map((b) => b.id));
     blocks.value = blocks.value.filter((b) => !emptyIds.has(b.id));
@@ -3781,15 +3769,7 @@ async function importSelectedHistoricalTodos() {
     return;
   }
 
-  const emptyDefaultBlocks = blocks.value.filter(
-    (block) => block.schedule_date === todayStr.value
-      && (block.parent_category || "默认") === "默认"
-      && (block.category || "常规") === "常规"
-      && block.block_type === "text"
-      && String(block.content || "").trim() === ""
-      && !block.completed
-      && !block.todo_time
-  );
+  const emptyDefaultBlocks = findEmptyDefaultBlocks(todayStr.value);
   if (emptyDefaultBlocks.length > 0) {
     const emptyIds = new Set(emptyDefaultBlocks.map((block) => block.id));
     blocks.value = blocks.value.filter((block) => !emptyIds.has(block.id));
@@ -4144,7 +4124,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="workspaceRef" class="doc-schedule-workspace doc-schedule-theme w-full max-w-none px-2 py-1 lg:h-full lg:overflow-hidden flex flex-col gap-2" :class="{ 'is-monthly-view': activeDocScheduleTab === 'monthly', 'is-work-report-view': activeDocScheduleTab === 'reports' }" @focusin="keepMobileFieldVisible">
+  <div ref="workspaceRef" class="doc-schedule-workspace doc-schedule-theme w-full max-w-none px-2 py-1 lg:h-full lg:overflow-hidden flex flex-col gap-2" :class="{ 'is-monthly-view': activeDocScheduleTab === 'monthly', 'is-work-report-view': activeDocScheduleTab === 'reports', 'has-fluid-background': fluidBackgroundEnabled }" @focusin="keepMobileFieldVisible">
     <DocScheduleTransferDialog v-if="todayTransferDialog" :date="todayTransferDialog.date"
                               :mode="todayTransferDialog.kind === 'category' ? 'category' : 'block'"
                               :category-name="todayTransferDialog.categoryName" :count="todayTransferDialog.count"
@@ -4186,7 +4166,7 @@ onBeforeUnmount(() => {
 
       <!-- 全局外置 Tab 切换按钮 (精致紧凑版) -->
       <div class="flex min-w-0 flex-wrap items-center justify-end gap-2">
-        <div v-if="documentLinks.length > 0" class="hidden flex-wrap items-center gap-1 rounded-xl border border-slate-100 bg-slate-50 p-0.5 lg:flex" aria-label="自定义文档链接">
+        <div v-if="documentLinks.length > 0" class="doc-header-links hidden flex-wrap items-center gap-1 rounded-xl border border-slate-100 bg-slate-50 p-0.5 lg:flex" aria-label="自定义文档链接">
           <a v-for="link in documentLinks"
              :key="link.id"
              :href="link.url"
@@ -4198,6 +4178,7 @@ onBeforeUnmount(() => {
             <span class="whitespace-nowrap">{{ link.title }}</span>
           </a>
         </div>
+      <div class="doc-header-navigation flex min-w-0 items-center gap-2">
       <div class="doc-view-tabs inline-flex items-center gap-1 p-0.5 bg-slate-50 border border-slate-100 rounded-xl" role="tablist" aria-label="工作日报视图" aria-description="左右滑动切换视图" v-bind="tabSwipe.bindings">
         <button @click="switchDocScheduleTab('records')"
                 class="h-7 px-3 rounded-lg text-[11px] font-black flex items-center gap-1 transition-all"
@@ -4245,6 +4226,12 @@ onBeforeUnmount(() => {
           <ExternalLink :size="13" />
           <span>文档链接</span>
         </button>
+      </div>
+      <FluidBackgroundToggle
+        class="doc-fluid-background-toggle"
+        :enabled="fluidBackgroundEnabled"
+        @toggle="emit('toggleFluidBackground')"
+      />
       </div>
       </div>
     </div>
@@ -4348,7 +4335,7 @@ onBeforeUnmount(() => {
 
             <select :value="schedulePageSize"
                     class="h-6 rounded-lg border border-slate-200 bg-white px-1.5 text-[10px] font-black text-slate-500 outline-none cursor-pointer"
-                    :disabled="loadingSchedulePage || refreshingRecords"
+                    :disabled="loading || loadingSchedulePage || refreshingRecords || loadingSelectedWeeklyReport || importingPreviousWeeklyTodos"
                     title="每页日期数量"
                     @change="changeSchedulePageSize">
               <option v-for="size in schedulePageSizeOptions" :key="size" :value="size">{{ size }}天/页</option>
@@ -4530,7 +4517,7 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-if="activeDocScheduleTab === 'links'">
-          <div class="mx-auto w-full max-w-4xl rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-7">
+          <div class="doc-links-panel mx-auto w-full max-w-4xl rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-7">
             <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-5">
               <div>
                 <h3 class="flex items-center gap-2 text-base font-black text-slate-800">
@@ -4559,7 +4546,7 @@ onBeforeUnmount(() => {
                 <p class="mt-1 text-xs text-slate-400">添加常用文档后，可从工作日报顶部快速打开。</p>
               </div>
               <div v-else class="mt-5 space-y-3">
-                <div v-for="(link, index) in documentLinkDrafts" :key="link.id || `new-${index}`" class="grid grid-cols-1 gap-3 rounded-2xl border border-slate-100 bg-slate-50/60 p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.25fr)_auto] md:items-center">
+                <div v-for="(link, index) in documentLinkDrafts" :key="link.id || `new-${index}`" class="doc-link-entry grid grid-cols-1 gap-3 rounded-2xl border border-slate-100 bg-slate-50/60 p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.25fr)_auto] md:items-center">
                   <input v-model="link.title" maxlength="64" type="text" placeholder="文档标题" aria-label="文档标题" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none transition-colors focus:border-violet-400 focus:ring-2 focus:ring-violet-100" />
                   <input v-model="link.url" maxlength="2048" type="url" placeholder="https://example.com/document" aria-label="文档链接" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none transition-colors focus:border-violet-400 focus:ring-2 focus:ring-violet-100" />
                   <input v-model="link.note" maxlength="255" type="text" placeholder="备注（悬停提示，可选）" aria-label="文档链接备注" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none transition-colors focus:border-violet-400 focus:ring-2 focus:ring-violet-100" />
@@ -4804,7 +4791,7 @@ onBeforeUnmount(() => {
                       </button>
 
                       <!-- 新建待办行 -->
-                      <button @click="createDirectBlockForParent(group.date, pCat.name, 'todo')"
+                      <button @click="createDirectBlockForParent(group.date, pCat.name)"
                               class="p-1 rounded-md text-slate-400 hover:bg-blue-50/60 hover:text-blue-600 border border-transparent hover:border-blue-100/30 transition-all scale-100 active:scale-95"
                               title="新建待办行">
                         <component :is="CheckSquare" :size="12" />
@@ -5576,6 +5563,73 @@ html.dark .schedule-recovery-notice { background: #451a03; color: #fde68a; borde
   padding-right: 6px;
 }
 
+.doc-fluid-background-toggle {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.doc-schedule-workspace.has-fluid-background {
+  --doc-fluid-panel: rgb(247 251 255 / 0.56);
+  --doc-fluid-content: rgb(250 252 255 / 0.72);
+  --doc-fluid-inset: rgb(255 255 255 / 0.24);
+  --doc-fluid-inset-hover: rgb(255 255 255 / 0.48);
+  --doc-fluid-edge: rgb(66 101 153 / 0.18);
+  --doc-fluid-week-tint: rgb(139 92 246 / 0.13);
+  --doc-fluid-muted-text: #475569;
+}
+
+html.dark .doc-schedule-workspace.has-fluid-background {
+  --doc-fluid-panel: rgb(15 25 44 / 0.65);
+  --doc-fluid-content: rgb(17 24 39 / 0.78);
+  --doc-fluid-inset: rgb(148 180 237 / 0.11);
+  --doc-fluid-inset-hover: rgb(148 180 237 / 0.21);
+  --doc-fluid-edge: rgb(163 192 255 / 0.2);
+  --doc-fluid-week-tint: rgb(139 92 246 / 0.22);
+  --doc-fluid-muted-text: #b3c2d8;
+}
+
+.doc-schedule-workspace.has-fluid-background :is(.doc-schedule-header, .doc-progress-card, .doc-date-nav-card) {
+  background-color: var(--doc-fluid-panel) !important;
+  border-color: var(--doc-fluid-edge);
+}
+
+.doc-schedule-workspace.has-fluid-background :is(.date-paper, .doc-links-panel, .doc-create-today) {
+  background-color: var(--doc-fluid-content) !important;
+  border-color: var(--doc-fluid-edge);
+}
+
+.doc-schedule-workspace.has-fluid-background .date-paper-weekly {
+  background-image: linear-gradient(120deg, var(--doc-fluid-week-tint), transparent 72%);
+}
+
+.doc-schedule-workspace.has-fluid-background .doc-create-today {
+  background-image: none;
+}
+
+.doc-schedule-workspace.has-fluid-background :is(
+  .doc-header-links, .doc-view-tabs, .doc-progress-counts > div, .doc-progress-note,
+  .parent-category-card, .category-header, .doc-link-entry
+) {
+  background-color: var(--doc-fluid-inset) !important;
+  border-color: var(--doc-fluid-edge);
+}
+
+.doc-schedule-workspace.has-fluid-background :is(.parent-category-card, .category-header):hover {
+  background-color: var(--doc-fluid-inset-hover) !important;
+}
+
+.doc-schedule-workspace.has-fluid-background .category-title-label {
+  background-color: transparent !important;
+  border-color: transparent;
+}
+
+.doc-schedule-workspace.has-fluid-background :is(.doc-progress-counts .text-slate-400, .category-header-title > .text-slate-400),
+.doc-schedule-workspace.has-fluid-background .daily-report-row-content textarea.line-through {
+  color: var(--doc-fluid-muted-text);
+  opacity: 1;
+}
+
 .date-paper-weekly {
   background:
     linear-gradient(135deg, rgb(245 243 255 / .86), rgb(255 255 255 / .96) 44%, rgb(238 242 255 / .72));
@@ -5946,9 +6000,19 @@ html.dark .doc-schedule-theme .input-time-compact:focus {
     width: 100%;
   }
 
+  .doc-header-navigation {
+    gap: 4px;
+  }
+
+  .doc-fluid-background-toggle {
+    width: 44px;
+    height: 44px;
+  }
+
   .doc-view-tabs {
     display: flex;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     overflow-x: auto;
     gap: 4px;
     padding: 4px;

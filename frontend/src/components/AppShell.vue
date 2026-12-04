@@ -6,7 +6,7 @@ import { loadTextDiffPage } from "../router/routes.js";
 import { createPageBindings } from "../navigation/pageBindings.js";
 import { installShellNavigation } from "../navigation/shellNavigation.js";
 import { showAppToast } from "../utils/appToast.js";
-import { Blocks, Bomb, Brain, Coffee, Folder, Grid2x2, Grid3x3, Home, Lightbulb, ListChecks, LogOut, Maximize2, Menu, Minimize2, CloudSun, Puzzle, RefreshCw, Waves, X, Zap } from "@lucide/vue";
+import { Blocks, Bomb, Brain, Coffee, Folder, Grid2x2, Grid3x3, Home, Lightbulb, ListChecks, LogOut, Maximize2, Menu, Minimize2, CloudSun, Puzzle, RefreshCw, X, Zap } from "@lucide/vue";
 import * as AllLucideIcons from "@lucide/vue";
 import { createDefaultMenuCatalog, mergeMenuCatalog, GAME_KEYS, GAME_PERMISSION_KEY, GAME_LEADERBOARD_PERMISSION_KEY } from "../navigation/menuCatalog.js";
 import { buildRoleParentMap as resolveRoleParentMap, getParentKeyForMenu, normalizeMenuKeys, canAccessPage } from "../navigation/accessPolicy.js";
@@ -26,6 +26,7 @@ import NotificationCenter from "./NotificationCenter.vue";
 import SidebarMenuTree from "./SidebarMenuTree.vue";
 import ThemeSwitcher from "./ThemeSwitcher.vue";
 import AmbientMeshBackground from "./AmbientMeshBackground.vue";
+import FluidBackgroundToggle from "./FluidBackgroundToggle.vue";
 import { getHomePreferences, listMenus, pixelPetRequest, saveHomePreferences } from "../api/client.js";
 import { DEFAULT_HOME_PREFERENCES } from "../../../shared/homePreferences.mjs";
 import { createPetSession } from "../utils/petSession.js";
@@ -171,6 +172,17 @@ const routeMenuItems = computed(() => {
 });
 const storageScope = computed(() => props.currentUser?.username || "anonymous");
 const HOME_FLUID_BG_STORAGE_KEY = "ma_home_fluid_background";
+const DOC_SCHEDULE_FLUID_BG_STORAGE_KEY = "ma_doc_schedule_fluid_background";
+
+const docScheduleFluidBackgroundEnabled = ref(true);
+watch(storageScope, (scope) => {
+  docScheduleFluidBackgroundEnabled.value = getScopedStorageItem(DOC_SCHEDULE_FLUID_BG_STORAGE_KEY, scope) !== "false";
+}, { immediate: true });
+
+function toggleDocScheduleFluidBackground() {
+  docScheduleFluidBackgroundEnabled.value = !docScheduleFluidBackgroundEnabled.value;
+  setScopedStorageItem(DOC_SCHEDULE_FLUID_BG_STORAGE_KEY, storageScope.value, String(docScheduleFluidBackgroundEnabled.value));
+}
 
 function readCachedFluidBackground(scope) {
   const cached = getScopedStorageItem(HOME_FLUID_BG_STORAGE_KEY, scope);
@@ -383,6 +395,7 @@ function toggleMenuGroup(menuKey) {
 }
 
 const activeKey = computed(() => route.name);
+const showDocScheduleFluidBackground = computed(() => activeKey.value === "doc-schedule" && docScheduleFluidBackgroundEnabled.value);
 const pageCycleOpened = ref(false);
 const mobileViewport = useMobileVisualViewport(() => ["personal-todo", "weather", "notes", "menstrual-cycle", "doc-schedule"].includes(activeKey.value));
 provide("holdTodoWorkbenchViewport", mobileViewport.hold);
@@ -786,6 +799,8 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
   openPetRoom: openCompanionRoom,
   openMenstrualClear,
   refreshMenus: fetchMenus,
+  docScheduleFluidBackgroundEnabled: docScheduleFluidBackgroundEnabled.value,
+  toggleDocScheduleFluidBackground,
   refreshUser: () => emit("refresh-user")
 }));
 </script>
@@ -798,6 +813,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
     :class="[{
       'is-home-standby': isHomeStandby,
       'is-home-shell': activeKey === 'home',
+      'has-doc-schedule-fluid-background': showDocScheduleFluidBackground,
       'is-fluid-bg-disabled': activeKey === 'home' && !fluidBackgroundEnabled,
       'is-personal-todo-shell': activeKey === 'personal-todo',
       'is-ios-standalone': isIosStandalone,
@@ -809,7 +825,8 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
     :style="[iosStandaloneViewportStyle, mobileViewport.style.value]"
   >
     <AmbientMeshBackground
-      v-if="activeKey === 'home' && fluidBackgroundEnabled"
+      v-if="(activeKey === 'home' && fluidBackgroundEnabled) || showDocScheduleFluidBackground"
+      :class="{ 'doc-schedule-mesh': showDocScheduleFluidBackground }"
       :paused="isMobileSidebarOpen"
     />
     <header
@@ -1038,21 +1055,12 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         <div class="topbar-actions">
           <ThemeSwitcher v-if="activeKey === 'home'" class="home-theme-switcher" compact icon-only />
           <LaunchPageSettings v-if="activeKey === 'home'" :session-token="sessionToken" :can-access="canAccessRoute" @saved="emit('refresh-user')" />
-          <button
+          <FluidBackgroundToggle
             v-if="activeKey === 'home'"
-            class="topbar-icon-button fluid-bg-toggle"
-            :class="{ 'is-active': fluidBackgroundEnabled }"
-            type="button"
-            role="switch"
-            :aria-checked="fluidBackgroundEnabled"
+            :enabled="fluidBackgroundEnabled"
             :disabled="fluidBackgroundSaving"
-            aria-label="流体动态背景开关"
-            :title="fluidBackgroundEnabled ? '流体动态背景：已开启（点击关闭）' : '流体动态背景：已关闭（点击开启）'"
-            @click="toggleFluidBackground"
-          >
-            <Waves :size="17" stroke-width="1.9" aria-hidden="true" />
-            <span class="fluid-bg-toggle-dot" aria-hidden="true"></span>
-          </button>
+            @toggle="toggleFluidBackground"
+          />
           <button
             v-if="activeKey === 'home' && canAccessGames"
             class="topbar-icon-button"
@@ -1134,6 +1142,22 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
 </template>
 
 <style scoped>
+.doc-schedule-mesh {
+  background:
+    radial-gradient(ellipse at 15% 18%, #cbe8ff, transparent 58%),
+    radial-gradient(ellipse at 82% 22%, #d6b8ff, transparent 62%),
+    radial-gradient(ellipse at 35% 92%, #6de3cf, transparent 64%),
+    #e4edfc;
+}
+
+html.dark .doc-schedule-mesh {
+  background:
+    radial-gradient(ellipse at 12% 16%, #0a4750, transparent 58%),
+    radial-gradient(ellipse at 79% 23%, #2d1d54, transparent 62%),
+    radial-gradient(ellipse at 55% 84%, #13356b, transparent 64%),
+    #050c18;
+}
+
 @media (max-width: 480px) {
   .mobile-app-bar.has-page-shortcuts {
     gap: 6px;

@@ -1326,7 +1326,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 1px solid var(--wr-line);
   border-radius: 22px;
-  background: var(--wr-bg);
+  background: var(--doc-fluid-content, var(--wr-bg));
   color: var(--wr-text);
   box-shadow: 0 1px 3px #0f172a08;
   overflow: hidden;
@@ -1418,7 +1418,7 @@ h2 {
   border-right: 1px solid var(--wr-line);
   min-height: 0;
   overflow-y: auto;
-  background: var(--wr-soft);
+  background: var(--doc-fluid-inset, var(--wr-soft));
   overscroll-behavior: contain;
 }
 .wr-aside-tabs {
