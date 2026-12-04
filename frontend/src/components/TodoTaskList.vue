@@ -40,16 +40,20 @@ const groups = computed(() => {
 <template>
   <section class="todo-task-list" :class="{ 'is-creating': creating, 'is-unclassified': allowClassify, 'is-empty': !items.length, 'is-continuous': continuous, 'has-bottom-composer': bottomComposer }" :aria-label="title">
     <header v-if="!bottomComposer" class="task-list-heading">
-      <h3>{{ title }} <span>{{ items.length }}</span></h3>
-      <button v-if="!allowClassify" type="button" class="task-list-add" aria-label="新建待办" @click="$emit('create')"><span><Plus :size="15" aria-hidden="true" />新增</span></button>
-      <span v-else class="task-list-hint">{{ items.length ? '可分配到任意象限' : '暂无待分类事项' }}</span>
+      <slot name="heading">
+        <h3>{{ title }} <span>{{ items.length }}</span></h3>
+        <button v-if="!allowClassify" type="button" class="task-list-add" aria-label="新建待办" @click="$emit('create')"><span><Plus :size="15" aria-hidden="true" />新增</span></button>
+        <span v-else class="task-list-hint">{{ items.length ? '可分配到任意象限' : '暂无待分类事项' }}</span>
+      </slot>
     </header>
     <div class="task-list-scroll" data-todo-scroll>
       <slot v-if="!bottomComposer" name="create-row" />
       <div v-if="!continuous && !items.length && !creating" class="task-list-empty">
-        <span class="task-empty-icon" aria-hidden="true"><Check :size="24" /></span>
-        <p>{{ allowClassify ? '暂无待分类事项' : '当天暂无待办' }}</p>
-        <span>{{ allowClassify ? '新事项可以在这里安排分类' : '点击新增，记下第一件事' }}</span>
+        <slot name="empty">
+          <span class="task-empty-icon" aria-hidden="true"><Check :size="24" /></span>
+          <p>{{ allowClassify ? '暂无待分类事项' : '当天暂无待办' }}</p>
+          <span>{{ allowClassify ? '新事项可以在这里安排分类' : '点击新增，记下第一件事' }}</span>
+        </slot>
       </div>
       <template v-for="group in groups" :key="group.key">
       <header v-if="continuous" class="task-group-heading" :data-task-group="group.key">
@@ -65,7 +69,7 @@ const groups = computed(() => {
           :style="mobile ? { transform: `translate3d(${swipeOffsetMap[todo.id] || 0}px, 0, 0)` } : undefined"
           @pointerdown="mobile && onTodoTouchStart($event, todo, false)" @pointermove="mobile && onTodoTouchMove($event, todo)"
           @pointerup="mobile && onTodoTouchEnd($event, todo)" @pointercancel="mobile && onTodoTouchCancel()"
-          @lostpointercapture="mobile && onTodoTouchCancel()" @click.capture="mobile && handleSwipeClick($event, todo)"
+          @lostpointercapture.self="mobile && onTodoTouchCancel()" @click.capture="mobile && handleSwipeClick($event, todo)"
           @keydown.esc="closeSwipeAction(todo.id)">
         <button type="button" class="task-check" :aria-label="todo.completed ? '恢复为未完成' : '标记完成'" :aria-pressed="!!todo.completed" :disabled="isMutating(todo.id)" @click="$emit('complete', todo)">
           <Loader2 v-if="isMutating(todo.id)" :size="20" class="animate-spin" />
@@ -83,7 +87,10 @@ const groups = computed(() => {
         </div>
         <div class="task-list-actions">
           <button type="button" aria-label="编辑待办" :disabled="isMutating(todo.id)" @click="$emit('edit', todo)"><Pencil :size="16" /></button>
-          <button v-if="allowClassify" type="button" aria-label="分配象限" :disabled="isMutating(todo.id)" @click="$emit('classify', todo)"><Move :size="16" /></button>
+          <button v-if="allowClassify" type="button" class="task-classify" aria-label="分配象限" :disabled="isMutating(todo.id)" @click="$emit('classify', todo)">
+            <Move :size="16" aria-hidden="true" />
+            <span class="task-classify-label" aria-hidden="true">归类</span>
+          </button>
           <button v-if="!mobile" type="button" aria-label="顺延一天" :disabled="isMutating(todo.id)" @click="$emit('postpone', todo)"><Repeat :size="16" /></button>
           <button v-if="!mobile" type="button" aria-label="删除待办" :disabled="isMutating(todo.id)" @click="$emit('delete', todo)"><Trash2 :size="16" /></button>
         </div>
@@ -128,6 +135,7 @@ button:active { background:var(--td-hover,#f0f5f4); }
 .task-reminder { color:var(--td-accent,#0f766e); }
 .task-list-actions { display:flex; flex-shrink:0; color:var(--td-muted,#637084); }
 .task-list-actions button { min-width:44px; width:44px; min-height:44px; }
+.task-classify-label { display:none; }
 .is-mobile-row .task-list-title { font-size:16px; }
 .is-mobile-row .task-list-row-content { transition:transform 200ms cubic-bezier(.2,.8,.2,1); touch-action:pan-y pinch-zoom; }
 .is-mobile-row .task-list-row-content.is-swiping { transition:none; user-select:none; -webkit-user-select:none; }

@@ -19,7 +19,7 @@ function setup(create) {
   const context = { ref, computed, nextTick, selectedDate, props: { sessionToken: 'test' }, todos: ref([]),
     workMode: ref('quadrant'), document: { activeElement: null }, quickAddReturnFocusElement: null,
     restoreFocus() {}, showCollaborationMessage() {}, dismissAppToast() {},
-    quickAddInputRef: ref(null), inlineCreateRowRef: ref(null), visibleMonth: ref('2026-09'), monthExpanded: ref(false),
+    quickAddInputRef: ref(null), visibleMonth: ref('2026-09'), monthExpanded: ref(false),
     todayKey: () => '2026-09-11', syncMobileInputViewport() {}, restoreMobileWorkbenchViewport() {},
     setSyncStatus() {}, invalidatePendingTodoLoads() {}, selectDate: key => { selectedDate.value = key; },
     createPersonalTodo: async (token, payload) => { calls.push(payload); return create ? create(payload) : { item: { id: 1, ...payload } }; }
@@ -105,34 +105,32 @@ test('failed save preserves changed date and permits retry without reminder', as
   assert.equal(s.api.quickAdd.value.visible, false);
 });
 
-test('inline creation preserves the draft on repeated add and blocks switching its date', async () => {
+test('the ordinary list dialog preserves its draft and selected date on repeated add', async () => {
   const s = setup();
   s.workMode.value = 'simple';
   let focused = 0;
-  s.inlineCreateRowRef.value = { focus() { focused++; } };
-  await s.api.openQuickAdd(undefined, true);
-  assert.equal(s.api.quickAdd.value.inline, true);
+  s.quickAddInputRef.value = { focus() { focused++; } };
+  await s.api.openQuickAdd();
+  assert.equal(s.api.quickAdd.value.visible, true);
   s.api.quickAdd.value.content = '保留中文草稿';
-  await s.api.openQuickAdd(undefined, true);
+  s.api.quickAdd.value.todoDate = '2026-09-12';
+  await s.api.openQuickAdd();
   assert.equal(s.api.quickAdd.value.content, '保留中文草稿');
+  assert.equal(s.api.quickAdd.value.todoDate, '2026-09-12');
   assert.equal(focused, 2);
-  s.api.selectDate('2026-09-12');
-  assert.equal(s.selectedDate.value, '2026-09-11');
   s.api.closeQuickAdd();
-  assert.equal(s.api.quickAdd.value.inline, false);
-  s.api.selectDate('2026-09-12');
-  assert.equal(s.selectedDate.value, '2026-09-12');
+  assert.equal(s.api.quickAdd.value.visible, false);
 });
 
-test('inline save rejects empty content and duplicate requests, retains failed draft, then retries', async () => {
+test('the ordinary list dialog rejects empty and duplicate saves, retains failed draft, then retries', async () => {
   let fail;
   let pending = new Promise((resolve, reject) => { fail = reject; });
   const s = setup(() => pending);
   s.workMode.value = 'simple';
-  await s.api.openQuickAdd(undefined, true);
+  await s.api.openQuickAdd();
   await s.api.saveQuickTodo();
   assert.equal(s.calls.length, 0);
-  s.api.quickAdd.value.content = ' 行内任务 ';
+  s.api.quickAdd.value.content = ' 清单任务 ';
   const saving = s.api.saveQuickTodo();
   await s.api.saveQuickTodo();
   s.api.closeQuickAdd();
@@ -140,13 +138,13 @@ test('inline save rejects empty content and duplicate requests, retains failed d
   assert.equal(s.api.quickAdd.value.visible, true);
   fail(Error('模拟网络故障'));
   await saving;
-  assert.equal(s.api.quickAdd.value.inline, true);
-  assert.equal(s.api.quickAdd.value.content, ' 行内任务 ');
+  assert.equal(s.api.quickAdd.value.visible, true);
+  assert.equal(s.api.quickAdd.value.content, ' 清单任务 ');
   assert.equal(s.api.quickAdd.value.saving, false);
   pending = Promise.resolve({ item: { id: 3, ...s.calls[0] } });
   await s.api.saveQuickTodo();
   assert.equal(s.calls.length, 2);
-  assert.equal(s.calls[1].content, '行内任务');
+  assert.equal(s.calls[1].content, '清单任务');
   assert.equal(s.calls[1].todo_date, '2026-09-11');
   assert.equal(s.calls[1].quadrant, null);
   assert.equal(s.calls[1].remind_at, null);

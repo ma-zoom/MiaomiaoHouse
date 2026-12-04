@@ -35,6 +35,7 @@ test('mobile rows reveal deletion through swipe, block edit misclicks and retain
     assert.equal(remove.getAttribute('aria-hidden'), 'true');
     pointer(front, 'pointerdown', 220, 120);
     pointer(front, 'pointermove', 110, 121);
+    pointer(rows[0].querySelector('.task-list-content'), 'lostpointercapture', 110, 121);
     pointer(front, 'pointerup', 110, 121);
     await nextTick();
     assert.equal(front.style.transform, 'translate3d(-76px, 0, 0)');
