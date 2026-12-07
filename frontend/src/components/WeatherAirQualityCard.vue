@@ -38,13 +38,14 @@ function closeDetails() {
     <header class="aq-header">
       <div class="aq-title-group">
         <Wind :size="14" class="aq-icon" aria-hidden="true" />
-        <h4>空气质量</h4>
+        <h3 class="weather-section-title">空气质量</h3>
         <span v-if="airQuality?.standardName" class="aq-std">{{ airQuality.standardName }}</span>
       </div>
       <button
         ref="trigger"
         type="button"
-        class="aq-detail-btn"
+        class="weather-control weather-control--detail aq-detail-btn"
+        aria-haspopup="dialog"
         :disabled="!airQuality"
         @click="openDetails"
       >
@@ -89,7 +90,7 @@ function closeDetails() {
     <Teleport to="body">
       <dialog
         ref="dialog"
-        class="weather-insight-dialog"
+        class="weather-insight-dialog weather-control-surface"
         aria-labelledby="weather-aq-dialog-title"
         @click.self="closeDetails"
         @close="trigger?.focus({ preventScroll: true })"
@@ -99,7 +100,7 @@ function closeDetails() {
             <h2 id="weather-aq-dialog-title">空气质量详情</h2>
             <p>{{ airQuality?.standardName || "实时空气质量监测" }}</p>
           </div>
-          <button type="button" class="insight-dialog-close" aria-label="关闭空气质量详情" @click="closeDetails">×</button>
+          <button type="button" class="weather-control weather-control--close" aria-label="关闭空气质量详情" @click="closeDetails">×</button>
         </header>
 
         <div v-if="airQuality" class="insight-dialog-body">
@@ -168,37 +169,14 @@ function closeDetails() {
   gap: 6px;
   min-width: 0;
 }
-.aq-title-group h4 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.2;
-}
 .aq-icon { color: #0f766e; flex-shrink: 0; }
 .aq-std {
-  font-size: 10px;
-  color: #64748b;
+  font-size: 12px;
+  color: var(--weather-control-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.aq-detail-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 24px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: #0f766e;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.aq-detail-btn:disabled { opacity: 0.45; cursor: default; }
-.aq-detail-btn:hover:not(:disabled) { text-decoration: underline; }
-.aq-detail-btn:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; border-radius: 4px; }
 
 .aq-body {
   display: flex;
@@ -297,10 +275,6 @@ function closeDetails() {
 }
 :global(html.dark .aq-icon),
 :global(.weather-local-night .aq-icon),
-:global(html.dark .aq-detail-btn),
-:global(.weather-local-night .aq-detail-btn) {
-  color: #5eead4;
-}
 :global(html.dark .aq-std),
 :global(.weather-local-night .aq-std),
 :global(html.dark .aq-primary),
@@ -338,16 +312,6 @@ function closeDetails() {
 .insight-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
 .insight-dialog-header h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .insight-dialog-header p { margin: 3px 0 0; font-size: 12px; color: #64748b; }
-.insight-dialog-close {
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  border: 1px solid #cbd5e1;
-  background: transparent;
-  font-size: 24px;
-  cursor: pointer;
-}
 .insight-dialog-body { display: flex; flex-direction: column; gap: 16px; }
 .aq-dialog-hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
 .aq-dialog-label { font-size: 12px; color: #64748b; }
@@ -386,11 +350,9 @@ function closeDetails() {
   color: #b4c4d8;
 }
 :global(html.dark .aq-dialog-tile em) { color: #5eead4; }
-:global(html.dark .insight-dialog-close) { border-color: #475569; color: #e2e8f0; }
 
 @media (min-width: 1280px) {
   .weather-aq-card { padding: 8px 12px; gap: 4px; }
-  .aq-detail-btn { min-height: 20px; }
   .aq-body { flex: 1 1 0; min-height: 0; justify-content: space-between; gap: 4px; }
   .aq-score { font-size: 22px; }
   .aq-pollutant-pill { padding: 2px 7px; }
@@ -404,8 +366,6 @@ function closeDetails() {
     padding: 12px;
     border-radius: 16px;
   }
-  .aq-title-group h4 { font-size: 15px; }
-  .aq-detail-btn { min-height: 44px; min-width: 44px; justify-content: flex-end; font-size: 13px; }
   .aq-advice { white-space: normal; font-size: 12px; }
   .weather-insight-dialog {
     width: 100%;

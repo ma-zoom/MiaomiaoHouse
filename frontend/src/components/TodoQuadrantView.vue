@@ -1181,14 +1181,14 @@ function openCreate(quadrantKey) {
 }
 
 // 快捷添加弹层：默认保留上次选择的象限，保存后关闭。
-async function openQuickAdd(quadrantKey) {
+async function openQuickAdd(quadrantKey, returnFocus = document.activeElement) {
   if (quickAdd.value.saving) return;
   if (quickAdd.value.visible) {
     quickAddInputRef.value?.focus({ preventScroll: true });
     syncMobileInputViewport();
     return;
   }
-  quickAddReturnFocusElement = document.activeElement;
+  quickAddReturnFocusElement = returnFocus;
   quickAdd.value = {
     visible: true,
     todoDate: selectedDate.value,
@@ -1885,7 +1885,7 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <!-- 移动端顶栏：左右切日期，模式与刷新同一行，不再展示周历条。 -->
+    <!-- 移动端顶栏：日期步进、模式切换与快捷操作。 -->
     <header class="todo-mobile-header todo-mobile-only shrink-0 md:hidden">
       <h2 class="sr-only">个人待办</h2>
       <div class="mobile-date-stepper">
@@ -1909,18 +1909,21 @@ onUnmounted(() => {
           <ChevronRight class="h-5 w-5" />
         </button>
       </div>
-      <nav class="todo-mobile-mode-switch todo-mode-options" aria-label="待办模式">
-        <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')">普通清单</button>
-        <button type="button" :aria-pressed="workMode === 'quadrant'" :disabled="modeSwitchDisabled" @click="switchWorkMode('quadrant')">四象限</button>
-      </nav>
-      <div class="mobile-header-tools shrink-0" aria-label="日期与数据操作">
+      <div class="mobile-header-tools">
+        <nav class="todo-mobile-mode-switch todo-mode-options" aria-label="待办模式">
+          <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')">普通清单</button>
+          <button type="button" :aria-pressed="workMode === 'quadrant'" :disabled="modeSwitchDisabled" @click="switchWorkMode('quadrant')">四象限</button>
+        </nav>
+        <button type="button" class="mobile-header-action" :disabled="!todoPreferences.ready.value"
+          aria-label="回到今天" title="回到今天" @click="goToday">
+          <span class="mobile-header-control"><CalendarCheck2 class="h-4 w-4" aria-hidden="true" /></span>
+        </button>
         <button type="button" class="mobile-header-action" :disabled="refreshAction.loading" :aria-busy="refreshAction.loading"
           aria-label="刷新待办和日历数据" title="刷新待办和日历数据" @click="refreshPageData">
           <span class="mobile-header-control"><RefreshCw class="h-4 w-4" :class="refreshAction.loading ? 'animate-spin' : ''" /></span>
         </button>
         <TodoMobileMoreMenu :disabled="!todoPreferences.ready.value" :has-preference-error="todoPreferences.status.value === 'error'">
           <template #default="{ close }">
-            <button type="button" role="menuitem" class="todo-more-action" @click="close(); goToday()"><CalendarCheck2 class="h-4 w-4" />回到今天</button>
             <div class="todo-more-week-navigation" data-menu-row role="group" aria-label="切换周">
               <button type="button" role="menuitem" class="todo-more-action" @click="close(); shiftWeek(-7)"><ChevronLeft class="h-4 w-4" aria-hidden="true" />上一周</button>
               <button type="button" role="menuitem" class="todo-more-action" @click="close(); shiftWeek(7)">下一周<ChevronRight class="h-4 w-4" aria-hidden="true" /></button>
@@ -2156,12 +2159,12 @@ onUnmounted(() => {
 
         <!-- 移动端列表模式 -->
         <template v-else>
-          <div ref="radialStageRef" class="todo-mobile-list-container flex-1 min-h-0 overflow-y-auto space-y-3 pt-2">
+          <div class="todo-mobile-list-container flex-1 min-h-0 overflow-y-auto space-y-3">
             <div
               v-for="quadrant in QUADRANTS"
               :key="quadrant.key"
               class="todo-q-card rounded-xl border p-3 shadow-sm transition-shadow dark:border-slate-800"
-              :class="[quadrant.cardBorder, quadrant.cardBg, `is-${quadrant.color}`, { 'is-radial-target': radialAdd.active && radialAdd.quadrantKey === quadrant.key }]"
+              :class="[quadrant.cardBorder, quadrant.cardBg, `is-${quadrant.color}`]"
             >
               <div class="todo-q-head flex items-center justify-between px-1 py-1">
                 <div class="flex items-center gap-1.5" :class="quadrant.titleText">
@@ -2278,9 +2281,13 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
+          <footer class="task-list-composer">
+            <button type="button" class="task-composer-trigger" aria-label="新建待办" aria-haspopup="dialog"
+              @click="openQuickAdd(undefined, $event.currentTarget)">添加待办…</button>
+          </footer>
         </template>
         </template>
-        <Teleport to="body">
+        <Teleport v-if="viewMode === 'grid'" to="body">
           <div
             v-if="radialAnchor"
             v-show="!quickAdd.visible && !unclassifiedOpen"
@@ -2412,7 +2419,7 @@ onUnmounted(() => {
           <span>放假</span>
           <span class="calendar-workday-badge legend-badge">班</span>
           <span>调休上班</span>
-          <span class="todo-pending-mark legend-mark"></span>
+          <span class="todo-pending-mark legend-mark" aria-hidden="true"></span>
           <span>有未完成</span>
         </div>
       </div>
@@ -2720,6 +2727,10 @@ onUnmounted(() => {
                 <span v-else-if="cell.isWorkdayOverride" class="calendar-workday-badge">班</span>
                 <span v-if="!cell.isBlank" class="calendar-lunar" :class="{ 'is-holiday-label': cell.isHoliday, 'is-workday-label': cell.isWorkdayOverride }">{{ cell.lunarText }}</span>
               </button>
+            </div>
+            <div class="todo-month-pending-legend">
+              <span class="todo-pending-mark" aria-hidden="true"></span>
+              <span>有未完成</span>
             </div>
           </div>
       </section>
@@ -4318,42 +4329,6 @@ button.calendar-day:disabled {
   color: rgba(255, 255, 255, 0.88);
 }
 
-/* 月历使用边缘状态条；紧凑周历使用日期下方圆点。 */
-.calendar-day.has-pending:not(.is-blank)::before {
-  content: "";
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 2px;
-  width: 3px;
-  border-radius: 9999px;
-  background: #818cf8;
-  pointer-events: none;
-}
-
-.calendar-day.is-selected.has-pending::before,
-.calendar-day.is-today.has-pending::before {
-  background: rgba(255, 255, 255, 0.82);
-}
-
-.todo-pending-mark {
-  display: inline-block;
-  width: 3px;
-  height: 16px;
-  border-radius: 9999px;
-  background: #818cf8;
-}
-
-.todo-pending-mark.legend-mark {
-  margin-left: 8px;
-  flex: 0 0 auto;
-}
-
-:global(html.dark .calendar-day.has-pending:not(.is-selected):not(.is-today)::before),
-:global(html.dark .todo-pending-mark) {
-  background: #a5b4fc;
-}
-
 :global(html.dark .mobile-icon-button:active),
 :global(html.dark .desktop-icon-button:hover) {
   color: #c7d2fe;
@@ -4830,7 +4805,7 @@ html.dark .todo-island-toast {
   .todo-mobile-quadrant-icon { display: none; }
 }
 
-/* 移动日期步进、模式与刷新挤在一行，把高度留给四象限。 */
+/* 移动端顶栏与快速新建布局。 */
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
   .todo-page > .todo-mobile-header {
     display: flex;
@@ -4840,9 +4815,6 @@ html.dark .todo-island-toast {
     min-height: 52px;
     padding: 2px 4px 0;
   }
-  .todo-mobile-header .mobile-header-tools { display: flex; grid-template-columns: none; }
-  .todo-mobile-mode-switch { min-width: 0; gap: 2px; padding: 2px; }
-  .todo-mobile-mode-switch button { flex: 1; min-width: 0; min-height: 32px; padding: 0 6px; white-space: nowrap; font-size: 12px; }
   .todo-quick-title-desktop { display: none; }
   .todo-quick-title-mobile { display: inline; }
   .todo-quick-picked { display: block; margin: 8px 0 0; }
@@ -4958,8 +4930,7 @@ html.dark .todo-island-toast {
   white-space: nowrap;
   transform: translateX(-50%);
 }
-.todo-mobile-quadrant-card.is-radial-target,
-.todo-mobile .todo-q-card.is-radial-target {
+.todo-mobile-quadrant-card.is-radial-target {
   outline: 2px solid var(--q, #fb7185);
   outline-offset: 1px;
 }

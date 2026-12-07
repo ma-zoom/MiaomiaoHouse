@@ -70,12 +70,13 @@ function closeDialog() {
       <button
         ref="trigger"
         type="button"
-        class="indices-all-btn"
+        class="weather-control weather-control--detail indices-all-btn"
+        aria-haspopup="dialog"
         :disabled="!items.length"
         @click="openDialog(null)"
       >
         <span>全部 {{ items.length }} 项</span>
-        <ChevronRight :size="12" aria-hidden="true" />
+        <ChevronRight :size="13" aria-hidden="true" />
       </button>
     </header>
 
@@ -104,7 +105,7 @@ function closeDialog() {
     <Teleport to="body">
       <dialog
         ref="dialog"
-        class="weather-insight-dialog"
+        class="weather-insight-dialog weather-control-surface"
         aria-labelledby="weather-indices-dialog-title"
         @click.self="closeDialog"
         @close="trigger?.focus({ preventScroll: true })"
@@ -114,7 +115,7 @@ function closeDialog() {
             <h2 id="weather-indices-dialog-title">今日生活指数详情</h2>
             <p>由和风天气提供当日分项建议</p>
           </div>
-          <button type="button" class="insight-dialog-close" aria-label="关闭生活指数详情" @click="closeDialog">×</button>
+          <button type="button" class="weather-control weather-control--close" aria-label="关闭生活指数详情" @click="closeDialog">×</button>
         </header>
 
         <div class="indices-dialog-list">
@@ -151,22 +152,6 @@ function closeDialog() {
 }
 .indices-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .indices-header h4 { margin: 0; font-size: 11.5px; font-weight: 700; color: #334155; }
-.indices-all-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  min-height: 24px;
-  padding: 0 2px;
-  border: 0;
-  background: transparent;
-  color: #0f766e;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.indices-all-btn:disabled { opacity: 0.45; cursor: default; }
-.indices-all-btn:hover:not(:disabled) { text-decoration: underline; }
-.indices-all-btn:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; border-radius: 4px; }
 
 .indices-grid {
   display: grid;
@@ -216,8 +201,6 @@ function closeDialog() {
 
 :global(html.dark .indices-header h4),
 :global(.weather-local-night .indices-header h4) { color: #e2e8f0; }
-:global(html.dark .indices-all-btn),
-:global(.weather-local-night .indices-all-btn) { color: #5eead4; }
 :global(html.dark .index-tile),
 :global(.weather-local-night .index-tile) {
   background: rgba(15, 23, 42, 0.34);
@@ -254,7 +237,6 @@ function closeDialog() {
 .insight-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .insight-dialog-header h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .insight-dialog-header p { margin: 3px 0 0; font-size: 12px; color: #64748b; }
-.insight-dialog-close { flex-shrink: 0; width: 44px; height: 44px; border-radius: 12px; border: 1px solid #cbd5e1; background: transparent; font-size: 24px; cursor: pointer; }
 .indices-dialog-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .indices-dialog-card {
   padding: 12px;
@@ -276,13 +258,11 @@ function closeDialog() {
 
 :global(html.dark .weather-insight-dialog) { background: #172638; color: #e2e8f0; border-color: #334155; color-scheme: dark; }
 :global(html.dark .insight-dialog-header p) { color: #b4c4d8; }
-:global(html.dark .insight-dialog-close) { border-color: #475569; color: #e2e8f0; }
 :global(html.dark .indices-dialog-card) { background: rgba(15, 23, 42, 0.45); border-color: #334155; }
 :global(html.dark .indices-dialog-card p) { color: #cbd5e1; }
 
 @container weather-life (min-width: 0px) {
   .weather-indices-section { flex: 1 1 0; min-height: 0; gap: 5px; padding-top: 7px; }
-  .indices-all-btn { min-height: 20px; }
   .indices-grid { flex: 1 1 0; grid-auto-rows: minmax(0, 1fr); gap: 6px; min-height: 0; }
   .index-tile {
     justify-content: center;
@@ -307,7 +287,6 @@ function closeDialog() {
 @container weather-life (min-height: 305px) and (max-height: 369px) {
   .weather-indices-section { gap: 4px; padding-top: 6px; }
   .indices-header h4 { font-size: 11.5px; }
-  .indices-all-btn { min-height: 18px; font-size: 11px; }
   .indices-grid { gap: 5px; }
   .index-tile { gap: 1px; padding-block: 2px; }
   .index-tile.is-secondary { display: flex; }
@@ -315,7 +294,6 @@ function closeDialog() {
 @container weather-life (min-height: 370px) {
   .weather-indices-section { gap: 5px; padding-top: 7px; }
   .indices-header h4 { font-size: 12px; }
-  .indices-all-btn { min-height: 20px; font-size: 11px; }
   .indices-grid { gap: 6px; }
   .index-tile { padding-inline: 9px; }
   .index-tile-top { font-size: 11.5px; }
@@ -337,7 +315,7 @@ function closeDialog() {
 @container weather-life (max-height: 260px) {
   .weather-indices-section { gap: 2px; padding-top: 4px; }
   .indices-header h4 { font-size: 11px; line-height: 15px; }
-  .indices-all-btn { min-height: 15px; font-size: 10.5px; }
+  .indices-header .weather-control { --weather-control-height: 20px; }
   .indices-grid { gap: 4px; }
   .index-tile { gap: 1px; padding: 2px 6px; }
   .index-tile-top { font-size: 11px; }
@@ -345,7 +323,6 @@ function closeDialog() {
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
   .weather-indices-section { flex: 0 0 auto; min-height: auto; }
   .indices-header h4 { font-size: 13px; }
-  .indices-all-btn { min-height: 44px; min-width: 44px; justify-content: flex-end; font-size: 13px; }
   .indices-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .index-tile { min-height: 52px; padding: 8px 10px; }
   .index-tile-top { font-size: 11px; }

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch, onUnmounted } from "vue";
+import "../styles/weatherControls.css";
 import { 
   Sun, 
   Cloud, 
@@ -16,6 +17,7 @@ import {
   Sunset, 
   Search, 
   MapPin, 
+  LocateFixed,
   Loader2, 
   Sparkles,
   ChartNoAxesCombined,
@@ -1601,7 +1603,7 @@ onUnmounted(() => {
             <MapPin class="animate-bounce" :size="20" />
           </div>
           <div class="weather-location-copy">
-            <h2 class="weather-city-title text-xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+            <h2 class="weather-city-title text-xl font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
               <span class="weather-place-name weather-city-name-static" :title="weatherPlace.title">{{ weatherPlace.title }}</span>
               <button ref="cityToggleButton" type="button" class="weather-city-toggle" :aria-expanded="isCityPickerOpen" aria-haspopup="dialog" aria-controls="weather-city-picker-dialog" :aria-label="`切换城市，${weatherPlace.title}`" title="切换城市" @click="toggleCityPicker">
                 <span class="weather-city-name-text">{{ weatherPlace.title }}</span><ChevronDown :size="16" aria-hidden="true"/>
@@ -1620,16 +1622,19 @@ onUnmounted(() => {
           <button
             ref="locationButton"
             type="button"
-            class="weather-locate-button"
+            class="weather-control weather-locate-button"
             :disabled="isLocating"
             :aria-busy="isLocating"
             :aria-pressed="!!currentCity.isDeviceLocation && !currentCity.isLocationFallback"
             title="获取当前设备所在位置的天气"
             @click="detectLocation"
           >
-            <Loader2 v-if="isLocating" :size="15" class="weather-locate-icon animate-spin" aria-hidden="true" />
-            <MapPin v-else :size="15" class="weather-locate-icon" aria-hidden="true" />
-            <span>{{ isLocating ? '正在定位...' : '使用当前位置' }}</span>
+            <Loader2 v-if="isLocating" :size="14" class="animate-spin" aria-hidden="true" />
+            <LocateFixed v-else :size="14" aria-hidden="true" />
+            <span class="weather-locate-label">
+              <span :class="{ 'is-hidden': isLocating }" :aria-hidden="isLocating">使用当前位置</span>
+              <span v-if="isLocating">正在定位…</span>
+            </span>
           </button>
         </div>
   
@@ -1643,7 +1648,7 @@ onUnmounted(() => {
               v-model="searchQuery"
               type="text"
               placeholder="搜索国内城市..."
-              class="weather-search-input input input-sm input-bordered bg-white/50 dark:bg-slate-900/40 border-slate-200/50 dark:border-slate-800/50 w-full pl-9 pr-12 text-xs shadow-soft backdrop-blur-md focus:border-primary/60 focus:outline-none transition-all duration-300 rounded-xl"
+              class="weather-search-input"
               aria-label="搜索国内城市"
               aria-autocomplete="list"
               aria-controls="weather-city-results"
@@ -1654,7 +1659,7 @@ onUnmounted(() => {
             <Search class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" :size="14" />
             <button
               v-if="searchQuery"
-              class="weather-search-clear btn btn-ghost btn-xs px-1.5 h-6 min-h-0 absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md text-[10px] text-slate-400"
+              class="weather-search-clear"
               type="button"
               aria-label="清除城市搜索内容"
               @click="clearCitySearch"
@@ -1689,7 +1694,7 @@ onUnmounted(() => {
                 @keydown.space.prevent="selectCity(city)"
               >
                 <span class="text-slate-800 dark:text-slate-200 font-medium text-sm">{{ city.name }}</span>
-                <span class="text-[10px] text-slate-500">
+                <span class="weather-search-result-detail">
                   {{ city.admin1 }} · {{ city.country }} (纬度: {{ city.latitude.toFixed(2) }}, 经度: {{ city.longitude.toFixed(2) }})
                 </span>
               </li>
@@ -1713,14 +1718,11 @@ onUnmounted(() => {
         <!-- 手动坐标按钮 -->
         <button
           type="button"
-          class="weather-quick-chip px-3 py-1 text-xs font-bold rounded-full border transition-colors duration-300 flex items-center gap-1.5 shadow-sm"
-          :class="currentCity.isManual
-            ? 'bg-primary text-primary-content border-primary'
-            : 'bg-white/40 dark:bg-slate-900/30 border-slate-200/40 dark:border-slate-800/40 text-slate-600 dark:text-slate-300 hover:bg-white/60 hover:border-slate-300'"
+          class="weather-control weather-quick-chip"
           :aria-pressed="!!currentCity.isManual && !currentCity.isLocationFallback"
           @click="openCoordsModal"
         >
-          <Map :size="11" />
+          <Map :size="14" aria-hidden="true" />
           <span>手动输入坐标</span>
         </button>
 
@@ -1728,10 +1730,7 @@ onUnmounted(() => {
           v-for="qc in quickCities"
           :key="qc.name"
           type="button"
-          class="weather-quick-chip px-3 py-1 text-xs font-bold rounded-full border transition-colors duration-300 shadow-sm"
-          :class="currentCity.name === qc.name 
-            ? 'bg-primary text-primary-content border-primary' 
-            : 'bg-white/40 dark:bg-slate-900/30 border-slate-200/40 dark:border-slate-800/40 text-slate-600 dark:text-slate-300 hover:bg-white/60 hover:border-slate-300'"
+          class="weather-control weather-quick-chip"
           :aria-pressed="currentCity.name === qc.name"
           @click="selectQuickCity(qc)"
         >
@@ -1745,7 +1744,7 @@ onUnmounted(() => {
         <dialog
           id="weather-city-picker-dialog"
           ref="cityPickerDialog"
-          class="weather-city-picker-dialog"
+          class="weather-city-picker-dialog weather-control-surface"
           :style="cityPickerViewportStyle"
           aria-labelledby="weather-city-picker-title"
           @cancel.prevent="closeCityPicker(true)"
@@ -1753,7 +1752,7 @@ onUnmounted(() => {
         >
           <header class="insight-dialog-header">
             <h2 id="weather-city-picker-title">切换城市</h2>
-            <button type="button" class="insight-dialog-close" aria-label="关闭城市选择" @click="closeCityPicker(true)">×</button>
+            <button type="button" class="weather-control weather-control--close" aria-label="关闭城市选择" @click="closeCityPicker(true)">×</button>
           </header>
         </dialog>
       </Teleport>
@@ -1785,37 +1784,34 @@ onUnmounted(() => {
             <div class="weather-live-content relative z-10 p-4 xl:p-3.5 flex flex-row justify-between items-center h-full w-full">
               <!-- 左侧文字详情 -->
               <div class="weather-live-copy flex flex-col justify-between h-full space-y-1 min-w-0">
-                <div class="weather-live-badges flex items-center gap-1.5 flex-wrap">
-                  <span class="badge badge-sm bg-white/25 border-none text-current font-extrabold backdrop-blur-sm shadow-sm shrink-0">
-                    实时天气
-                  </span>
-                  <span v-if="weatherSourceLabel" class="weather-source-label text-[9px] opacity-75 font-black bg-black/5 dark:bg-white/10 px-1.5 py-0.5 rounded backdrop-blur-sm shrink-0">
-                    {{ weatherSourceLabel }}
-                  </span>
-                  <!-- 气象灾害预警固定槽位胶囊 (零布局抖动) -->
+                <div class="weather-live-badges">
+                  <div class="weather-live-heading">
+                    <h3 class="weather-section-title">实时天气</h3>
+                    <span v-if="weatherSourceLabel" class="weather-source-label" :title="weatherSourceLabel">{{ weatherSourceLabel }}</span>
+                  </div>
                   <button
                     ref="alertTrigger"
                     type="button"
-                    class="weather-alert-pill shrink-0"
-                    :class="{ 'has-alerts': activeAlerts.length > 0 }"
-                    :style="primaryAlertMeta ? { color: primaryAlertMeta.accent, backgroundColor: primaryAlertMeta.bg, borderColor: primaryAlertMeta.border } : undefined"
+                    class="weather-control weather-alert-pill"
+                    :data-severity="primaryAlertMeta?.tone"
+                    aria-haspopup="dialog"
                     :title="activeAlerts.length ? activeAlerts[0].headline : '查看气象预警状态'"
                     @click="openAlertDialog"
                   >
-                    <ShieldAlert v-if="activeAlerts.length" :size="11" aria-hidden="true" />
-                    <ShieldCheck v-else :size="11" aria-hidden="true" />
+                    <ShieldAlert v-if="activeAlerts.length" :size="13" aria-hidden="true" />
+                    <ShieldCheck v-else :size="13" aria-hidden="true" />
                     <span>{{ activeAlerts.length ? `${activeAlerts[0].eventName || '气象预警'}${activeAlerts.length > 1 ? ` (${activeAlerts.length})` : ''}` : '无预警' }}</span>
                   </button>
                   <!-- 重新获取最新天气按钮 -->
                   <button
                     type="button"
-                    class="weather-refresh-button shrink-0"
+                    class="weather-control weather-refresh-button"
                     :aria-busy="isLoadingWeather || isRefreshingWeather"
                     :aria-label="refreshButtonTitle"
                     @click="refreshWeather"
                     :title="refreshButtonTitle"
                   >
-                    <span class="weather-refresh-icon" :class="{ 'is-spinning': isLoadingWeather || isRefreshingWeather }" aria-hidden="true"><Check v-if="refreshSucceeded && !isLoadingWeather && !isRefreshingWeather" class="weather-refresh-check" :size="10" :stroke-width="1.7"/><CircleX v-else-if="refreshFailed && !isLoadingWeather && !isRefreshingWeather" class="weather-refresh-error" :size="10" :stroke-width="1.7"/><RotateCcw v-else :size="10" :stroke-width="1.7" /></span>
+                    <span class="weather-refresh-icon" :class="{ 'is-spinning': isLoadingWeather || isRefreshingWeather }" aria-hidden="true"><Check v-if="refreshSucceeded && !isLoadingWeather && !isRefreshingWeather" :size="13"/><CircleX v-else-if="refreshFailed && !isLoadingWeather && !isRefreshingWeather" :size="13"/><RotateCcw v-else :size="13" /></span>
                     <span>{{ isLoadingWeather || isRefreshingWeather ? '刷新中' : refreshSucceeded ? '完成' : refreshFailed ? '重试' : '刷新' }}</span>
                   </button>
                 </div>
@@ -1833,7 +1829,7 @@ onUnmounted(() => {
                   </p>
                 </div>
 
-                <p v-if="currentWeather.obsTime || currentWeather.dewPoint != null || currentWeather.cloudCover != null" class="weather-observed-at text-[10px] opacity-75 font-semibold tracking-wide truncate">
+                <p v-if="currentWeather.obsTime || currentWeather.dewPoint != null || currentWeather.cloudCover != null" class="weather-observed-at truncate">
                   {{ [currentWeather.obsTime, currentWeather.dewPoint != null ? `露点 ${currentWeather.dewPoint}°` : '', currentWeather.cloudCover != null ? `云量 ${currentWeather.cloudCover}%` : ''].filter(Boolean).join(' · ') }}
                 </p>
               </div>
@@ -1874,7 +1870,7 @@ onUnmounted(() => {
           <div class="weather-glass-panel weather-hourly-card weather-stage-card weather-stage-card--hourly card bg-white/30 dark:bg-slate-900/30 backdrop-blur-xl border border-white/30 dark:border-slate-800/30 shadow-[0_8px_32px_0_rgba(15,23,42,0.04)] transition-colors duration-300 shrink-0">
             <div class="weather-hourly-body card-body p-4 xl:p-3">
               <div class="weather-hourly-heading">
-                <h3 id="weather-hourly-title" class="text-md font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 select-none">
+                <h3 id="weather-hourly-title" class="weather-section-title text-md font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 select-none">
                   <ChartNoAxesCombined class="text-slate-500" :size="16" aria-hidden="true" />
                   24小时变化趋势图
                 </h3>
@@ -2234,13 +2230,13 @@ onUnmounted(() => {
       </div>
 
       <Teleport to="body">
-        <dialog ref="alertDialog" class="weather-insight-dialog" aria-labelledby="weather-alert-dialog-title" @click.self="closeAlertDialog" @close="alertTrigger?.focus({ preventScroll: true })">
+        <dialog ref="alertDialog" class="weather-insight-dialog weather-control-surface" aria-labelledby="weather-alert-dialog-title" @click.self="closeAlertDialog" @close="alertTrigger?.focus({ preventScroll: true })">
           <header class="insight-dialog-header">
             <div>
               <h2 id="weather-alert-dialog-title">气象灾害预警</h2>
               <p>{{ activeAlerts.length ? `当前共有 ${activeAlerts.length} 条生效预警` : '实时预警监测状态' }}</p>
             </div>
-            <button type="button" class="insight-dialog-close" aria-label="关闭气象预警详情" @click="closeAlertDialog">×</button>
+            <button type="button" class="weather-control weather-control--close" aria-label="关闭气象预警详情" @click="closeAlertDialog">×</button>
           </header>
           <div v-if="activeAlerts.length" class="alert-dialog-list">
             <article v-for="(alert, idx) in activeAlerts" :key="alert.id || idx" class="alert-dialog-card">
@@ -2266,13 +2262,13 @@ onUnmounted(() => {
           </div>
         </dialog>
 
-        <dialog ref="dayDialog" class="weather-insight-dialog" aria-labelledby="weather-day-dialog-title" @click.self="closeDayDetails">
+        <dialog ref="dayDialog" class="weather-insight-dialog weather-control-surface" aria-labelledby="weather-day-dialog-title" @click.self="closeDayDetails">
           <header class="insight-dialog-header">
             <div>
               <h2 id="weather-day-dialog-title">{{ selectedForecastDay ? `${selectedForecastDay.week}（${selectedForecastDay.date}）气象详情` : '单日气象详情' }}</h2>
               <p v-if="selectedForecastDay">{{ selectedForecastDay.tempMin }}°C ～ {{ selectedForecastDay.tempMax }}°C</p>
             </div>
-            <button type="button" class="insight-dialog-close" aria-label="关闭单日气象详情" @click="closeDayDetails">×</button>
+            <button type="button" class="weather-control weather-control--close" aria-label="关闭单日气象详情" @click="closeDayDetails">×</button>
           </header>
           <div v-if="selectedForecastDay" class="day-dialog-body">
             <div class="day-dialog-split">
@@ -2306,22 +2302,22 @@ onUnmounted(() => {
           </div>
         </dialog>
 
-        <dialog ref="locationDetailsDialog" class="weather-location-dialog" aria-labelledby="weather-location-title" @close="!disposed && locationButton?.focus({ preventScroll: true })">
+        <dialog ref="locationDetailsDialog" class="weather-location-dialog weather-control-surface" aria-labelledby="weather-location-title" @close="!disposed && locationButton?.focus({ preventScroll: true })">
           <header>
             <h2 id="weather-location-title">定位帮助</h2>
-            <button type="button" autofocus aria-label="关闭定位帮助" @click="closeLocationDetails">×</button>
+            <button type="button" class="weather-control weather-control--close" autofocus aria-label="关闭定位帮助" @click="closeLocationDetails">×</button>
           </header>
           <p>{{ locationMessage }}</p>
           <details v-if="locationDiagnostics" class="weather-location-diagnostics">
             <summary>定位诊断</summary>
             <p>仅在本页显示，不会自动上传。</p>
-            <button type="button" @click="copyLocationDiagnostics">复制诊断信息</button>
+            <button type="button" class="weather-control" @click="copyLocationDiagnostics">复制诊断信息</button>
             <span role="status">{{ locationCopyMessage }}</span>
             <textarea readonly aria-label="定位诊断信息" :value="locationDiagnostics" rows="7"></textarea>
           </details>
           <footer>
-            <button type="button" @click="closeLocationDetails">关闭</button>
-            <button type="button" class="weather-location-retry" @click="detectLocation">重新定位</button>
+            <button type="button" class="weather-control" @click="closeLocationDetails">关闭</button>
+            <button type="button" class="weather-control weather-control--primary" @click="detectLocation">重新定位</button>
           </footer>
         </dialog>
 
@@ -2332,7 +2328,7 @@ onUnmounted(() => {
 
         <!-- 弹窗主体 -->
         <div
-          class="weather-coords-dialog relative bg-white/90 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/50 dark:border-slate-800/50 rounded-3xl p-6 shadow-2xl w-full max-w-sm transform transition-all duration-300 scale-100 flex flex-col space-y-4 text-slate-800 dark:text-slate-100"
+          class="weather-control-surface weather-coords-dialog relative bg-white/90 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/50 dark:border-slate-800/50 rounded-3xl p-6 shadow-2xl w-full max-w-sm transform transition-all duration-300 scale-100 flex flex-col space-y-4 text-slate-800 dark:text-slate-100"
           role="dialog"
           aria-modal="true"
           aria-labelledby="weather-coords-title"
@@ -2343,7 +2339,7 @@ onUnmounted(() => {
               <Compass class="text-primary animate-spin-slow" :size="18" />
               手动输入坐标获取天气
             </h3>
-            <button type="button" class="weather-coords-close btn btn-sm btn-circle btn-ghost" aria-label="关闭坐标输入弹窗" @click="showCoordsModal = false">×</button>
+            <button type="button" class="weather-control weather-control--close" aria-label="关闭坐标输入弹窗" @click="showCoordsModal = false">×</button>
           </div>
 
           <div class="weather-coords-fields space-y-4 text-left">
@@ -2403,10 +2399,10 @@ onUnmounted(() => {
           </div>
 
           <div class="weather-coords-actions flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" class="btn btn-sm btn-ghost rounded-full" @click="showCoordsModal = false">
+            <button type="button" class="weather-control" @click="showCoordsModal = false">
               取消
             </button>
-            <button type="button" class="btn btn-sm btn-primary rounded-full px-6 shadow-md shadow-primary/20" @click="submitCoords">
+            <button type="button" class="weather-control weather-control--primary" @click="submitCoords">
               确认获取
             </button>
           </div>
@@ -2453,25 +2449,67 @@ onUnmounted(() => {
 }
 .weather-conditions-stack { display: contents; }
 .weather-live-comparison { display: none; }
-.weather-source-label, .weather-refresh-button { font-size: 9px; font-weight: 900; color: inherit; opacity: .75; }
-.weather-refresh-button { position: relative; display: inline-flex; flex: 0 0 64px; width: 64px; height: 24px; min-height: 24px; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; line-height: 16px; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease; }
-.weather-refresh-button svg { flex-shrink: 0; }
-.weather-refresh-icon { display: inline-flex; align-items: center; justify-content: center; width: 10px; height: 10px; flex-shrink: 0; transform-origin: center; }
+.weather-live-badges {
+  display: grid;
+  grid-template-columns: minmax(56px, 1fr) minmax(66px, max-content) 54px;
+  gap: 5px;
+  min-width: 0;
+  min-height: 34px;
+}
+.weather-live-heading {
+  align-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 6px;
+  min-width: 0;
+}
+.weather-live-heading h3 { white-space: nowrap; }
+.weather-source-label {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--weather-control-muted);
+  font-size: 12px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.weather-observed-at { color: var(--weather-control-muted); font-size: 12px; line-height: 1.4; }
+.weather-live-badges .weather-control { --weather-control-height: 28px; min-width: 0; padding-inline: 5px; }
+.weather-alert-pill { padding-block: 3px; }
+.weather-alert-pill > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.weather-view {
+  --weather-alert-blue: #1d4ed8;
+  --weather-alert-yellow: #9a6700;
+  --weather-alert-orange: #c2410c;
+  --weather-alert-red: #b91c1c;
+}
+:global(html.dark .weather-view), .weather-view.weather-local-night {
+  --weather-alert-blue: #93c5fd;
+  --weather-alert-yellow: #fde047;
+  --weather-alert-orange: #fdba74;
+  --weather-alert-red: #fca5a5;
+}
+.weather-alert-pill[data-severity="blue"] > svg { color: var(--weather-alert-blue); }
+.weather-alert-pill[data-severity="yellow"] > svg { color: var(--weather-alert-yellow); }
+.weather-alert-pill[data-severity="orange"] > svg { color: var(--weather-alert-orange); }
+.weather-alert-pill[data-severity="red"] > svg { color: var(--weather-alert-red); }
+.weather-refresh-icon { display: inline-flex; flex-shrink: 0; }
 .weather-refresh-icon.is-spinning { animation: weather-refresh-spin 700ms linear infinite; }
 @keyframes weather-refresh-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .weather-refresh-icon.is-spinning { animation: none; } }
-.weather-refresh-button:hover:not(:disabled) { background: rgb(255 255 255 / .14); }
-.weather-refresh-button:disabled { background: transparent; box-shadow: none; opacity: .75; cursor: default; }
-.weather-refresh-button:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .weather-refresh-icon.is-spinning, .weather-locate-button svg { animation: none; }
+}
 .weather-city-toggle { display: none; }
 .weather-location-copy, .weather-location-summary { min-width: 0; }
 .weather-place-name, .weather-resolved-address { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .weather-place-name { max-width: 100%; }
-.weather-address-source { flex-shrink: 0; font-size: 10px; white-space: nowrap; }
-.weather-location-detail { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; color: #64748b; font-size: 10px; line-height: 15px; }
+.weather-address-source { flex-shrink: 0; white-space: nowrap; }
+.weather-location-detail { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; color: var(--weather-control-muted); font-size: 12px; line-height: 16px; }
 .weather-location-accuracy { white-space: nowrap; }
 .weather-trend-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.weather-forecast-origin { font-size: 10px; line-height: 1.4; font-weight: 500; color: #64748b; text-align: right; }
+.weather-forecast-origin { font-size: 12px; line-height: 1.4; font-weight: 500; color: var(--weather-control-muted); text-align: right; }
 :global(html.dark .weather-location-detail), :global(.weather-local-night .weather-location-detail),
 :global(html.dark .weather-forecast-origin), :global(.weather-local-night .weather-forecast-origin) { color: #b4c4d8; }
 @media (min-width: 821px) {
@@ -2484,7 +2522,7 @@ onUnmounted(() => {
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
   .weather-city-name-static { display: none; }
   .weather-city-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; min-width: 44px; max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-  .weather-city-toggle:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; border-radius: 6px; }
+  .weather-city-toggle:focus-visible { outline: 2px solid var(--weather-control-focus); outline-offset: 2px; border-radius: 6px; }
   .weather-city-name-text {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -2499,8 +2537,8 @@ onUnmounted(() => {
   .weather-hourly-heading::after { display: none; }
   .weather-live-comparison { display: block; margin-inline: 14px; padding: 10px 0 12px; border-top: 1px solid rgb(148 163 184 / .2); }
   .weather-live-content { flex: 0 0 auto; height: auto !important; }
-  .weather-location-detail { flex-wrap: nowrap; min-height: 16px; font-size: 11px; line-height: 16px; }
-  .weather-location-accuracy { flex-shrink: 0; font-size: 10px; }
+  .weather-location-detail { flex-wrap: nowrap; min-height: 16px; }
+  .weather-location-accuracy { flex-shrink: 0; }
   .weather-address-source { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 .weather-ambient-light {
@@ -2798,21 +2836,32 @@ onUnmounted(() => {
   filter: drop-shadow(0 8px 18px rgba(37, 99, 235, 0.24));
 }
 .weather-search-input {
-  background: rgba(248, 250, 252, 0.66) !important;
-  border-color: rgba(255, 255, 255, 0.62) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    0 14px 36px rgba(30, 64, 175, 0.10) !important;
+  width: 100%;
+  height: max(34px, var(--weather-control-touch-height));
+  padding: 0 42px 0 34px;
+  border: 1px solid var(--weather-control-border);
+  border-radius: var(--weather-control-radius);
+  background: var(--weather-control-bg);
+  color: var(--weather-control-text);
+  font: inherit;
+  font-size: 13px;
 }
-.weather-mood-rain .weather-search-input {
-  background: rgba(248, 250, 252, 0.70) !important;
+.weather-search-input::placeholder { color: var(--weather-control-muted); }
+.weather-search-input:focus-visible,
+.weather-search-clear:focus-visible {
+  outline: 2px solid var(--weather-control-focus);
+  outline-offset: 1px;
 }
-.weather-quick-chip {
-  backdrop-filter: blur(12px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.46),
-    0 6px 18px rgba(30, 64, 175, 0.07);
+.weather-search-clear {
+  position: absolute;
+  inset: 0 3px 0 auto;
+  min-width: 38px;
+  border-radius: var(--weather-control-radius);
+  color: var(--weather-control-muted);
+  font-size: 12px;
+  cursor: pointer;
 }
+.weather-search-result-detail { font-size: 12px; color: var(--weather-control-muted); }
 .weather-metric-card {
   position: relative;
   overflow: hidden;
@@ -2836,27 +2885,6 @@ onUnmounted(() => {
   z-index: 1;
 }
 /* 桌面填满可用区域，绘图区随卡片伸缩，避免固定小图居中产生留白。 */
-.weather-alert-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(255, 255, 255, 0.34);
-  color: inherit;
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 150ms ease, transform 150ms ease;
-}
-.weather-alert-pill:hover { background: rgba(255, 255, 255, 0.56); }
-.weather-alert-pill:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
-.weather-alert-pill > svg { flex-shrink: 0; }
-.weather-alert-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .weather-day-strip-btn {
   padding: 2px 1px;
   border: 0;
@@ -2948,11 +2976,10 @@ onUnmounted(() => {
   }
   .weather-view.is-desktop-layout .weather-location-detail { color: var(--weather-panel-muted); overflow: hidden; }
   .is-desktop-layout .weather-location-badge { flex-shrink: 0; white-space: nowrap; }
-  .is-desktop-layout .weather-location-summary .weather-locate-button { min-height: 34px; margin-inline-start: 0; }
+  .is-desktop-layout .weather-locate-button { margin-inline-start: 0; }
   .is-desktop-layout .weather-search { grid-area: search; width: 100%; min-width: 0; }
   .is-desktop-layout .weather-quick-cities { grid-area: quick; gap: 5px; min-width: 0; }
   .is-desktop-layout .weather-quick-cities-label { display: none; }
-  .is-desktop-layout .weather-quick-chip { min-height: 26px; padding-inline: 10px; white-space: nowrap; }
 
   .is-desktop-layout .weather-main-grid {
     display: grid;
@@ -3040,7 +3067,7 @@ onUnmounted(() => {
   .is-desktop-layout .weather-live-reading { grid-area: reading; min-width: 0; }
   .is-desktop-layout .weather-live-icon-shell { grid-area: icon; padding: clamp(6px, .65vw, 14px); }
   .is-desktop-layout .weather-live-main-icon { width: clamp(32px, 3.6vw, 76px); height: auto; }
-  .is-desktop-layout .weather-observed-at { grid-area: observation; font-size: 11px; white-space: normal; }
+  .is-desktop-layout .weather-observed-at { grid-area: observation; white-space: normal; }
 
   .is-desktop-layout .weather-live-reading .text-4xl {
     font-size: clamp(34px, 4.6vw, 92px);
@@ -3048,8 +3075,6 @@ onUnmounted(() => {
   }
 
   .is-desktop-layout .weather-live-reading > p { flex-wrap: wrap; margin-top: 6px; }
-  .is-desktop-layout .weather-refresh-button { flex: 0 0 49px; width: 49px; padding-inline: 4px; margin-inline-start: auto; }
-  .is-desktop-layout .weather-alert-pill { min-width: 0; max-width: 100%; flex-shrink: 1; }
 
   .is-desktop-layout :is(.weather-aq-card, .weather-minutely-card) {
     justify-content: flex-start;
@@ -3063,7 +3088,7 @@ onUnmounted(() => {
     justify-content: flex-start;
     gap: clamp(5px, 5cqh, 10px);
   }
-  .is-desktop-layout :deep(.aq-title-group h4) { flex-shrink: 0; white-space: nowrap; }
+  .is-desktop-layout :deep(.aq-title-group h3) { flex-shrink: 0; white-space: nowrap; }
   .is-desktop-layout :deep(.aq-score) { font-size: clamp(24px, 2.5vw, 45px); }
   .is-desktop-layout :deep(.aq-meter-track) { flex-shrink: 0; }
   .is-desktop-layout .weather-aq-card {
@@ -3158,9 +3183,12 @@ onUnmounted(() => {
   }
 }
 
+@container weather-current (max-width: 295px) {
+  .is-desktop-layout :deep(.minutely-tag) { display: none; }
+}
+
 @container weather-current (max-width: 245px) {
   .is-desktop-layout .weather-minutely-card { padding-block: 6px; gap: 3px; }
-  .is-desktop-layout :deep(.minutely-tag) { display: none; }
   .is-desktop-layout :deep(.aq-primary) { white-space: normal; text-align: end; }
 }
 
@@ -3260,6 +3288,11 @@ onUnmounted(() => {
   .is-desktop-layout .weather-day-chip > span, .is-desktop-layout .weather-wind-scale { display: none; }
 }
 
+@container weather-conditions (max-width: 238px) {
+  .is-desktop-layout .weather-live-badges { grid-template-columns: minmax(56px, 1fr) minmax(63px, max-content) 32px; }
+  .is-desktop-layout .weather-alert-pill { padding-inline: 3px; }
+  .is-desktop-layout .weather-refresh-button > span:last-child { display: none; }
+}
 @container weather-conditions (max-height: 290px) {
   .is-desktop-layout .weather-live-content { padding: 7px 10px; gap: 3px 6px; }
   .is-desktop-layout .weather-live-reading .text-4xl { font-size: clamp(34px, 3.7vw, 50px); }
@@ -3269,7 +3302,7 @@ onUnmounted(() => {
 
 @container weather-conditions (max-height: 250px) {
   .is-desktop-layout .weather-live-content { padding: 6px 8px; gap: 3px 5px; }
-  .is-desktop-layout .weather-live-badges { flex-wrap: nowrap; gap: 3px; }
+  .is-desktop-layout .weather-live-badges { gap: 3px; }
   .is-desktop-layout .weather-live-reading { display: flex; align-items: center; gap: 6px; }
   .is-desktop-layout .weather-live-reading .text-4xl { font-size: clamp(27px, 3vw, 39px); }
   .is-desktop-layout .weather-live-reading .text-xl { font-size: 14px; }
@@ -3286,9 +3319,7 @@ onUnmounted(() => {
   .is-desktop-layout .weather-live-reading > p span { font-size: 10px; }
   .is-desktop-layout .weather-live-icon-shell { padding: 4px; }
   .is-desktop-layout .weather-live-main-icon { width: 28px; }
-  .is-desktop-layout .weather-observed-at { font-size: 10px; line-height: 1.2; }
-  .is-desktop-layout .weather-refresh-button { flex-basis: 24px; width: 24px; }
-  .is-desktop-layout .weather-refresh-button > span:last-child { display: none; }
+  .is-desktop-layout .weather-observed-at { line-height: 1.2; }
 }
 
 .weather-day-strip {
@@ -3307,20 +3338,7 @@ onUnmounted(() => {
   backdrop-filter: blur(14px);
 }
 
-.weather-trend-card,
-.weather-life-card {
-  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
-  letter-spacing: 0;
-}
-
-.weather-section-title {
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1.25;
-}
-
 .weather-chart-label {
-  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
   font-size: 16px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -3347,7 +3365,6 @@ onUnmounted(() => {
 
 .weather-metric-badge,
 .weather-wind-scale {
-  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
   letter-spacing: 0;
 }
 
@@ -3373,10 +3390,6 @@ onUnmounted(() => {
 }
 
 @media (min-width: 1280px) {
-  .weather-section-title {
-    font-size: 14.5px;
-  }
-
   .weather-chart-label {
     font-size: 16px;
     stroke-width: 2px;
@@ -3686,8 +3699,6 @@ onUnmounted(() => {
     overflow: visible !important;
     border-radius: 18px;
     background-attachment: scroll;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
-      "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   }
 
   .weather-content {
@@ -3754,17 +3765,6 @@ onUnmounted(() => {
     line-height: 1.4;
   }
 
-  .weather-search-clear {
-    top: 0;
-    right: 0;
-    width: 48px;
-    min-width: 48px;
-    height: 44px;
-    min-height: 44px;
-    transform: none;
-    font-size: 11px;
-  }
-
   .search-container > ul,
   .search-container > div:last-child:not(:first-child) {
     max-height: min(50dvh, 320px);
@@ -3779,32 +3779,11 @@ onUnmounted(() => {
     outline: none;
   }
 
-  .weather-search-result > span:last-child {
-    font-size: 11px;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-  }
-
-  .weather-quick-cities-label,
-  .weather-quick-chip {
-    flex: 0 0 auto;
-  }
+  .weather-search-result-detail { line-height: 1.4; overflow-wrap: anywhere; }
+  .weather-search-clear { min-width: 44px; }
 
   .weather-quick-cities-label {
     font-size: 11px;
-  }
-
-  .weather-quick-chip {
-    min-height: 34px !important;
-    height: 34px !important;
-    padding: 0 13px !important;
-    border-radius: 999px !important;
-    font-size: 13px !important;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-  }
-
-  .weather-quick-chip:active {
-    background-color: rgb(20 184 166 / .14);
   }
 
   .weather-view button {
@@ -3812,7 +3791,7 @@ onUnmounted(() => {
     touch-action: manipulation;
   }
 
-  .weather-view button:active:not(:disabled) {
+  .weather-view button:not(.weather-control):active:not(:disabled) {
     opacity: 0.78;
   }
 
@@ -3861,11 +3840,6 @@ onUnmounted(() => {
 
   .weather-live-content > div:first-child {
     min-width: 0;
-  }
-
-  .weather-refresh-button {
-    min-width: 44px;
-    padding-inline: 6px;
   }
 
   .weather-live-icon-shell {
@@ -4048,14 +4022,6 @@ onUnmounted(() => {
     border-radius: 24px 24px 0 0 !important;
   }
 
-  .weather-coords-close {
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-    min-height: 44px;
-    font-size: 24px;
-  }
-
   .weather-coords-fields {
     min-height: 0;
     overflow-y: auto;
@@ -4196,108 +4162,23 @@ onUnmounted(() => {
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
-.weather-locate-button {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex-shrink: 0;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 13px;
-  margin-left: auto;
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.52);
-  backdrop-filter: blur(14px) saturate(160%);
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
-  color: #334155;
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  cursor: pointer;
-  white-space: nowrap;
-  user-select: none;
-  -webkit-user-select: none;
-  touch-action: manipulation;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
-}
-
-.weather-locate-button::before {
-  content: "";
-  position: absolute;
-  top: -5px;
-  bottom: -5px;
-  left: 0;
-  right: 0;
-}
-
-.weather-locate-button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.82);
-  border-color: rgba(255, 255, 255, 0.95);
-  color: #0f172a;
-}
-
-.weather-locate-button:active:not(:disabled) {
-  background: rgba(255, 255, 255, 0.7);
-}
-
-.weather-locate-button[aria-pressed="true"] {
-  background: rgba(204, 251, 241, 0.8);
-  border-color: rgba(13, 148, 136, 0.4);
-  color: #0f766e;
-  box-shadow: 0 2px 10px rgba(13, 148, 136, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-
-.weather-locate-button:disabled {
-  opacity: 0.65;
-  cursor: wait;
-}
-
-.weather-locate-icon {
-  color: #0d9488;
-}
-
+.weather-locate-button { --weather-control-height: 34px; margin-inline-start: auto; }
+.weather-locate-button:disabled { cursor: wait; }
+.weather-locate-label { display: grid; }
+.weather-locate-label > span { grid-area: 1 / 1; }
+.weather-locate-label > .is-hidden { visibility: hidden; }
 .weather-location-dialog { position: fixed; width: min(480px, calc(100vw - 32px)); max-height: min(80dvh, 680px); margin: auto; padding: 20px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid #dce5e7; border-radius: 20px; background: #fff; color: #334155; font-size: 14px; line-height: 1.7; box-shadow: 0 20px 60px #0f172a33; }
 .weather-location-dialog:not([open]) { display: none; }
 .weather-location-dialog::backdrop { background: #0f172a66; }
 .weather-location-dialog header, .weather-location-dialog footer { display: flex; align-items: center; gap: 10px; }
 .weather-location-dialog header { justify-content: space-between; margin-bottom: 12px; }
 .weather-location-dialog h2 { font-size: 17px; font-weight: 700; }
-.weather-location-dialog button { min-width: 44px; min-height: 44px; padding: 0 12px; border-radius: 10px; font-weight: 600; }
-.weather-location-dialog button:focus-visible, .weather-location-diagnostics summary:focus-visible { outline: 2px solid #0d9488; outline-offset: 2px; }
-.weather-location-dialog header button { font-size: 24px; }
+.weather-location-dialog .weather-control { --weather-control-height: 44px; }
+.weather-location-diagnostics summary:focus-visible { outline: 2px solid var(--weather-control-focus); outline-offset: 2px; }
 .weather-location-dialog footer { justify-content: flex-end; margin-top: 20px; }
-.weather-location-retry { background: #0f766e; color: #fff; }
 .weather-location-diagnostics { min-width: 0; margin-top: 12px; border-top: 1px solid #94a3b844; }
 .weather-location-diagnostics summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 .weather-location-diagnostics textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 8px; padding: 10px; border: 1px solid currentColor; border-radius: 8px; background: transparent; color: inherit; font-size: 16px; line-height: 1.5; resize: vertical; user-select: text; -webkit-user-select: text; }
-
-:global(html.dark .weather-locate-button) {
-  background: rgba(30, 41, 59, 0.65);
-  border-color: rgba(255, 255, 255, 0.14);
-  color: #e2e8f0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-:global(html.dark .weather-locate-button:hover:not(:disabled)) {
-  background: rgba(51, 65, 85, 0.78);
-  border-color: rgba(255, 255, 255, 0.24);
-  color: #ffffff;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.15);
-}
-
-:global(html.dark .weather-locate-button[aria-pressed="true"]) {
-  background: rgba(15, 118, 110, 0.32);
-  border-color: rgba(45, 212, 191, 0.45);
-  color: #5eead4;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(45, 212, 191, 0.25);
-}
-
-:global(html.dark .weather-locate-icon) {
-  color: #2dd4bf;
-}
 
 :global(html.dark .weather-location-dialog) { background: #172333; color: #e2e8f0; border-color: #405066; color-scheme: dark; }
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
@@ -4309,13 +4190,6 @@ onUnmounted(() => {
   .weather-location-coords { display: none; }
   .weather-location-badge { background: transparent; padding: 0; font-weight: 500; }
   .weather-city-title { display: flex; flex-direction: column; align-items: flex-start; }
-  .weather-locate-button {
-    height: 34px;
-    min-height: 34px;
-    padding: 0 11px;
-    font-size: 12px;
-    gap: 4px;
-  }
   .weather-quick-cities-label { display: none; }
   .weather-main-grid { display: flex; flex-direction: column; gap: 12px; }
   .weather-hero-row, .weather-workspace-row, .weather-charts-stack, .weather-telemetry-stack { display: contents; }
@@ -4348,34 +4222,8 @@ onUnmounted(() => {
   .weather-live-copy { display: contents; }
   .weather-live-badges {
     grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
-    align-items: center;
-    gap: 4px;
-  }
-  .weather-live-badges .weather-source-label { grid-column: 2; }
-  .weather-live-badges .weather-alert-pill {
-    grid-column: 3;
-    justify-self: start;
-    max-width: 100%;
-    min-height: 44px;
-    margin: 0;
-    padding-inline: 8px;
-    font-size: 11px;
-  }
-  .weather-live-badges .weather-alert-pill > span {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    white-space: normal;
-    line-height: 1.2;
-  }
-  .weather-live-badges .weather-refresh-button {
-    grid-column: 4;
-    width: 54px;
-    min-height: 44px;
-    margin: 0;
-    font-size: 11px;
+    grid-template-columns: minmax(60px, 1fr) minmax(72px, max-content) 61px;
+    gap: 6px;
   }
   .weather-live-reading { grid-column: 1; grid-row: 2; margin-top: 0; }
   .weather-live-icon-shell { grid-column: 2; grid-row: 2; }
@@ -4496,8 +4344,6 @@ onUnmounted(() => {
   :global(html.dark .weather-view) { background: #101c2b !important; }
   :global(html.dark .weather-stage-card--metrics) { color: #e2e8f0; }
   :global(html.dark .weather-location-badge), :global(html.dark .weather-mobile-scroll-hint) { color: #cbd5e1; }
-  :global(html.dark .weather-quick-chip:not([aria-pressed="true"])) { background: #1e293b; border-color: #475569; color: #e2e8f0; }
-  :global(html.dark .weather-search-input) { background: #1e293b; color: #f1f5f9; border-color: #475569; }
   :global(html.dark .weather-daily-list > li) { border-top-color: rgba(255, 255, 255, 0.1); }
   :global(html.dark .weather-daily-row) { color: #f1f5f9; }
   :global(html.dark .weather-daily-date > span), :global(html.dark .weather-daily-condition small) { color: #cbd5e1; }
@@ -4570,7 +4416,6 @@ onUnmounted(() => {
   html.dark .weather-view::before, html.dark .weather-view::after,
   .weather-view.weather-local-night::before, .weather-view.weather-local-night::after { opacity: .16; }
   .weather-ambient-light, .weather-sky-sheen { display: none; }
-  .weather-quick-chip, .weather-locate-button { min-height: 44px !important; height: 44px !important; }
   .weather-location-badge, .weather-mobile-scroll-hint, .weather-daily-date > span,
   .weather-daily-condition small { font-size: 12px; color: var(--weather-reading-muted); }
   .weather-daily-row { grid-template-columns: 46px minmax(0, 1fr) minmax(92px, .85fr); gap: 6px; color: var(--weather-reading-text); }
@@ -4639,23 +4484,9 @@ onUnmounted(() => {
   background: #f8fafc;
   color: #1e293b;
   box-shadow: 0 24px 80px rgb(15 23 42 / .28);
-  --city-input-surface: #fff;
-  --city-input-border: #94a3b8;
-  --city-input-placeholder: #52637a;
 }
 .weather-city-picker-dialog::backdrop { background: rgb(15 23 42 / .52); }
 .weather-city-picker-dialog .insight-dialog-header { margin-bottom: 10px; }
-.weather-city-picker-dialog .weather-search-input {
-  background: var(--city-input-surface) !important;
-  border-color: var(--city-input-border);
-  color: inherit;
-  box-shadow: none !important;
-}
-.weather-city-picker-dialog .weather-search-input::placeholder { color: var(--city-input-placeholder); }
-.weather-city-picker-dialog :is(button, input, .weather-search-result):focus-visible {
-  outline: 2px solid var(--city-input-border);
-  outline-offset: 2px;
-}
 .weather-city-picker-dialog .weather-search .absolute[role] {
   position: static;
   max-height: min(42dvh, 280px);
@@ -4663,15 +4494,11 @@ onUnmounted(() => {
 }
 .weather-city-picker-dialog .weather-search:has(.absolute[role]) + .weather-quick-cities { display: none; }
 .weather-city-picker-dialog .weather-quick-cities { margin-top: 12px; }
-.weather-city-picker-dialog .weather-quick-chip { min-height: 44px !important; }
 :global(html.dark .weather-city-picker-dialog) {
   background: #172638;
   color: #e2e8f0;
   border-color: #334155;
   color-scheme: dark;
-  --city-input-surface: #0f172a;
-  --city-input-border: #64748b;
-  --city-input-placeholder: #b4c4d8;
 }
 
 .is-desktop-layout .weather-life-body {
@@ -4709,16 +4536,6 @@ onUnmounted(() => {
 .insight-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
 .insight-dialog-header h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .insight-dialog-header p { margin: 3px 0 0; font-size: 12px; color: #64748b; }
-.insight-dialog-close {
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  border: 1px solid #cbd5e1;
-  background: transparent;
-  font-size: 24px;
-  cursor: pointer;
-}
 .alert-dialog-list { display: flex; flex-direction: column; gap: 12px; }
 .alert-dialog-card {
   padding: 14px;
@@ -4787,7 +4604,6 @@ onUnmounted(() => {
 :global(html.dark .day-dialog-phase > span),
 :global(html.dark .day-dialog-phase > small),
 :global(html.dark .day-dialog-metric span) { color: #b4c4d8; }
-:global(html.dark .insight-dialog-close) { border-color: #475569; color: #e2e8f0; }
 :global(html.dark .alert-dialog-card),
 :global(html.dark .day-dialog-phase) { background: rgba(15, 23, 42, 0.45); border-color: #334155; }
 :global(html.dark .alert-dialog-empty) { color: #5eead4; }

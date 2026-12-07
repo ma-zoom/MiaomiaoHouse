@@ -164,8 +164,5 @@ button:active { background:var(--td-hover,#f0f5f4); }
 .is-continuous .task-list-metadata { gap:2px 8px; }
 .is-continuous .task-check { color:var(--td-accent,#0b645b); }
 .is-continuous .task-list-actions { padding-right:2px; }
-.task-list-composer { display:flex; flex:0 0 76px; align-items:center; padding:10px 12px 14px; box-sizing:border-box; }
-.task-composer-trigger { width:100%; min-height:52px; justify-content:flex-start; gap:12px; padding:0 16px; border-radius:26px; background:var(--td-composer,#e0e9df); color:var(--td-muted,#637084); font-size:16px; font-weight:400; }
-.task-composer-trigger svg { flex-shrink:0; color:var(--td-accent,#0b645b); }
 @media (prefers-reduced-motion:reduce) { .is-mobile-row .task-list-row-content { transition:none; } }
 </style>

@@ -68,10 +68,9 @@ function detach() {
 async function toggle() {
   if (open.value) return close();
   open.value = true;
-  position.value = { visibility: "hidden" };
+  locate();
   await nextTick();
   if (!open.value) return;
-  locate();
   document.addEventListener("pointerdown", outside, true);
   document.addEventListener("scroll", onScroll, true);
   document.addEventListener("focusin", onFocus);

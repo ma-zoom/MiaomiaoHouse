@@ -53,13 +53,14 @@ function closeDetails() {
     <header class="minutely-header">
       <div class="minutely-title-group">
         <CloudRain :size="14" class="minutely-icon" aria-hidden="true" />
-        <h4>未来 2 小时降水</h4>
+        <h3 class="weather-section-title">未来 2 小时降水</h3>
         <span class="minutely-tag">5分钟级</span>
       </div>
       <button
         ref="trigger"
         type="button"
-        class="minutely-detail-btn"
+        class="weather-control weather-control--detail minutely-detail-btn"
+        aria-haspopup="dialog"
         :disabled="!bars.length"
         @click="openDetails"
       >
@@ -112,7 +113,7 @@ function closeDetails() {
     <Teleport to="body">
       <dialog
         ref="dialog"
-        class="weather-insight-dialog"
+        class="weather-insight-dialog weather-control-surface"
         aria-labelledby="weather-minutely-dialog-title"
         @click.self="closeDetails"
         @close="trigger?.focus({ preventScroll: true })"
@@ -122,7 +123,7 @@ function closeDetails() {
             <h2 id="weather-minutely-dialog-title">未来 2 小时分钟级降水</h2>
             <p>{{ minutely?.summary || "逐 5 分钟降水强度预报" }}</p>
           </div>
-          <button type="button" class="insight-dialog-close" aria-label="关闭分钟级降水详情" @click="closeDetails">×</button>
+          <button type="button" class="weather-control weather-control--close" aria-label="关闭分钟级降水详情" @click="closeDetails">×</button>
         </header>
 
         <div class="minutely-dialog-list">
@@ -153,26 +154,8 @@ function closeDetails() {
 }
 .minutely-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .minutely-title-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.minutely-title-group h4 { margin: 0; font-size: 13px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
 .minutely-icon { color: #0284c7; flex-shrink: 0; }
-.minutely-tag { font-size: 10px; color: #64748b; white-space: nowrap; }
-.minutely-detail-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 24px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: #0f766e;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.minutely-detail-btn:disabled { opacity: 0.45; cursor: default; }
-.minutely-detail-btn:hover:not(:disabled) { text-decoration: underline; }
-.minutely-detail-btn:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; border-radius: 4px; }
+.minutely-tag { font-size: 12px; color: var(--weather-control-muted); white-space: nowrap; }
 
 .minutely-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .minutely-summary-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
@@ -248,8 +231,6 @@ function closeDetails() {
 :global(.weather-local-night .minutely-icon),
 :global(html.dark .minutely-readout),
 :global(.weather-local-night .minutely-readout) { color: #60baff; }
-:global(html.dark .minutely-detail-btn),
-:global(.weather-local-night .minutely-detail-btn) { color: #5eead4; }
 :global(html.dark .minutely-summary),
 :global(.weather-local-night .minutely-summary) { color: #e2e8f0; }
 :global(html.dark .minutely-tag),
@@ -281,7 +262,6 @@ function closeDetails() {
 .insight-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .insight-dialog-header h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .insight-dialog-header p { margin: 3px 0 0; font-size: 12px; color: #64748b; }
-.insight-dialog-close { flex-shrink: 0; width: 44px; height: 44px; border-radius: 12px; border: 1px solid #cbd5e1; background: transparent; font-size: 24px; cursor: pointer; }
 .minutely-dialog-list { display: flex; flex-direction: column; gap: 8px; }
 .minutely-dialog-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) 68px; align-items: center; gap: 10px; font-size: 12px; }
 .minutely-dialog-time { font-variant-numeric: tabular-nums; color: #64748b; }
@@ -292,11 +272,9 @@ function closeDetails() {
 :global(html.dark .weather-insight-dialog) { background: #172638; color: #e2e8f0; border-color: #334155; color-scheme: dark; }
 :global(html.dark .insight-dialog-header p),
 :global(html.dark .minutely-dialog-time) { color: #b4c4d8; }
-:global(html.dark .insight-dialog-close) { border-color: #475569; color: #e2e8f0; }
 
 @media (min-width: 1280px) {
   .weather-minutely-card { padding: 8px 12px; gap: 4px; }
-  .minutely-detail-btn { min-height: 20px; }
   .minutely-body { flex: 1 1 0; min-height: 0; gap: 3px; }
   .minutely-bars { flex: 1 1 0; height: auto; min-height: 28px; }
 }
@@ -306,8 +284,6 @@ function closeDetails() {
 }
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
   .weather-minutely-card { padding: 12px; border-radius: 16px; }
-  .minutely-title-group h4 { font-size: 15px; }
-  .minutely-detail-btn { min-height: 44px; min-width: 44px; justify-content: flex-end; font-size: 13px; }
   .minutely-summary { white-space: normal; font-size: 13px; }
   .minutely-bars { height: 44px; }
   .weather-insight-dialog {

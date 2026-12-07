@@ -15,10 +15,11 @@ const code = script.scriptSetupAst.filter(node => node.type === 'VariableDeclara
 
 function setup(create) {
   const calls = [];
+  const restoredFocus = [];
   const selectedDate = ref('2026-09-11');
   const context = { ref, computed, nextTick, selectedDate, props: { sessionToken: 'test' }, todos: ref([]),
     workMode: ref('quadrant'), document: { activeElement: null }, quickAddReturnFocusElement: null,
-    restoreFocus() {}, showCollaborationMessage() {}, dismissAppToast() {},
+    restoreFocus(element) { restoredFocus.push(element); }, showCollaborationMessage() {}, dismissAppToast() {},
     quickAddInputRef: ref(null), visibleMonth: ref('2026-09'), monthExpanded: ref(false),
     todayKey: () => '2026-09-11', syncMobileInputViewport() {}, restoreMobileWorkbenchViewport() {},
     setSyncStatus() {}, invalidatePendingTodoLoads() {}, selectDate: key => { selectedDate.value = key; },
@@ -26,15 +27,18 @@ function setup(create) {
   };
   vm.createContext(context);
   vm.runInContext(code + '\nglobalThis.api = { quickAdd, quickAddReminderTimeMin, openQuickAdd, closeQuickAdd, saveQuickTodo, saveQuickTodoOnEnter, selectDate };', context);
-  return { ...context, calls };
+  return { ...context, calls, restoredFocus };
 }
 
 test('opens on selected day, preserves last quadrant and resets old date on reopen', async () => {
-  const s = setup(); await s.api.openQuickAdd();
+  const s = setup();
+  const listButton = {};
+  await s.api.openQuickAdd(undefined, listButton);
   assert.equal(s.api.quickAdd.value.todoDate, '2026-09-11');
   s.api.quickAdd.value.quadrant = 3;
   s.api.quickAdd.value.todoDate = '2026-10-01';
   s.api.closeQuickAdd(); s.selectedDate.value = '2026-09-12'; await s.api.openQuickAdd();
+  assert.deepEqual(s.restoredFocus, [listButton]);
   assert.equal(s.api.quickAdd.value.todoDate, '2026-09-12');
   assert.equal(s.api.quickAdd.value.quadrant, 3);
 });

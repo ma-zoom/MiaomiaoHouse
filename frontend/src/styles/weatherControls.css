@@ -1,0 +1,119 @@
+.weather-view,
+.weather-control-surface {
+  --weather-control-bg: #f1f6fa;
+  --weather-control-border: #c4d2df;
+  --weather-control-text: #334155;
+  --weather-control-muted: #52647a;
+  --weather-control-hover: #e5eef5;
+  --weather-control-active: #dbe7f0;
+  --weather-control-selected-bg: #dbeafe;
+  --weather-control-selected-border: #93b9e9;
+  --weather-control-selected-text: #1e40af;
+  --weather-control-primary: #1d4ed8;
+  --weather-control-primary-hover: #1e40af;
+  --weather-control-primary-text: #fff;
+  --weather-control-focus: #2563eb;
+  --weather-control-radius: 9px;
+  --weather-control-font: 12px;
+  --weather-control-touch-height: 0px;
+}
+
+html.dark :is(.weather-view, .weather-control-surface),
+.weather-view.weather-local-night {
+  --weather-control-bg: #203247;
+  --weather-control-border: #475d74;
+  --weather-control-text: #e2e8f0;
+  --weather-control-muted: #b4c4d8;
+  --weather-control-hover: #2a4058;
+  --weather-control-active: #314a64;
+  --weather-control-selected-bg: #203b63;
+  --weather-control-selected-border: #527fbb;
+  --weather-control-selected-text: #bfdbfe;
+  --weather-control-primary: #93c5fd;
+  --weather-control-primary-hover: #bfdbfe;
+  --weather-control-primary-text: #172536;
+  --weather-control-focus: #93c5fd;
+}
+
+.weather-control {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: max(var(--weather-control-height, 30px), var(--weather-control-touch-height));
+  padding: 0 9px;
+  border: 1px solid var(--weather-control-border);
+  border-radius: var(--weather-control-radius);
+  background: var(--weather-control-bg);
+  color: var(--weather-control-text);
+  font: inherit;
+  font-size: var(--weather-control-font);
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.weather-control svg { flex-shrink: 0; }
+.weather-control:disabled { opacity: .6; cursor: default; }
+.weather-control:focus-visible {
+  outline: 2px solid var(--weather-control-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .weather-control:hover:not(:disabled) { background: var(--weather-control-hover); }
+}
+.weather-control:active:not(:disabled) { background: var(--weather-control-active); }
+
+.weather-control[aria-pressed="true"] {
+  background: var(--weather-control-selected-bg);
+  border-color: var(--weather-control-selected-border);
+  color: var(--weather-control-selected-text);
+}
+
+.weather-control--detail {
+  --weather-control-height: 24px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--weather-control-text);
+  padding-inline: 5px;
+}
+
+.weather-control--close {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.weather-control--primary {
+  --weather-control-hover: var(--weather-control-primary-hover);
+  --weather-control-active: var(--weather-control-primary-hover);
+  background: var(--weather-control-primary);
+  border-color: var(--weather-control-primary);
+  color: var(--weather-control-primary-text);
+}
+
+.weather-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+@media (max-width: 820px), (hover: none) and (pointer: coarse) and (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
+  .weather-view,
+  .weather-control-surface {
+    --weather-control-font: 13px;
+    --weather-control-touch-height: 44px;
+  }
+  .weather-section-title { font-size: 15px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather-control { transition: none; }
+}
