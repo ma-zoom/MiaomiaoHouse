@@ -37,7 +37,10 @@ export function useTodoSwipe({ isDisabled = () => false, onComplete = () => {} }
     if (!gesture.axis && Math.max(Math.abs(dx), Math.abs(dy)) > 8) {
       gesture.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
       if (gesture.axis === "x") {
-        try { event.currentTarget?.setPointerCapture?.(event.pointerId); } catch { /* 指针已被系统取消时仍允许安全复位。 */ }
+        try {
+          event.currentTarget?.setPointerCapture?.(event.pointerId);
+          gesture.captureTarget = event.currentTarget;
+        } catch { /* 指针已被系统取消时仍允许安全复位。 */ }
       }
     }
     if (gesture.axis !== "x") return;
@@ -72,13 +75,16 @@ export function useTodoSwipe({ isDisabled = () => false, onComplete = () => {} }
 
   function onTodoTouchCancel() {
     if (!gesture) return;
-    if (gesture.axis === "x") {
-      suppressedId = gesture.id;
+    const cancelled = gesture;
+    gesture = null;
+    if (cancelled.axis === "x") {
+      suppressedId = cancelled.id;
       suppressedUntil = Date.now() + 450;
     }
-    gesture = null;
     isTouchSwiping.value = false;
     closeSwipeAction();
+    const { captureTarget, pointerId } = cancelled;
+    if (captureTarget?.hasPointerCapture?.(pointerId)) captureTarget.releasePointerCapture(pointerId);
   }
 
   function handleSwipeClick(event, todo) {

@@ -7,7 +7,7 @@ import { parse, compileScript } from '@vue/compiler-sfc';
 
 const { descriptor } = parse(readFileSync(new URL('../src/components/TodoQuadrantView.vue', import.meta.url), 'utf8'));
 const script = compileScript(descriptor, { id: 'quick-add-date' });
-const names = ['quickAdd', 'quickAddReminderTimeMin', 'openQuickAdd', 'closeQuickAdd', 'saveQuickTodo', 'saveQuickTodoOnEnter', 'timeToRemindAt', 'reminderTimeMinFor', 'selectDate'];
+const names = ['createQuickAddDraft', 'quickAdd', 'quickAddReminderTimeMin', 'openQuickAdd', 'closeQuickAdd', 'saveQuickTodo', 'saveQuickTodoOnEnter', 'timeToRemindAt', 'reminderTimeMinFor', 'selectDate'];
 const code = script.scriptSetupAst.filter(node => node.type === 'VariableDeclaration'
   ? node.declarations.some(d => names.includes(d.id.name))
   : node.type === 'FunctionDeclaration' && names.includes(node.id.name)
@@ -16,10 +16,12 @@ const code = script.scriptSetupAst.filter(node => node.type === 'VariableDeclara
 function setup(create) {
   const calls = [];
   const restoredFocus = [];
+  const messages = [];
   const selectedDate = ref('2026-09-11');
   const context = { ref, computed, nextTick, selectedDate, props: { sessionToken: 'test' }, todos: ref([]),
     workMode: ref('quadrant'), document: { activeElement: null }, quickAddReturnFocusElement: null,
-    restoreFocus(element) { restoredFocus.push(element); }, showCollaborationMessage() {}, dismissAppToast() {},
+    restoreFocus(element) { restoredFocus.push(element); },
+    showCollaborationMessage(message, type) { messages.push({ message, type }); }, dismissAppToast() {},
     quickAddInputRef: ref(null), visibleMonth: ref('2026-09'), monthExpanded: ref(false),
     todayKey: () => '2026-09-11', syncMobileInputViewport() {}, restoreMobileWorkbenchViewport() {},
     setSyncStatus() {}, invalidatePendingTodoLoads() {}, selectDate: key => { selectedDate.value = key; },
@@ -27,7 +29,7 @@ function setup(create) {
   };
   vm.createContext(context);
   vm.runInContext(code + '\nglobalThis.api = { quickAdd, quickAddReminderTimeMin, openQuickAdd, closeQuickAdd, saveQuickTodo, saveQuickTodoOnEnter, selectDate };', context);
-  return { ...context, calls, restoredFocus };
+  return { ...context, calls, restoredFocus, messages };
 }
 
 test('opens on selected day, preserves last quadrant and resets old date on reopen', async () => {
@@ -37,10 +39,12 @@ test('opens on selected day, preserves last quadrant and resets old date on reop
   assert.equal(s.api.quickAdd.value.todoDate, '2026-09-11');
   s.api.quickAdd.value.quadrant = 3;
   s.api.quickAdd.value.todoDate = '2026-10-01';
+  s.api.quickAdd.value.scheduleExpanded = true;
   s.api.closeQuickAdd(); s.selectedDate.value = '2026-09-12'; await s.api.openQuickAdd();
   assert.deepEqual(s.restoredFocus, [listButton]);
   assert.equal(s.api.quickAdd.value.todoDate, '2026-09-12');
   assert.equal(s.api.quickAdd.value.quadrant, 3);
+  assert.equal(s.api.quickAdd.value.scheduleExpanded, false);
 });
 
 test('ordinary list creates an unclassified task without a quadrant choice', async () => {
@@ -80,7 +84,7 @@ test('cleared date blocks Enter save without losing input', async () => {
   Object.assign(s.api.quickAdd.value, { content:'看牙', todoDate:'' });
   await s.api.saveQuickTodo();
   assert.equal(s.calls.length, 0);
-  assert.equal(s.api.quickAdd.value.error, '请选择待办日期。');
+  assert.deepEqual(s.messages, [{ message: '请选择待办日期。', type: 'error' }]);
   assert.equal(s.api.quickAdd.value.content, '看牙');
 });
 
@@ -104,6 +108,7 @@ test('failed save preserves changed date and permits retry without reminder', as
   assert.equal(s.api.quickAdd.value.visible, true);
   assert.equal(s.api.quickAdd.value.saving, false);
   assert.equal(s.selectedDate.value, '2026-09-11');
+  assert.deepEqual(s.messages, [{ message: '网络错误', type: 'error' }]);
   await s.api.saveQuickTodo();
   assert.equal(s.calls[1].remind_at, null);
   assert.equal(s.api.quickAdd.value.visible, false);

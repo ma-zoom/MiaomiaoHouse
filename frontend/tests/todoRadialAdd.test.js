@@ -8,7 +8,7 @@ import { parse, compileScript } from '@vue/compiler-sfc';
 const source = readFileSync(new URL('../src/components/TodoQuadrantView.vue', import.meta.url), 'utf8');
 const { descriptor } = parse(source);
 const names = new Set([
-  'RADIAL_HOLD_MS', 'RADIAL_AIM_DISTANCE', 'RADIAL_ARROWS', 'mobileWorkbenchRef', 'radialStageRef', 'radialAnchor',
+  'RADIAL_HOLD_MS', 'RADIAL_AIM_DISTANCE', 'RADIAL_ARROWS', 'todoPageRef', 'mobileWorkbenchRef', 'radialStageRef', 'radialAnchor',
   'radialAdd', 'radialTimer', 'radialOrigin', 'suppressRadialClick', 'syncRadialAnchor', 'quadrantFromRadialDelta',
   'clearRadialGesture', 'onRadialPointerDown', 'onRadialPointerMove', 'onRadialPointerUp', 'onRadialPointerCancel', 'onRadialClick'
 ]);
@@ -21,6 +21,7 @@ const code = compileScript(descriptor, { id: 'todo-radial-add' }).scriptSetupAst
 function setup() {
   const opened = [];
   const captured = [];
+  const released = [];
   let hold;
   const context = vm.createContext({
     ref, ArrowUpLeft: {}, ArrowUpRight: {}, ArrowDownLeft: {}, ArrowDownRight: {},
@@ -28,24 +29,30 @@ function setup() {
     openQuickAdd: quadrant => opened.push(quadrant)
   });
   vm.runInContext(`${code}\nglobalThis.add = { ${[...names].join(', ')} };`, context);
-  const button = { setPointerCapture(id) { captured.push(id); }, focus() {} };
+  const button = {
+    setPointerCapture(id) { captured.push(id); this.pointerId = id; },
+    hasPointerCapture(id) { return this.pointerId === id; },
+    releasePointerCapture(id) { released.push(id); this.pointerId = null; },
+    focus() {}
+  };
   const event = (clientX = 180, clientY = 300, overrides = {}) => ({
     pointerId: 1, isPrimary: true, button: 0, detail: 1, clientX, clientY, currentTarget: button, ...overrides
   });
-  return { ...context.add, event, opened, captured, hold: () => hold?.() };
+  return { ...context.add, event, opened, captured, released, hold: () => hold?.() };
 }
 
-test('recalculating the fixed anchor preserves its position when the outer workbench scrolls', () => {
+test('the anchor is relative to the page and stays in place when the workbench scrolls', () => {
   const add = setup();
   const workbench = { scrollTop: 0, getBoundingClientRect: () => ({ top: 96, bottom: 550 }) };
+  add.todoPageRef.value = { getBoundingClientRect: () => ({ left: 4, top: 50 }) };
   add.mobileWorkbenchRef.value = workbench;
   add.radialStageRef.value = {
     getBoundingClientRect: () => ({ top: 210 - workbench.scrollTop, left: 12, width: 336, height: 400 })
   };
 
   add.syncRadialAnchor();
-  assert.equal(add.radialAnchor.value.top, 380);
-  assert.equal(add.radialAnchor.value.left, 180);
+  assert.equal(add.radialAnchor.value.top, 330);
+  assert.equal(add.radialAnchor.value.left, 176);
   const position = add.radialAnchor.value;
   workbench.scrollTop = 80;
   add.syncRadialAnchor();
@@ -83,6 +90,7 @@ test('returning to center and losing pointer capture cancel without swallowing a
   assert.equal(add.radialAdd.value.active, true);
   add.onRadialPointerCancel(add.event());
   add.onRadialClick(add.event());
+  assert.deepEqual(add.released, [1, 1]);
   assert.deepEqual(add.opened, []);
   assert.equal(add.radialAdd.value.active, false);
 

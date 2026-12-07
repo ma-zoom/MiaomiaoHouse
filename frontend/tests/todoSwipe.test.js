@@ -61,11 +61,14 @@ test('short drag springs back; right swipe closes open action in ordinary list',
 
 test('cancel, secondary pointers and disabled rows do not perform any action', () => {
   let completed = 0;
+  const released = [];
+  const captureTarget = { setPointerCapture() {}, hasPointerCapture: id => id === 1, releasePointerCapture: id => released.push(id) };
   const { swipe: s, dispose } = setup({ isDisabled: id => id === 2, onComplete() { completed++; } });
   try {
     s.onTodoTouchStart(event(100, 100), one);
-    s.onTodoTouchMove(event(180, 100), one);
+    s.onTodoTouchMove(event(180, 100, { currentTarget: captureTarget }), one);
     s.onTodoTouchCancel();
+    assert.deepEqual(released, [1]);
     s.onTodoTouchEnd(event(180, 100), one);
     assert.equal(completed, 0);
     s.onTodoTouchStart(event(100, 100), one);

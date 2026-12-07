@@ -6928,7 +6928,7 @@ html .weather-view.weather-local-night :is(input, textarea, select) {
     margin: 0;
   }
 
-  /* 移动待办的文档固定在视口内，任务滚动留在内部列表。 */
+  /* 待办外壳由布局视口定高，软键盘只影响编辑浮层，旋转时由浏览器重新排版。 */
   html:has(.app-shell.is-personal-todo-shell),
   body:has(.app-shell.is-personal-todo-shell) {
     height: 100%;
@@ -6936,6 +6936,7 @@ html .weather-view.weather-local-night :is(input, textarea, select) {
     overscroll-behavior: none;
   }
 
+  #app:has(.app-shell.is-personal-todo-shell),
   .bg-app:has(> .app-shell.is-personal-todo-shell) {
     height: 100%;
     min-height: 0;
@@ -6943,9 +6944,14 @@ html .weather-view.weather-local-night :is(input, textarea, select) {
   }
 
   .app-shell.is-viewport-workbench-shell.is-personal-todo-shell {
-    position: fixed;
-    inset: 0;
+    position: relative;
+    height: 100%;
     overscroll-behavior: none;
+  }
+
+  .app-shell.is-personal-todo-shell .mobile-app-bar {
+    position: relative;
+    top: auto;
   }
 
   .app-shell.is-short-visible-workbench > .mobile-app-bar { display: none; }

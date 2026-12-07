@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
 import AsyncPageHost from "./AsyncPageHost.vue";
 import { loadTextDiffPage } from "../router/routes.js";
@@ -397,8 +397,7 @@ function toggleMenuGroup(menuKey) {
 const activeKey = computed(() => route.name);
 const showDocScheduleFluidBackground = computed(() => activeKey.value === "doc-schedule" && docScheduleFluidBackgroundEnabled.value);
 const pageCycleOpened = ref(false);
-const mobileViewport = useMobileVisualViewport(() => ["personal-todo", "weather", "notes", "menstrual-cycle", "doc-schedule"].includes(activeKey.value));
-provide("holdTodoWorkbenchViewport", mobileViewport.hold);
+const mobileViewport = useMobileVisualViewport(() => ["weather", "notes", "menstrual-cycle", "doc-schedule"].includes(activeKey.value));
 const textDiffOpened = ref(false);
 watch([activeKey, storageScope, () => canAccessRoute("text-diff")], ([key, scope, allowed], previous = []) => {
   if (scope !== previous[1] || !allowed) textDiffOpened.value = false;
