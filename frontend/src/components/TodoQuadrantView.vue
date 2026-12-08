@@ -1719,6 +1719,22 @@ function onRadialClick(event) {
   openQuickAdd();
 }
 
+function restoreTodoOrientationScroll() {
+  if (!window.matchMedia(MOBILE_TODO_LAYOUT_MEDIA).matches) return;
+  if (editing.value.visible || quickAdd.value.visible) return;
+  const activeElement = document.activeElement;
+  if (activeElement instanceof HTMLElement && activeElement.matches("input, textarea, select, [contenteditable='true']")) return;
+  const resetRootScroll = () => {
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    if (document.scrollingElement) {
+      document.scrollingElement.scrollTop = 0;
+      document.scrollingElement.scrollLeft = 0;
+    }
+  };
+  resetRootScroll();
+  requestAnimationFrame(resetRootScroll);
+}
+
 function handleTodoOrientationChange() {
   if (radialOrigin) suppressRadialClick = true;
   clearRadialGesture();
@@ -1726,12 +1742,14 @@ function handleTodoOrientationChange() {
   todoSwipe.closeSwipeAction();
   syncMobileInputViewport();
   syncRadialAnchor();
+  restoreTodoOrientationScroll();
   window.clearTimeout(orientationSettleTimer);
-  // WebKit 可能在通知尺寸变化以后才更新可视视口。
+  // WebKit 可能在通知尺寸变化以后才更新可视视口和根滚动。
   orientationSettleTimer = window.setTimeout(() => {
     orientationSettleTimer = null;
     syncMobileInputViewport();
     syncRadialAnchor();
+    restoreTodoOrientationScroll();
   }, 400);
 }
 

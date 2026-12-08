@@ -10,12 +10,16 @@ function setup({ fallback = false } = {}) {
   const win = new EventTarget(), visible = new EventTarget();
   Object.assign(visible, { height: 844, offsetTop: 0, scale: 1 });
   Object.assign(win, { innerHeight: 844, visualViewport: fallback ? undefined : visible, matchMedia: () => ({ matches: mobile }) });
-  const context = { window: win, ref: value => ({ value }), computed: fn => ({ get value() { return fn(); } }), watch: (fn, cb) => { changed = cb; }, onMounted: fn => { mounted = fn; }, onBeforeUnmount: fn => { cleanup = fn; }, requestAnimationFrame: fn => { frames.set(++serial, fn); return serial; }, cancelAnimationFrame: id => frames.delete(id) };
+  const pending = [];
+  const documentStub = { activeElement: null };
+  win.setTimeout = (fn) => { pending.push(fn); return pending.length; };
+  win.clearTimeout = (id) => { pending[id - 1] = null; };
+  const context = { Date, document: documentStub, window: win, ref: value => ({ value }), computed: fn => ({ get value() { return fn(); } }), watch: (fn, cb) => { changed = cb; }, onMounted: fn => { mounted = fn; }, onBeforeUnmount: fn => { cleanup = fn; }, requestAnimationFrame: fn => { frames.set(++serial, fn); return serial; }, cancelAnimationFrame: id => frames.delete(id) };
   vm.createContext(context); vm.runInContext(source + "\nglobalThis.create = useMobileVisualViewport;", context);
   const api = context.create(() => enabled);
   const flush = () => { const queued = [...frames.values()]; frames.clear(); queued.forEach(fn => fn()); };
   mounted(); flush();
-  return { api, frames, visible, win, flush, cleanup, setEnabled: value => { enabled = value; changed(); }, setMobile: value => { mobile = value; win.dispatchEvent(new Event("resize")); }, resize: (height, offsetTop = 0, scale = 1) => { Object.assign(visible, { height, offsetTop, scale }); visible.dispatchEvent(new Event("resize")); visible.dispatchEvent(new Event("scroll")); flush(); } };
+  return { api, frames, visible, win, pending, document: documentStub, flush, cleanup, setEnabled: value => { enabled = value; changed(); }, setMobile: value => { mobile = value; win.dispatchEvent(new Event("resize")); }, resize: (height, offsetTop = 0, scale = 1) => { Object.assign(visible, { height, offsetTop, scale }); visible.dispatchEvent(new Event("resize")); visible.dispatchEvent(new Event("scroll")); flush(); }, flushTimers() { const queued = pending.splice(0).filter(Boolean); queued.forEach((fn) => fn()); } };
 }
 test("keyboard, panning and repeated rotation restore exact available height", () => {
   const s = setup();
@@ -36,6 +40,53 @@ test("desktop or leaving the four pages removes sizing and can reactivate", () =
   s.setMobile(true); s.flush(); assert.equal(s.api.active.value, true);
   s.setEnabled(false); s.flush(); assert.equal(s.api.active.value, false);
   s.setEnabled(true); s.flush(); assert.equal(s.api.active.value, true);
+});
+test("a full-height stale offset does not pin the shell, and rotation settle prefers layout height", () => {
+  const s = setup();
+  s.resize(844, 72);
+  assert.equal(s.api.style.value["--mobile-visible-height"], "844px");
+  assert.equal(s.api.style.value["--mobile-visible-top"], "0px");
+
+  s.win.innerHeight = 874;
+  Object.assign(s.visible, { height: 402, offsetTop: 88, scale: 1 });
+  s.win.dispatchEvent(new Event("orientationchange"));
+  s.flush();
+  assert.equal(s.api.style.value["--mobile-visible-height"], "874px");
+  assert.equal(s.api.style.value["--mobile-visible-top"], "0px");
+  s.flushTimers();
+  s.flush();
+
+  s.resize(430, 30);
+  assert.equal(s.api.style.value["--mobile-visible-height"], "430px");
+  assert.equal(s.api.style.value["--mobile-visible-top"], "30px");
+});
+test("rotation while a field is focused still follows the keyboard", () => {
+  const s = setup();
+  s.document.activeElement = { matches: () => true };
+  s.win.innerHeight = 874;
+  Object.assign(s.visible, { height: 430, offsetTop: 28, scale: 1 });
+  s.win.dispatchEvent(new Event("orientationchange"));
+  s.flush();
+  assert.equal(s.api.style.value["--mobile-visible-height"], "430px");
+  assert.equal(s.api.style.value["--mobile-visible-top"], "28px");
+});
+test("unusable scale or height clears a stale offset and a later settle can replace it", () => {
+  const s = setup();
+  s.resize(430, 30);
+  s.resize(120, 40, 2);
+  assert.equal(s.api.style.value["--mobile-visible-height"], "430px");
+  assert.equal(s.api.style.value["--mobile-visible-top"], "0px");
+  s.resize(0, 12);
+  assert.equal(s.api.style.value["--mobile-visible-height"], "430px");
+  assert.equal(s.api.style.value["--mobile-visible-top"], "0px");
+
+  s.win.innerHeight = 874;
+  Object.assign(s.visible, { height: 874, offsetTop: 56, scale: 1 });
+  s.flushTimers();
+  s.flush();
+  assert.equal(s.api.style.value["--mobile-visible-height"], "874px");
+  assert.equal(s.api.style.value["--mobile-visible-top"], "0px");
+  assert.equal(s.pending.length, 0);
 });
 test("older browsers use innerHeight, resize bursts coalesce and teardown cancels work", () => {
   const s = setup({ fallback: true }); s.win.innerHeight = 390;
