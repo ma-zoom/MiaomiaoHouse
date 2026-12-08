@@ -34,7 +34,8 @@ import { SIDEBAR_PETS, HOUSE_COMPANION_ID, normalizeSidebarPetIds } from "../con
 import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
 import { useMobileVisualViewport } from "../utils/useMobileVisualViewport.js";
 
-
+const VIEWPORT_WORKBENCH_KEYS = ["doc-schedule", "personal-todo", "weather", "accounting", "ai-chat", "page-cycle", "menstrual-cycle", "notes", "text-diff", "pixel-pet"];
+const IOS_STANDALONE_SETTLE_DELAYS = [120, 400, 800];
 
 const props = defineProps({
   sessionToken: {
@@ -476,12 +477,55 @@ function usesMobileSidebar() {
   return window.matchMedia(MOBILE_SIDEBAR_MEDIA_QUERY).matches;
 }
 
+let iosStandaloneSettleTimers = [];
+
+function measureIosStandaloneHeight() {
+  if (!isIosStandalone) return;
+  const next = window.innerHeight;
+  if (Number.isFinite(next) && next > 0) iosStandaloneHeight.value = next;
+}
+
+function clearIosStandaloneSettle() {
+  for (const id of iosStandaloneSettleTimers) window.clearTimeout(id);
+  iosStandaloneSettleTimers = [];
+}
+
+function restoreWorkbenchRootScroll() {
+  if (!usesMobileSidebar()) return;
+  if (!VIEWPORT_WORKBENCH_KEYS.includes(activeKey.value) || isGameActive.value) return;
+  const activeElement = document.activeElement;
+  if (activeElement instanceof HTMLElement && activeElement.matches("input, textarea, select, [contenteditable='true']")) return;
+  const reset = () => {
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    if (document.scrollingElement) {
+      document.scrollingElement.scrollTop = 0;
+      document.scrollingElement.scrollLeft = 0;
+    }
+  };
+  reset();
+  requestAnimationFrame(reset);
+}
+
+function settleIosStandaloneViewport() {
+  measureIosStandaloneHeight();
+  restoreWorkbenchRootScroll();
+}
+
 function handleViewportResize() {
-  if (isIosStandalone) iosStandaloneHeight.value = window.innerHeight;
+  measureIosStandaloneHeight();
   if (!usesMobileSidebar() && isMobileSidebarOpen.value) {
     closeMobileSidebar(false);
   }
   void revealActiveGameDockItem();
+}
+
+function handleShellOrientationChange() {
+  if (!isIosStandalone && !usesMobileSidebar()) return;
+  clearIosStandaloneSettle();
+  settleIosStandaloneViewport();
+  // WebKit 经常在 orientationchange 之后才把 innerHeight 和根滚动稳定下来。
+  iosStandaloneSettleTimers = IOS_STANDALONE_SETTLE_DELAYS.map((delay) => window.setTimeout(settleIosStandaloneViewport, delay));
+  requestAnimationFrame(settleIosStandaloneViewport);
 }
 
 async function revealActiveGameDockItem() {
@@ -738,6 +782,8 @@ onMounted(() => {
   document.addEventListener("fullscreenchange", syncFullscreenState);
   window.addEventListener("keydown", handleGlobalKeydown);
   window.addEventListener("resize", handleViewportResize);
+  window.addEventListener("orientationchange", handleShellOrientationChange);
+  window.screen?.orientation?.addEventListener?.("change", handleShellOrientationChange);
   void initializeNavigation();
 });
 
@@ -745,9 +791,12 @@ onBeforeUnmount(() => {
   shellAlive = false;
   menuLoadController?.abort();
   navigation.dispose();
+  clearIosStandaloneSettle();
   document.removeEventListener("fullscreenchange", syncFullscreenState);
   window.removeEventListener("keydown", handleGlobalKeydown);
   window.removeEventListener("resize", handleViewportResize);
+  window.removeEventListener("orientationchange", handleShellOrientationChange);
+  window.screen?.orientation?.removeEventListener?.("change", handleShellOrientationChange);
   if (isMobileSidebarOpen.value) document.documentElement.style.overflow = previousDocumentOverflow;
 });
 
@@ -819,7 +868,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
       'is-mobile-visible-workbench': mobileViewport.active.value,
       'is-short-visible-workbench': mobileViewport.compact.value,
       'mobile-sidebar-open': isMobileSidebarOpen,
-      'is-viewport-workbench-shell': ['doc-schedule', 'personal-todo', 'weather', 'accounting', 'ai-chat', 'page-cycle', 'menstrual-cycle', 'notes', 'text-diff', 'pixel-pet'].includes(activeKey) && !isGameActive
+      'is-viewport-workbench-shell': VIEWPORT_WORKBENCH_KEYS.includes(activeKey) && !isGameActive
     }]"
     :style="[iosStandaloneViewportStyle, mobileViewport.style.value]"
   >
