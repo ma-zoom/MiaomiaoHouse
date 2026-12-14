@@ -340,9 +340,26 @@ export function disableRole(token, key) {
   });
 }
 
-export function getHolidayOverrides(token) {
+export function getCalendarEvents(token, from, to, summary, signal) {
+  const params = new URLSearchParams({ from, to, summary: summary ? "1" : "0" });
+  return request(`/api/calendar/events?${params}`, { token, signal, cache: "no-store" });
+}
+
+export function getCalendarSeries(token, id, signal) {
+  return request(`/api/calendar/events/${encodeURIComponent(id)}`, { token, signal, cache: "no-store" });
+}
+
+export async function saveCalendarEvent(token, method, body, signal) {
+  const url = method === "POST" ? "/api/calendar/events" : `/api/calendar/events/${body.id}`;
+  const result = await request(url, { token, method, body, signal });
+  try { localStorage.setItem("calendar-events:changed", Date.now() + "-" + Math.random()); }
+  catch { /* 禁用本地存储时仍可手动刷新。 */ }
+  return result;
+}
+
+export function getHolidayOverrides(token, signal) {
   return request("/api/holiday-overrides", {
-    token,
+    token, signal,
     cache: "no-store",
     headers: {
       "Cache-Control": "no-cache",
@@ -576,18 +593,18 @@ export function updateAccountingSharing(token, userId, settings) {
   });
 }
 
-export function getPersonalTodos(token, startDate, endDate) {
+export function getPersonalTodos(token, startDate, endDate, signal) {
   const params = new URLSearchParams();
   if (startDate && endDate) {
     params.set("startDate", startDate);
     params.set("endDate", endDate);
   }
   const query = params.toString() ? `?${params.toString()}` : "";
-  return request(`/api/personal-todos${query}`, { token });
+  return request(`/api/personal-todos${query}`, { token, signal });
 }
 
-export function getPersonalTodoWorkspace(token) {
-  return request("/api/personal-todo-workspace", { token });
+export function getPersonalTodoWorkspace(token, signal) {
+  return request("/api/personal-todo-workspace", { token, signal });
 }
 
 export function listPersonalTodoSharing(token) {
@@ -602,36 +619,86 @@ export function updatePersonalTodoSharing(token, userId, settings) {
   });
 }
 
-export function createPersonalTodo(token, todo) {
-  return request("/api/personal-todos", {
+export function getPersonalTodo(token, id, expectedWorkspaceId, signal) {
+  const query = new URLSearchParams({ expectedWorkspaceId: String(expectedWorkspaceId) });
+  return request(`/api/personal-todos/${id}?${query}`, { token, signal, cache: "no-store" });
+}
+
+async function changeTodo(path, options) {
+  const result = await request(path, options);
+  try {
+    localStorage.setItem("personal-todos:changed", Date.now() + "-" + Math.random());
+  } catch { /* 禁用本地存储时仍可通过页面重新激活刷新 */ }
+  return result;
+}
+
+export function createPersonalTodo(token, todo, signal) {
+  return changeTodo("/api/personal-todos", {
     method: "POST",
     token,
+    signal,
     body: todo
   });
 }
 
-export function carryoverPreviousPersonalTodos(token, targetDate) {
-  return request("/api/personal-todos/carryover", {
+export function carryoverPreviousPersonalTodos(token, targetDate, expectedWorkspaceId) {
+  return changeTodo("/api/personal-todos/carryover", {
     method: "POST",
     token,
-    body: { targetDate }
+    body: { targetDate, expectedWorkspaceId }
   });
 }
 
-export function updatePersonalTodo(token, id, todo) {
-  return request(`/api/personal-todos/${id}`, {
+export function updatePersonalTodo(token, id, todo, signal) {
+  return changeTodo(`/api/personal-todos/${id}`, {
     method: "PUT",
     token,
+    signal,
     body: todo
   });
 }
 
-export function deletePersonalTodo(token, id, revision) {
-  const query = Number.isSafeInteger(Number(revision)) ? `?revision=${encodeURIComponent(revision)}` : "";
-  return request(`/api/personal-todos/${id}${query}`, {
+export function deletePersonalTodo(token, id, revision, expectedWorkspaceId) {
+  const params = new URLSearchParams();
+  if (Number.isSafeInteger(Number(revision))) params.set("revision", revision);
+  if (expectedWorkspaceId) params.set("expectedWorkspaceId", expectedWorkspaceId);
+  const query = params.size ? "?" + params : "";
+  return changeTodo(`/api/personal-todos/${id}${query}`, {
     method: "DELETE",
     token
   });
+}
+
+export function getAgenda(token, params, signal) {
+  return request("/api/agenda?" + new URLSearchParams(params), { token, signal, cache: "no-store" });
+}
+
+export function getAgendaEntry(token, itemId, params, signal) {
+  return request("/api/agenda/" + encodeURIComponent(itemId) + "?" + new URLSearchParams(params),
+    { token, signal, cache: "no-store" });
+}
+
+export function getLegacyAgendaEntry(token, kind, id, params, signal) {
+  return request("/api/agenda/legacy/" + kind + "/" + encodeURIComponent(id) + "?" + new URLSearchParams(params),
+    { token, signal, cache: "no-store" });
+}
+
+export async function saveAgenda(token, action, id, body, signal) {
+  const path = id ? "/" + encodeURIComponent(id) : "";
+  const [method, suffix] = {
+    create: ["POST", ""], update: ["PATCH", path], delete: ["DELETE", path],
+    completion: ["PUT", path + "/completion"], carryover: ["POST", "/carryover"]
+  }[action];
+  const result = await request("/api/agenda" + suffix, { method, token, body, signal });
+  if (!body.preview) {
+    try { localStorage.setItem("personal-todos:changed", Date.now() + "-" + Math.random()); }
+    catch { /* 禁用本地存储时，返回前台会重新读取 */ }
+  }
+  return result;
+}
+
+export function getAgendaNotice(token, id, signal) {
+  return request("/api/agenda/notice/" + encodeURIComponent(id), { token, signal, cache: "no-store" });
 }
 
 export function getNotifications(token, limit = 50) {

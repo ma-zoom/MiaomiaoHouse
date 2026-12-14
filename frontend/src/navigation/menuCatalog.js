@@ -19,8 +19,8 @@ export const DEFAULT_MENU_CATALOG = [
     key: "holiday-override-edit",
     path: "",
     parentKey: "home",
-    label: "主页：假期设置操作",
-    description: "控制是否可以修改或删除主页中的假期与工作状态设置",
+    label: "日历：假期设置操作",
+    description: "控制是否可以在日历中新增、修改或删除公司假期与排班",
     type: "action",
     visibleInSidebar: false,
     icon: "Settings"
@@ -140,6 +140,15 @@ export const DEFAULT_MENU_CATALOG = [
     description: "直接打字记录。Ctrl+回车新建行，回车普通换行。",
     type: "page",
     icon: "Notebook"
+  },
+  {
+    key: "calendar",
+    path: "/calendar",
+    parentKey: "daily",
+    label: "日历",
+    description: "按年、月、周、日查看日期、班休和待办",
+    type: "page",
+    icon: "CalendarDays"
   },
   {
     key: "personal-todo",

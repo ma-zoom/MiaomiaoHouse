@@ -96,6 +96,37 @@ function createTestApp(options = {}) {
 }
 
 describe("auth api", () => {
+  it("protects calendar events and delivers a due reminder through the signed-in notification center once", async () => {
+    const { app } = createTestApp();
+    const url = "/api/calendar/events";
+    await request(app).get(url).expect(401);
+    const login = await request(app).post("/api/auth/login").send(mamaCredentials()).expect(200);
+    const auth = `Bearer ${login.body.token}`;
+    const fixed = Date.now();
+    const time = fixed + 8 * 3600000;
+    const key = offset => new Date(time + offset * 60000).toISOString().slice(0, 16);
+    const id = crypto.randomUUID();
+    const payload = { id, version: 0, scope: "series", event: {
+      title: "本周例会", start: key(15), end: key(75), allDay: false, repeat: "weekly", reminder: 15
+    } };
+    const clock = vi.spyOn(Date, "now").mockReturnValue(fixed);
+    try {
+      await request(app).post(url).set("Authorization", auth).send(payload).expect(200);
+      await request(app).get(url + "/" + id).set("Authorization", auth).expect(200)
+        .expect(res => expect(res.body.event.title).toBe("本周例会"));
+      await app.locals.calendarScheduler.tick();
+      await app.locals.calendarScheduler.tick();
+    } finally {
+      clock.mockRestore();
+    }
+    const messages = await request(app).get("/api/notifications").set("Authorization", auth).expect(200);
+    expect(messages.body.items).toHaveLength(1);
+    expect(messages.body.items[0]).toMatchObject({ type: "calendar_reminder", todoId: null, todoDate: payload.event.start.slice(0, 10) });
+    await request(app).delete(url + "/" + id).set("Authorization", auth)
+      .send({ version: 1, scope: "series" }).expect(200);
+    await request(app).get(url + "/" + id).set("Authorization", auth).expect(404);
+  });
+
   it("saves launch preferences per account and synchronizes login and session responses", async () => {
     const launchPreferencesStore = new MemoryLaunchPreferencesStore();
     const { app, roleStore } = createTestApp({ launchPreferencesStore });
@@ -569,6 +600,8 @@ describe("auth api", () => {
     expect(userLogin.body.user.permissions.showSidebarPet).toBe(false);
     expect(userLogin.body.user.permissions.sidebarPetIds).toEqual([]);
     expect(userLogin.body.user.permissions.menuKeys).toEqual(["home", "daily", "doc-schedule"]);
+    await request(app).get("/api/calendar/events").set("Authorization", userAuth).expect(403);
+    await request(app).post("/api/calendar/events").set("Authorization", userAuth).send({}).expect(403);
 
     await request(app)
       .put("/api/roles/reporter")

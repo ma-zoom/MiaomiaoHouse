@@ -1,23 +1,6 @@
 import { computed, onScopeDispose, ref, watch } from "vue";
 
-export function shiftCalendarMonth(month, offset) {
-  if (!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)) return null;
-  const date = new Date(`${month}-01T12:00:00Z`);
-  date.setUTCMonth(date.getUTCMonth() + offset);
-  return date.getUTCFullYear() >= 1000 && date.getUTCFullYear() <= 9999 ? date.toISOString().slice(0, 7) : month;
-}
-
-export function calendarMonthDays(month) {
-  if (!shiftCalendarMonth(month, 0)) return [];
-  const first = new Date(`${month}-01T12:00:00Z`);
-  const offset = (first.getUTCDay() + 6) % 7;
-  return Array.from({ length: 42 }, (_, index) => {
-    const date = new Date(first);
-    date.setUTCDate(1 - offset + index);
-    const key = date.toISOString().slice(0, 10);
-    return { date: key, day: date.getUTCDate(), inMonth: key.startsWith(month + "-") };
-  });
-}
+export { calendarMonthDays, shiftCalendarMonth } from "./calendarDates.js";
 
 export function useDocScheduleCalendar({ token, scope, month, pageSize, blocks, enabled, request }) {
   const data = ref(null), dataKey = ref(""), loading = ref(false), error = ref("");

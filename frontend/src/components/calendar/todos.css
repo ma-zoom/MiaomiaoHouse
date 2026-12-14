@@ -1,0 +1,236 @@
+.calendar-page .task-dot.with-todo {
+  background: var(--teal);
+}
+.calendar-page .task-dot.with-both {
+  transform: translateX(4px);
+  box-shadow: -8px 0 var(--event);
+}
+.calendar-page .cal-tasks {
+  min-width: 0;
+  padding: 14px 0;
+}
+.calendar-page.desktop .summary .cal-tasks {
+  padding-inline: 20px;
+}
+.calendar-page .event-day-plan .cal-tasks {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+}
+.calendar-page
+  :is(
+    .ct-head,
+    .ct-foot,
+    .ct-row,
+    .ct-check,
+    .ct-add,
+    .ct-link,
+    .ct-move,
+    .ct-dialog-footer,
+    .cal-todo-dialog h2
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.calendar-page :is(.ct-head, .ct-foot, .ct-dialog-footer) {
+  justify-content: space-between;
+}
+.calendar-page :is(.ct-head, .ct-foot) {
+  min-height: 36px;
+}
+.calendar-page .ct-head strong {
+  font-size: 16px;
+  font-weight: 650;
+}
+.calendar-page .ct-head strong span {
+  color: var(--teal);
+  font-size: 14px;
+}
+.calendar-page :is(.ct-add, .ct-link, .ct-move, .ct-check) {
+  flex: none;
+  min-height: 36px;
+  justify-content: center;
+  border-radius: 9px;
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 550;
+}
+.calendar-page .ct-add {
+  background: var(--mint);
+  padding-inline: 10px;
+}
+.calendar-page .ct-check {
+  width: 36px;
+  margin-left: -6px;
+}
+.calendar-page .ct-link {
+  color: var(--blue);
+  gap: 3px;
+}
+.calendar-page .ct-connect {
+  margin: 4px auto;
+}
+.calendar-page .ct-move {
+  color: var(--secondary);
+  gap: 4px;
+  padding: 0 5px;
+}
+.calendar-page .ct-group {
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 550;
+  margin: 12px 0 4px;
+}
+.calendar-page .ct-row {
+  min-height: 60px;
+  border-bottom: 1px solid var(--line);
+  gap: 2px;
+}
+.calendar-page .ct-copy {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 9px 0;
+  overflow-wrap: anywhere;
+}
+.calendar-page .ct-copy b {
+  font-weight: 550;
+  font-size: 14px;
+}
+.calendar-page :is(.ct-copy small, .ct-empty, .ct-foot, .ct-workspace, .ct-date, .ct-dialog-footer span) {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.calendar-page .ct-copy small {
+  margin: 0;
+}
+.calendar-page .ct-foot {
+  padding-top: 6px;
+}
+.calendar-page .ct-open-day {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--secondary);
+}
+.calendar-page .ct-open-day svg {
+  flex: none;
+}
+.calendar-page .ct-empty {
+  padding: 8px 0;
+}
+.calendar-page .ct-located {
+  background: var(--mint);
+  border-radius: 9px;
+}
+.calendar-page .ct-finished b {
+  text-decoration: line-through;
+  color: var(--secondary);
+}
+.calendar-page :is(.cal-tasks, .cal-todo-dialog) button:disabled {
+  opacity: 0.55;
+}
+.calendar-page .cal-modal.cal-todo-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  width: min(440px, calc(100vw - 28px));
+  max-height: calc(100dvh - 24px);
+}
+.calendar-page .cal-todo-dialog .cal-dialog-title {
+  padding: 14px 18px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+.calendar-page .cal-todo-dialog h2 svg {
+  color: var(--teal);
+}
+.calendar-page .cal-todo-dialog form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.calendar-page .ct-scroll {
+  padding: 16px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.calendar-page .ct-scroll .cal-tasks {
+  padding: 0;
+}
+.calendar-page .ct-scroll label {
+  display: block;
+  margin-top: 12px;
+  color: var(--text);
+  font-size: 14px;
+}
+.calendar-page .ct-original {
+  display: block;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.calendar-page .ct-date {
+  margin: 10px 0;
+}
+.calendar-page .ct-scroll input {
+  min-width: 0;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+.calendar-page .ct-dialog-footer {
+  border-top: 1px solid var(--line);
+  padding: 14px 18px;
+  gap: 12px;
+}
+.calendar-page .ct-dialog-footer span.ct-error {
+  color: var(--danger);
+}
+.calendar-page .ct-save {
+  background: var(--active);
+  color: white;
+  min-height: 44px;
+  flex: none;
+  padding: 0 18px;
+  border-radius: 11px;
+  text-align: center;
+}
+@media (hover: hover) {
+  .calendar-page :is(.ct-move, .ct-check, .ct-link):hover {
+    background: var(--tint);
+    color: var(--blue);
+  }
+  .calendar-page .ct-copy:hover {
+    color: var(--blue);
+  }
+}
+@media (max-width: 600px) {
+  .calendar-page .cal-modal.cal-todo-dialog[open] {
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 22px 22px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .calendar-page .ct-scroll {
+    padding: 14px 16px;
+  }
+  .calendar-page :is(.ct-move, .ct-add, .ct-check, .ct-link) {
+    min-height: 44px;
+  }
+  .calendar-page .ct-check {
+    width: 44px;
+  }
+  .calendar-page .ct-copy b {
+    font-size: 15px;
+  }
+  .calendar-page .ct-scroll input {
+    padding-inline: 6px;
+  }
+}
+@media (max-height: 500px) {
+  .calendar-page .cal-todo-dialog :is(.cal-dialog-title, .ct-dialog-footer) {
+    padding-block: 7px;
+  }
+}

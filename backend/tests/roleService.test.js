@@ -188,6 +188,19 @@ describe("差异对比菜单权限", () => {
 });
 
 describe("系统角色默认菜单排序", () => {
+  it("日历有独立的权限键，不自动授予个人待办和班休编辑权限", () => {
+    expect(MENU_CATALOG.find((item) => item.key === "calendar")).toMatchObject({
+      path: "/calendar", parentKey: "daily", type: "page", sortOrder: 42
+    });
+    expect(normalizeMenuKeys(["calendar"])).toEqual(["home", "daily", "calendar"]);
+    for (const role of ["user", "super_admin"]) {
+      const keys = createDefaultRole(role).menuKeys;
+      expect(keys).toContain("calendar");
+      expect(getDefaultRoleMenuSortOrder(role, "calendar", keys.indexOf("calendar")))
+        .toBeLessThan(getDefaultRoleMenuSortOrder(role, "personal-todo", keys.indexOf("personal-todo")));
+    }
+  });
+
   it("始终把个人待办保留在内置目录和系统角色默认权限中", () => {
     const personalTodo = MENU_CATALOG.find((item) => item.key === "personal-todo");
     expect(personalTodo).toMatchObject({

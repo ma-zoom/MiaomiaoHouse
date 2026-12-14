@@ -33,7 +33,7 @@ async function fixture({ window = browser(), userId = 1 } = {}) {
     nextTick: async () => {}, watch: (source, callback) => watchers.push({ source, callback }), useId: () => "test-panel",
     onMounted: (callback) => mounted.push(callback), onBeforeUnmount: (callback) => unmounted.push(callback),
     document: { addEventListener() {}, removeEventListener() {}, body: { style: { overflow: "" } } },
-    useAppToastSource() {}, showAppToast: vi.fn(), devicePush: {}, prepareDevicePush: vi.fn(),
+    useAppToastSource() {}, showAppToast: vi.fn(), dismissAppToast: vi.fn(), devicePush: {}, prepareDevicePush: vi.fn(),
     supportsPageNotifications: () => false, announcePageNotifications: vi.fn()
   };
   vm.runInNewContext(`${source}\nglobalThis.subject = { poll, clearAllNotifications, markRead, markAllRead, items, unreadCount, isClearing, errorMessage };`, context);

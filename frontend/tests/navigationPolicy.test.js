@@ -5,7 +5,8 @@ import { normalizeMenuKeys, canAccessPage, buildRoleParentMap } from "../src/nav
 
 const catalog = createDefaultMenuCatalog();
 test("保留所有现有 URL 与空权限回退约定", () => {
-  assert.equal(Object.keys(PAGE_PATHS).length, 27);
+  assert.equal(Object.keys(PAGE_PATHS).length, 28);
+  assert.equal(PAGE_PATHS.calendar, "/calendar");
   assert.equal(PAGE_PATHS["game-2048"], "/2048");
   assert.equal(PAGE_PATHS["admin-user-data"], "/admin/user-data");
   const keys = normalizeMenuKeys(catalog, []);

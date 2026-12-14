@@ -6,6 +6,7 @@ const pageLoaders = {
   conversion: () => import("../components/ConversionView.vue"),
   "ai-chat": () => import("../components/AiChatView.vue"),
   weather: () => import("../components/WeatherView.vue"),
+  calendar: () => import("../components/CalendarView.vue"),
   "doc-schedule": () => import("../components/DocScheduleView.vue"),
   notes: () => import("../components/NotesView.vue"),
   "personal-todo": () => import("../components/TodoQuadrantView.vue"),

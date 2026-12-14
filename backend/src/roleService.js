@@ -39,8 +39,8 @@ export const MENU_CATALOG = [
     key: "holiday-override-edit",
     path: "",
     parentKey: "home",
-    label: "主页：假期设置操作",
-    description: "控制是否可以修改或删除主页中的假期与工作状态设置",
+    label: "日历：假期设置操作",
+    description: "控制是否可以在日历中新增、修改或删除公司假期与排班",
     type: "action",
     visibleInSidebar: false,
     iconName: "Settings",
@@ -85,6 +85,16 @@ export const MENU_CATALOG = [
     type: "page",
     iconName: "Notebook",
     sortOrder: 40
+  },
+  {
+    key: "calendar",
+    path: "/calendar",
+    parentKey: "daily",
+    label: "日历",
+    description: "按年、月、周、日查看日期、班休和待办",
+    type: "page",
+    iconName: "CalendarDays",
+    sortOrder: 42
   },
   {
     key: "personal-todo",
@@ -591,6 +601,9 @@ export function getDefaultRoleMenuSortOrder(roleKey, menuKey, index) {
   if (menuKey === GAME_LEADERBOARD_PERMISSION_KEY) {
     return 14;
   }
+  if (menuKey === "calendar") {
+    return roleKey === "super_admin" ? 32 : 23;
+  }
   if (menuKey === "personal-todo") {
     return roleKey === "super_admin" ? 115 : 25;
   }
@@ -631,6 +644,7 @@ export function getDefaultRoleMenuSortOrder(roleKey, menuKey, index) {
     .length;
   const originalIndex = index
     - hiddenGameItemsBefore
+    - defaultKeys.slice(0, index).filter((key) => key === "calendar").length
     - personalTodoItemsBefore
     - accountingItemsBefore
     - defaultKeys.slice(0, index).filter((key) => key === "notes").length
@@ -1527,10 +1541,13 @@ export class MySqlRoleStore {
          FROM menus
         ORDER BY sort_order ASC, menu_key ASC`
     );
+    // 旧库沿用原操作权限，只替换内置文案，保留管理员自定义的名称和角色授权。
+    const holidayMenu = MENU_CATALOG.find((item) => item.key === "holiday-override-edit");
     const menus = rows.map((row) => ({
       key: row.menu_key,
-      label: row.label,
-      description: row.description,
+      label: row.menu_key === holidayMenu.key && row.label === "主页：假期设置操作" ? holidayMenu.label : row.label,
+      description: row.menu_key === holidayMenu.key && row.description === "控制是否可以修改或删除主页中的假期与工作状态设置"
+        ? holidayMenu.description : row.description,
       parentKey: row.parent_key || null,
       type: row.type,
       path: row.path,

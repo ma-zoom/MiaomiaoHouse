@@ -37,6 +37,7 @@ import {
 
 import {
   getPersonalTodos,
+  getPersonalTodo,
   getPersonalTodoWorkspace,
   createPersonalTodo,
   carryoverPreviousPersonalTodos,
@@ -51,6 +52,12 @@ import {
 import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
 import { dismissAppToast, showAppToast } from "../utils/appToast.js";
 import { forceRefreshCurrentPage } from "../utils/forceRefreshPage.js";
+import { calendarViews, isDateKey } from "../utils/calendarDates.js";
+import { listenForTodos, pastReminder, recentTodoRange, recentTodos, shiftedReminder, todoRequestId, todoTarget } from "../utils/todoBridge.js";
+import AgendaEditor from "./agenda/AgendaEditor.vue";
+import { useAgendaActions } from "./agenda/useAgendaActions.js";
+import { getAgenda, getLegacyAgendaEntry, saveAgenda } from "../api/client.js";
+import { asTask, carryoverItems, readAgendaList, recentAgenda, taskDays, taskInfo } from "../utils/agendaItems.js";
 import TodoTaskList from "./TodoTaskList.vue";
 import TodoMobileMoreMenu from "./TodoMobileMoreMenu.vue";
 import { TODO_SWIPE, useTodoSwipe } from "../utils/useTodoSwipe.js";
@@ -58,6 +65,11 @@ import { useTodoPreferences } from "../utils/useTodoPreferences.js";
 
 const props = defineProps({
   notificationTarget: { type: Object, default: null },
+  unifiedAgenda: Boolean,
+  agendaKey: String,
+  agendaNoticeDate: String,
+  canOpenCalendar: Boolean,
+  calendarOrigin: Object,
   sessionToken: {
     type: String,
     required: true
@@ -75,7 +87,7 @@ const props = defineProps({
     default: false
   }
 });
-const emit = defineEmits(["switch-to-accounting", "switch-to-weather"]);
+const emit = defineEmits(["switch-to-accounting", "switch-to-weather", "navigate"]);
 
 // 按重要性优先展示；key 是持久化分类编号，不随象限位置变化。
 const QUADRANTS = [
@@ -183,16 +195,55 @@ function addDays(key, days) {
   return formatDateKey(date);
 }
 
-const selectedDate = ref(props.notificationTarget?.todoDate || todayKey());
-const todos = ref([]);
-const workspace = ref({
-  id: null,
-  name: "个人待办",
-  isShared: false,
-  memberRole: "owner",
-  memberCount: 1,
-  members: []
+const origin = computed(() => {
+  const link = props.calendarOrigin;
+  return props.canOpenCalendar && isDateKey(link?.date) && Object.hasOwn(calendarViews, link.view) ? link : null;
 });
+const calendarDate = computed(() => isDateKey(origin.value?.targetDate) ? origin.value.targetDate : origin.value?.date);
+const selectedDate = ref(props.agendaNoticeDate || props.notificationTarget?.todoDate || calendarDate.value || todayKey());
+watch(() => props.agendaNoticeDate, date => {
+  if (isDateKey(date)) selectDate(date);
+});
+function openCalendar(todo = null) {
+  if (!props.canOpenCalendar) return;
+  if (todo && editing.value.visible) closeEditing(false);
+  const query = todo?.entry ? { view: "day", date: todo.entry.date, agendaKey: todo.entry.occurrenceKey } : todo ? { view: "day", ...todoTarget(todo) } : { view: "month", date: selectedDate.value };
+  emit("navigate", "calendar", { query });
+}
+defineExpose({ openCalendar });
+function returnCalendar() {
+  if (!origin.value) return;
+  const previous = history.state?.back;
+  if (previous === "/calendar?view=" + origin.value.view + "&date=" + origin.value.date) history.back();
+  else emit("navigate", "calendar", { query: { view: origin.value.view, date: origin.value.date } });
+}
+const todos = ref([]);
+const emptyWorkspace = () => ({
+  id: null, name: "个人待办", isShared: false, memberRole: "owner", memberCount: 1, members: []
+});
+const workspace = ref(emptyWorkspace());
+const agenda = useAgendaActions(
+  props, "list", computed(() => workspace.value?.id ? workspace.value : null),
+  () => fetchTodos({ showLoading: false }), selectDate
+);
+const { editor: agendaEditor } = agenda;
+const taskInterval = ref([]);
+function locateCalendarEntry(entry) {
+  agenda.close();
+  openCalendar({ entry });
+}
+function editAgenda(entry) { agenda.open({ entry }); }
+function isPendingTask(task) { return task.entry ? task.entry.status === "open" : !task.completed; }
+async function agendaMutation(todo, action, changes) {
+  if (agenda.busy.value) return;
+  setTodoMutating(todo.id, true);
+  try {
+    await agenda.perform(todo.entry, action, changes);
+  } finally {
+    setTodoMutating(todo.id, false);
+    closeSwipeAction(todo.id);
+  }
+}
 const holidayOverrides = ref([]);
 const loading = ref(true);
 const hasLoadedTodos = ref(false);
@@ -295,13 +346,13 @@ function showCollaborationMessage(message, type = "info") {
 }
 
 function isTodoMutating(todoId) {
-  return mutatingTodoIds.value.has(Number(todoId));
+  return mutatingTodoIds.value.has(todoId);
 }
 
 function setTodoMutating(todoId, active) {
   const next = new Set(mutatingTodoIds.value);
-  if (active) next.add(Number(todoId));
-  else next.delete(Number(todoId));
+  if (active) next.add(todoId);
+  else next.delete(todoId);
   mutatingTodoIds.value = next;
 }
 
@@ -316,6 +367,7 @@ function memberName(userId) {
 }
 
 function todoAttribution(todo) {
+  if (todo.entry) return taskInfo(todo.entry);
   if (!workspace.value.isShared) return "";
   const creator = todo.created_by_display_name || memberName(todo.created_by_user_id);
   const updater = todo.updated_by_display_name || memberName(todo.updated_by_user_id);
@@ -420,7 +472,7 @@ const confirmModal = ref({
 const modeSwitchDisabled = computed(() => editing.value.visible || quickAdd.value.visible
   || movingMenu.value.visible || confirmModal.value.visible || monthExpanded.value || unclassifiedOpen.value
   || mutatingTodoIds.value.size > 0 || carryoverAction.value.loading);
-const unclassifiedCovered = computed(() => editing.value.visible || movingMenu.value.visible || confirmModal.value.visible);
+const unclassifiedCovered = computed(() => !!agendaEditor.value || editing.value.visible || movingMenu.value.visible || confirmModal.value.visible);
 const modeScrollPositions = new Map();
 watch(monthExpanded, async open => {
   if (open) {
@@ -491,6 +543,7 @@ function closeUnclassified() {
 }
 
 function handleDialogKeydown(event) {
+  if (agendaEditor.value) return;
   const activeDialog = confirmModal.value.visible
     ? confirmDialogRef.value
     : editing.value.visible
@@ -573,7 +626,7 @@ const weekDays = computed(() => {
       weekLabel: WEEK_LABELS[i],
       isToday: key === today.value,
       isSelected: key === selectedDate.value,
-      pendingCount: todosByDate.value.get(key)?.filter((t) => !t.completed).length || 0
+      pendingCount: todosByDate.value.get(key)?.filter(isPendingTask).length || 0
     };
   });
 });
@@ -805,14 +858,30 @@ watch([selectedDate, workMode, viewMode], () => {
 
 async function postponeTodoToTomorrow(todo) {
   if (isTodoMutating(todo.id)) return;
+  if (todo.entry) {
+    closeSwipeAction(todo.id);
+    const date = addDays(todo.todo_date,1);
+    if (todo.entry.repeat !== "none" || todo.remind_at) return agenda.open({ entry:todo.entry, postpone:date });
+    return agendaMutation(todo, "update", { date });
+  }
   setTodoMutating(todo.id, true);
   setSyncStatus("saving");
   const d = parseDateKey(todo.todo_date || selectedDate.value);
   d.setDate(d.getDate() + 1);
   const nextDate = formatDateKey(d);
+  const reminder = shiftedReminder(todo, nextDate);
+  if (pastReminder(reminder) || (todo.remind_at && (!reminder || reminder.slice(0, 10) !== nextDate))) {
+    setTodoMutating(todo.id, false);
+    setSyncStatus("synced");
+    await openEdit(todo);
+    editing.value.todoDate = nextDate;
+    return;
+  }
   try {
     const result = await updatePersonalTodo(props.sessionToken, todo.id, {
+      expectedWorkspaceId: todo.workspace_id,
       todo_date: nextDate,
+      remind_at: reminder,
       revision: todo.revision
     });
     invalidatePendingTodoLoads();
@@ -900,7 +969,7 @@ const monthGrid = computed(() => {
       lunarText: isWorkdayOverride
         ? override.name || "调休上班"
         : holiday?.name ?? lunarInfo.label,
-      pendingCount: todosByDate.value.get(key)?.filter((t) => !t.completed).length || 0
+      pendingCount: todosByDate.value.get(key)?.filter(isPendingTask).length || 0
     });
   }
 
@@ -913,6 +982,7 @@ const monthGrid = computed(() => {
 });
 
 const todosByDate = computed(() => {
+  if (props.unifiedAgenda) return taskDays(todos.value,...taskInterval.value);
   const map = new Map();
   todos.value.forEach((todo) => {
     if (!map.has(todo.todo_date)) {
@@ -923,7 +993,20 @@ const todosByDate = computed(() => {
   return map;
 });
 
-const selectedTodos = computed(() => todosByDate.value.get(selectedDate.value) || []);
+const recent = ref(false);
+const recentRange = computed(() => recentTodoRange(today.value));
+const recentLabel = computed(() => recentRange.value.map(d => d.slice(5).replace("-", "/")).join(" – "));
+function toggleRecent() {
+  if (modeSwitchDisabled.value) return;
+  if (recent.value) recent.value = false;
+  else {
+    selectDate(today.value);
+    recent.value = true;
+  }
+}
+const selectedTodos = computed(() => recent.value
+  ? props.unifiedAgenda ? recentAgenda(todos.value, recentRange.value) : recentTodos(todos.value, recentRange.value)
+  : todosByDate.value.get(selectedDate.value) || []);
 const sortedTodos = computed(() => [...selectedTodos.value].sort(compareTodos));
 const unclassifiedTodos = computed(() => sortedTodos.value.filter(todo => todo.quadrant === null));
 watch(unclassifiedTodos, () => {
@@ -933,7 +1016,13 @@ watch(unclassifiedTodos, () => {
 }, { flush: "post" });
 
 function compareTodos(a, b) {
-  return (a.completed - b.completed) || (a.sort_order - b.sort_order) || (a.id - b.id);
+  if (a.entry && b.entry) {
+    const order = { allDay:0, timed:1, date:2 };
+    return (recent.value && a.todo_date.localeCompare(b.todo_date)) || (a.completed - b.completed)
+      || order[a.entry.kind] - order[b.entry.kind] || (a.entry.start || "").localeCompare(b.entry.start || "")
+      || a.sort_order - b.sort_order || a.id.localeCompare(b.id);
+  }
+  return (recent.value && a.todo_date.localeCompare(b.todo_date)) || (a.completed - b.completed) || (a.sort_order - b.sort_order) || (a.id - b.id);
 }
 
 function quadrantTodos(quadrantKey) {
@@ -949,7 +1038,7 @@ function quadrantStats(quadrantKey) {
 }
 
 const dayStats = computed(() => {
-  const total = selectedTodos.value.length;
+  const total = selectedTodos.value.filter(t => t.completed || isPendingTask(t)).length;
   const done = selectedTodos.value.filter((t) => t.completed).length;
   return { total, done };
 });
@@ -966,7 +1055,7 @@ const selectedCarryoverCount = computed(() => (
 
 const selectedReminders = computed(() => (
   [...selectedTodos.value]
-    .filter((todo) => todo.remind_at)
+    .filter((todo) => todo.remind_at && todo.reminder_state !== "canceled")
     .sort((a, b) => String(a.remind_at).localeCompare(String(b.remind_at)))
 ));
 
@@ -987,12 +1076,14 @@ const selectedDateLabel = computed(() => {
 });
 
 const mobileDateHeading = computed(() => {
+  if (recent.value) return "近期未完成";
   const date = parseDateKey(selectedDate.value);
   const weekLabel = ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
   return `${date.getMonth() + 1}/${date.getDate()} 周${weekLabel}`;
 });
 
 const mobileDateHint = computed(() => {
+  if (recent.value) return recentLabel.value;
   const parts = [];
   if (selectedDate.value === today.value) parts.push("今天");
   if (workspaceLoadStatus.value === "loading") parts.push("状态加载中");
@@ -1038,6 +1129,20 @@ function setSyncStatus(status) {
   }, 2000);
 }
 
+function clearWorkspaceTasks() {
+  workspace.value = emptyWorkspace();
+  workspaceLoadStatus.value = "loading";
+  todos.value = [];
+  loadedTodosWorkspaceId = null;
+  mutatingTodoIds.value = new Set();
+  if (confirmModal.value.visible) handleConfirmResult(false);
+  if (editing.value.visible || quickAdd.value.visible) restoreMobileWorkbenchViewport();
+  editing.value = { visible: false };
+  quickAdd.value = createQuickAddDraft(2);
+  closeMovingMenu();
+  if (unclassifiedOpen.value) closeUnclassified();
+}
+
 async function fetchTodos(options = {}) {
   const showLoading = options.showLoading !== false;
   const requestId = ++latestTodosRequestId;
@@ -1050,21 +1155,39 @@ async function fetchTodos(options = {}) {
     const selectedEnd = addDays(selectedDate.value, 7);
     const start = calendarStart < selectedStart ? calendarStart : selectedStart;
     const end = calendarEnd > selectedEnd ? calendarEnd : selectedEnd;
-    const result = await getPersonalTodos(props.sessionToken, start, end);
+    const result = props.unifiedAgenda
+      ? await readAgendaList(
+          params => getAgenda(props.sessionToken, params),
+          [calendarStart, calendarEnd], [selectedStart, selectedEnd]
+        )
+      : await getPersonalTodos(props.sessionToken, start, end);
     if (requestId !== latestTodosRequestId) return true;
 
     const nextWorkspaceId = Number(result.workspaceId || 0) || null;
     if (loadedTodosWorkspaceId !== null && nextWorkspaceId !== loadedTodosWorkspaceId) {
-      mutatingTodoIds.value = new Set();
+      clearWorkspaceTasks();
+      showCollaborationMessage("待办工作区已切换，请核对当前清单。", "info");
+      void fetchWorkspace();
     }
     loadedTodosWorkspaceId = nextWorkspaceId;
-    todos.value = result.items || [];
+    taskInterval.value = [start,end];
+    todos.value = props.unifiedAgenda ? result.items.map(asTask) : result.items || [];
     hasLoadedTodos.value = true;
     todosLoadError.value = "";
     setSyncStatus("synced");
     return true;
   } catch (error) {
     if (requestId !== latestTodosRequestId) return true;
+    if (props.unifiedAgenda && error?.status === 409 && !options.retried) {
+      clearWorkspaceTasks();
+      void fetchWorkspace();
+      return fetchTodos({ ...options, retried: true });
+    }
+    if (error?.status === 403 || (props.unifiedAgenda && [401, 409].includes(error?.status))) {
+      clearWorkspaceTasks();
+      workspaceLoadStatus.value = "error";
+      hasLoadedTodos.value = false;
+    }
     todosLoadError.value = error?.message || "待办加载失败，请检查网络后重试。";
     setSyncStatus("error");
     if (hasLoadedTodos.value) {
@@ -1129,8 +1252,22 @@ async function forceRefreshPage() {
   }
 }
 
+function handleLostWorkspace(error) {
+  if (error?.data?.code !== "TODO_WORKSPACE_CHANGED" && error?.status !== 403) return false;
+  clearWorkspaceTasks();
+  showCollaborationMessage("待办工作区已变化，请核对当前清单。", "info");
+  void Promise.all([fetchWorkspace(), fetchTodos({ showLoading: false })]);
+  return true;
+}
+
 async function handleTodoMutationError(error) {
   setSyncStatus("error");
+  if (handleLostWorkspace(error)) return;
+  if (error?.status === 404) {
+    showCollaborationMessage("待办已删除或无法访问，正在刷新清单。", "info");
+    await fetchTodos({ showLoading: false });
+    return;
+  }
   if (error?.status === 409) {
     showCollaborationMessage("其他成员刚刚修改了这条待办，已为你刷新最新内容。", "info");
     await fetchTodos({ showLoading: false });
@@ -1140,6 +1277,7 @@ async function handleTodoMutationError(error) {
 }
 
 function selectDate(key) {
+  recent.value = false;
   selectedDate.value = key;
   visibleMonth.value = key.slice(0, 7);
   if (monthExpanded.value) {
@@ -1177,6 +1315,17 @@ function openCreate(quadrantKey) {
 // 快捷添加弹层：默认保留上次选择的象限，保存后关闭。
 async function openQuickAdd(quadrantKey, returnFocus = document.activeElement) {
   if (quickAdd.value.saving) return;
+  if (!loadedTodosWorkspaceId) {
+    showCollaborationMessage("待办工作区尚未载入，请刷新后再试。", "info");
+    return;
+  }
+  if (props.unifiedAgenda) {
+    if (String(loadedTodosWorkspaceId) !== String(workspace.value?.id)) {
+      showCollaborationMessage("待办清单已变化，请刷新后再试。", "info");
+      return;
+    }
+    return agenda.create(selectedDate.value, "", workMode.value === "simple" ? null : (quadrantKey ?? 2));
+  }
   if (quickAdd.value.visible) {
     quickAddInputRef.value?.focus({ preventScroll: true });
     syncMobileInputViewport();
@@ -1184,7 +1333,8 @@ async function openQuickAdd(quadrantKey, returnFocus = document.activeElement) {
   }
   quickAddReturnFocusElement = returnFocus;
   const quadrant = workMode.value === "simple" ? null : (quadrantKey ?? quickAdd.value.quadrant ?? 2);
-  quickAdd.value = { ...createQuickAddDraft(quadrant), visible: true, todoDate: selectedDate.value };
+  quickAdd.value = { ...createQuickAddDraft(quadrant), visible: true, todoDate: selectedDate.value,
+    expectedWorkspaceId: loadedTodosWorkspaceId, requestId: todoRequestId() };
   await nextTick();
   quickAddInputRef.value?.focus({ preventScroll: true });
   syncMobileInputViewport();
@@ -1211,18 +1361,26 @@ async function saveQuickTodo() {
     showCollaborationMessage("请选择待办日期。", "error");
     return;
   }
+  const remindAt = draft.remindTime ? timeToRemindAt(draft.remindTime, draft.todoDate) : null;
+  if (pastReminder(remindAt)) {
+    showCollaborationMessage("提醒时间已过，请改选时间或清除提醒。", "error");
+    return;
+  }
   draft.saving = true;
   setSyncStatus("saving");
   try {
     const result = await createPersonalTodo(props.sessionToken, {
+      expectedWorkspaceId: draft.expectedWorkspaceId,
+      requestId: draft.requestId,
       todo_date: draft.todoDate,
       quadrant: draft.quadrant,
       content,
       // 提醒日期与草稿中的待办日期一致；为空则不设置。
-      remind_at: draft.remindTime ? timeToRemindAt(draft.remindTime, draft.todoDate) : null
+      remind_at: remindAt
     });
+    if (quickAdd.value !== draft) return;
     invalidatePendingTodoLoads();
-    if (result.item) todos.value.push(result.item);
+    if (result.item && !todos.value.some(row => row.id === result.item.id)) todos.value.push(result.item);
     dismissAppToast("todo-collaboration");
     restoreMobileWorkbenchViewport();
     quickAdd.value = createQuickAddDraft(draft.quadrant);
@@ -1230,6 +1388,8 @@ async function saveQuickTodo() {
     restoreFocus(quickAddReturnFocusElement);
     if (result.item && result.item.todo_date !== selectedDate.value) selectDate(result.item.todo_date);
   } catch (error) {
+    if (quickAdd.value !== draft) return;
+    if (handleLostWorkspace(error)) return;
     showCollaborationMessage(error?.message || "保存失败，请稍后重试。", "error");
     setSyncStatus("error");
   } finally {
@@ -1279,11 +1439,14 @@ function remindAtShort(value, dateKey) {
 
 async function openEdit(todo) {
   if (isTodoMutating(todo.id)) return;
+  if (todo.entry) return editAgenda(todo.entry);
   editingReturnFocusElement = document.activeElement;
   editing.value = {
     visible: true,
     id: todo.id,
     todoDate: todo.todo_date,
+    original: { ...todo },
+    reminderEdited: false,
     content: normalizeEditingContent(todo.content),
     quadrant: todo.quadrant,
     revision: todo.revision,
@@ -1296,6 +1459,32 @@ async function openEdit(todo) {
   editContentRef.value?.focus({ preventScroll: true });
   syncMobileInputViewport();
 }
+
+const editReminder = computed(() => {
+  const draft = editing.value;
+  if (!draft.original) return undefined;
+  if (draft.reminderEdited) return timeToRemindAt(draft.remindTime, draft.todoDate);
+  if (draft.todoDate === draft.original.todo_date) return undefined;
+  return shiftedReminder(draft.original, draft.todoDate);
+});
+watch(() => editing.value.todoDate, () => {
+  const draft = editing.value;
+  if (!draft.visible || !draft.original || draft.reminderEdited) return;
+  draft.remindTime = remindAtToTime(editReminder.value === undefined ? draft.original.remind_at : editReminder.value);
+});
+const reminderHint = computed(() => {
+  if (editReminder.value) return editReminder.value.slice(0, 16) + " 提醒";
+  if (editReminder.value === null) return "不再提醒，可重新设置";
+  const row = editing.value.original;
+  if (row?.reminder_state === "canceled") return "提醒已取消";
+  if (row?.reminder_state === "sent") return "已提醒";
+  return row?.remind_at?.slice(0,16) || "提醒随待办日期调整";
+});
+const editClean = computed(() => {
+  const draft = editing.value, original = draft.original;
+  return original && draft.todoDate === original.todo_date && draft.content === normalizeEditingContent(original.content)
+    && draft.quadrant === original.quadrant && !draft.reminderEdited && !draft.conflict && !draft.saving;
+});
 
 function closeEditing(restore = true, suppressReturnFocusVisual = false) {
   if (!editing.value.visible || editing.value.saving) return;
@@ -1310,7 +1499,7 @@ function closeEditing(restore = true, suppressReturnFocusVisual = false) {
 }
 
 async function handleEditingConflict(error) {
-  if (error?.status !== 409) {
+  if (error?.status !== 409 && error?.status !== 404) {
     editing.value.error = error?.message || "保存失败，请稍后重试。";
     showCollaborationMessage(editing.value.error, "error");
     setSyncStatus("error");
@@ -1336,6 +1525,7 @@ async function handleEditingConflict(error) {
 
   editing.value.conflict = {
     content: latest.content,
+    original: { ...latest },
     todoDate: latest.todo_date,
     remindTime: remindAtToTime(latest.remind_at),
     quadrant: latest.quadrant,
@@ -1348,7 +1538,9 @@ async function handleEditingConflict(error) {
 function resolveEditingConflict(useLatest) {
   const conflict = editing.value.conflict;
   if (!conflict) return;
+  editing.value.original = conflict.original;
   if (useLatest) {
+    editing.value.reminderEdited = false;
     editing.value.content = normalizeEditingContent(conflict.content);
     editing.value.quadrant = conflict.quadrant;
     editing.value.todoDate = conflict.todoDate;
@@ -1372,15 +1564,22 @@ async function saveEditing() {
   draft.error = "";
   setSyncStatus("saving");
   try {
+    const remindAt = editReminder.value;
+    if (remindAt !== undefined && pastReminder(remindAt)) {
+      draft.error = "提醒时间已过，请改选时间或清除提醒";
+      setSyncStatus("error");
+      return;
+    }
     const payload = {
+      expectedWorkspaceId: draft.original.workspace_id,
       todo_date: draft.todoDate,
       ...(workMode.value === "quadrant" ? { quadrant: draft.quadrant } : {}),
       content,
       revision: draft.revision,
-      // 显式携带 remind_at：null 表示清除提醒，日期跟随待办日期，时间变化会重置为待提醒。
-      remind_at: draft.remindTime ? timeToRemindAt(draft.remindTime, draft.todoDate) : null
+      ...(remindAt === undefined ? {} : { remind_at: remindAt })
     };
     const result = await updatePersonalTodo(props.sessionToken, draft.id, payload);
+    if (editing.value !== draft) return;
     invalidatePendingTodoLoads();
     const current = todos.value.find((item) => item.id === draft.id);
     if (current && result.item) Object.assign(current, result.item);
@@ -1388,11 +1587,12 @@ async function saveEditing() {
     setSyncStatus("synced");
     draft.saving = false;
     closeEditing(true, true);
-    if (result.item && result.item.todo_date !== selectedDate.value) {
+    if (result.item && result.item.todo_date !== selectedDate.value && !recent.value) {
       selectDate(result.item.todo_date);
     }
   } catch (error) {
-    await handleEditingConflict(error);
+    if (editing.value !== draft) return;
+    if (!handleLostWorkspace(error)) await handleEditingConflict(error);
   } finally {
     draft.saving = false;
   }
@@ -1406,6 +1606,7 @@ function saveEditingOnEnter(event) {
 
 async function toggleComplete(todo) {
   if (isTodoMutating(todo.id)) return;
+  if (todo.entry) return agendaMutation(todo,"completion");
   setTodoMutating(todo.id, true);
   setSyncStatus("saving");
   if (typeof navigator !== "undefined" && navigator.vibrate) {
@@ -1413,6 +1614,7 @@ async function toggleComplete(todo) {
   }
   try {
     const result = await updatePersonalTodo(props.sessionToken, todo.id, {
+      expectedWorkspaceId: todo.workspace_id,
       completed: !todo.completed,
       revision: todo.revision
     });
@@ -1428,13 +1630,14 @@ async function toggleComplete(todo) {
 
 async function removeTodo(todo, returnFocusOverride = null) {
   if (isTodoMutating(todo.id)) return;
+  if (todo.entry) return agenda.open({ entry:todo.entry, remove:true });
   const ok = await showConfirm(todo, returnFocusOverride);
   if (!ok) return;
   if (isTodoMutating(todo.id)) return;
   setTodoMutating(todo.id, true);
   setSyncStatus("saving");
   try {
-    await deletePersonalTodo(props.sessionToken, todo.id, todo.revision);
+    await deletePersonalTodo(props.sessionToken, todo.id, todo.revision, todo.workspace_id);
     invalidatePendingTodoLoads();
     todos.value = todos.value.filter((t) => t.id !== todo.id);
     dismissAppToast("todo-collaboration");
@@ -1450,10 +1653,12 @@ async function moveTodo(todo, quadrantKey) {
   if (isTodoMutating(todo.id)) return;
   closeMovingMenu();
   if (todo.quadrant === quadrantKey) return;
+  if (todo.entry) return agendaMutation(todo,"update",{quadrant:quadrantKey});
   setTodoMutating(todo.id, true);
   setSyncStatus("saving");
   try {
     const result = await updatePersonalTodo(props.sessionToken, todo.id, {
+      expectedWorkspaceId: todo.workspace_id,
       quadrant: quadrantKey,
       revision: todo.revision
     });
@@ -1500,13 +1705,21 @@ function showCarryoverFeedback(message, type = "success") {
 }
 
 async function carryoverPreviousTodos() {
-  if (carryoverAction.value.loading) return;
+  if (carryoverAction.value.loading || !loadedTodosWorkspaceId) return;
   const targetDate = selectedDate.value;
   const sourceLabel = previousDateLabel.value;
   carryoverAction.value.loading = true;
   setSyncStatus("saving");
   try {
-    const result = await carryoverPreviousPersonalTodos(props.sessionToken, targetDate);
+    let result;
+    if (props.unifiedAgenda) {
+      const items=carryoverItems(todos.value,targetDate);
+      if (items.length>100) throw new Error("本次可转入事项超过 100 项，请先分批处理。");
+      const moved=items.length ? await saveAgenda(props.sessionToken,"carryover",null,{
+        view:"list",expectedWorkspaceId:String(loadedTodosWorkspaceId),date:targetDate,items,requestId:todoRequestId()
+      }) : {moved:[]};
+      result={count:moved.moved.length};
+    } else result=await carryoverPreviousPersonalTodos(props.sessionToken, targetDate, loadedTodosWorkspaceId);
     await fetchTodos({ showLoading: false });
     if (result.count > 0) {
       showCarryoverFeedback(`已从 ${sourceLabel} 顺延 ${result.count} 项待办。`);
@@ -1515,6 +1728,7 @@ async function carryoverPreviousTodos() {
     }
     setSyncStatus("synced");
   } catch (error) {
+    if (handleLostWorkspace(error)) return;
     showCarryoverFeedback(error?.message || "顺延失败，请稍后重试。", "error");
     setSyncStatus("error");
   } finally {
@@ -1523,8 +1737,8 @@ async function carryoverPreviousTodos() {
 }
 
 function onDrop(quadrantKey, event) {
-  const id = Number(event.dataTransfer.getData("text/plain"));
-  const todo = todos.value.find((t) => t.id === id);
+  const id = event.dataTransfer.getData("text/plain");
+  const todo = todos.value.find((t) => String(t.id) === id);
   if (todo) {
     moveTodo(todo, quadrantKey);
   }
@@ -1587,10 +1801,30 @@ async function revealNotificationTodo(target) {
   if (!fetched || navigation !== notificationNavigation) return;
   if (props.notificationTarget !== target) return;
   if (target.workspaceId && loadedTodosWorkspaceId !== target.workspaceId) {
-    showCollaborationMessage("该提醒所属的工作区当前不可访问。", "info");
+    showCollaborationMessage("该待办所属的工作区当前不可访问。", "info");
     return;
   }
-  const todo = todos.value.find((item) => item.id === target.todoId);
+  if (props.unifiedAgenda) {
+    try {
+      const {entry}=await getLegacyAgendaEntry(props.sessionToken,"todo",target.todoId,{workspaceId:loadedTodosWorkspaceId});
+      if (navigation !== notificationNavigation || props.notificationTarget !== target) return;
+      selectDate(entry.date);
+      await nextTick();
+      await fetchTodos({showLoading:false});
+      if (navigation === notificationNavigation) await revealAgenda(entry.occurrenceKey);
+    } catch { showCollaborationMessage("该待办已删除或不再对你开放。","info"); }
+    return;
+  }
+  let todo = todos.value.find((item) => item.id === target.todoId);
+  if (!todo && target.workspaceId) {
+    try {
+      const result = await getPersonalTodo(props.sessionToken, target.todoId, target.workspaceId);
+      if (props.notificationTarget !== target || navigation !== notificationNavigation) return;
+      selectDate(result.item.todo_date);
+      await nextTick();
+      if (await fetchTodos({ showLoading: false })) todo = todos.value.find(item => item.id === target.todoId);
+    } catch { /* 已删除或不再可见 */ }
+  }
   if (!todo) {
     showCollaborationMessage("该待办已删除、改期或不再对你开放。", "info");
     return;
@@ -1753,9 +1987,38 @@ function handleTodoOrientationChange() {
   }, 400);
 }
 
+async function revealAgenda(key) {
+  if (!key || !props.unifiedAgenda) return;
+  const task = todos.value.find(row => row.id === key);
+  if (!task) return;
+  if (task.quadrant === null && workMode.value === "quadrant" && window.matchMedia(MOBILE_TODO_LAYOUT_MEDIA).matches) {
+    await openUnclassified();
+  }
+  await nextTick();
+  const root = unclassifiedDialogRef.value || todoPageRef.value;
+  const card = [...(root?.querySelectorAll("[data-todo-id]") || [])]
+    .find(el => el.dataset.todoId === key && el.getClientRects().length);
+  if (card) {
+    root.querySelectorAll(".is-notification-target").forEach(el => el.classList.remove("is-notification-target"));
+    card.classList.add("is-notification-target");
+    card.scrollIntoView({block:"nearest"});
+  }
+}
+watch([() => props.agendaKey, todoPreferences.ready, hasLoadedTodos], ([key, ready, loaded]) => {
+  if (key && ready && loaded) void revealAgenda(key);
+}, { flush: "post" });
+const unlistenTodos = listenForTodos(() => {
+  if (!notificationNavigationPending && !mutatingTodoIds.value.size && !editing.value.saving && !quickAdd.value.saving)
+    void Promise.all([fetchWorkspace(), fetchTodos({ showLoading: false })]);
+});
 onMounted(() => {
   restoreLeftWidth();
-  void Promise.all([fetchWorkspace(), props.notificationTarget && todoPreferences.ready.value ? revealNotificationTodo(props.notificationTarget) : fetchTodos()]);
+  void Promise.all([
+    fetchWorkspace(),
+    props.notificationTarget && todoPreferences.ready.value ? revealNotificationTodo(props.notificationTarget) : fetchTodos()
+  ]).then(() => {
+    if (props.unifiedAgenda && !props.notificationTarget && !props.agendaNoticeDate) void agenda.restore(props.agendaKey);
+  });
   void loadHolidayOverrides();
   scheduleTodayRefresh();
   document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -1769,6 +2032,8 @@ onMounted(() => {
   window.visualViewport?.addEventListener("resize", syncRadialAnchor);
 });
 onUnmounted(() => {
+  unlistenTodos();
+  notificationNavigation++;
   clearRadialGesture();
   window.removeEventListener("resize", syncMobileInputViewport);
   window.removeEventListener("resize", syncRadialAnchor);
@@ -1792,6 +2057,8 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <AgendaEditor v-if="agendaEditor" :key="agendaEditor.serial" :context="agendaEditor" :token="sessionToken" :can-locate="canOpenCalendar"
+    @choose="editAgenda" @saved="agenda.changed" @refresh="fetchTodos({showLoading:false})" @close="agenda.close" @locate="locateCalendarEntry" />
   <div ref="todoPageRef" class="todo-page todo-modern relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-50/70 dark:bg-slate-950/30"
     :inert="quickAdd.visible || unclassifiedOpen || null">
     <!-- 移动端 iOS 灵动岛动态展开胶囊提示 -->
@@ -1856,9 +2123,10 @@ onUnmounted(() => {
 
       <div class="todo-desktop-header-actions flex items-center gap-3">
         <div class="todo-desktop-summary text-right">
-          <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ selectedDateLabel }}</p>
+          <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ recent ? recentLabel : selectedDateLabel }}</p>
           <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            已完成 {{ dayStats.done }}/{{ dayStats.total }} · {{ dayCompletionRate }}%
+            <template v-if="recent">未完成 {{ dayStats.total }} 项</template>
+            <template v-else>已完成 {{ dayStats.done }}/{{ dayStats.total }} · {{ dayCompletionRate }}%</template>
           </p>
         </div>
         <button
@@ -1947,6 +2215,14 @@ onUnmounted(() => {
         </button>
         <TodoMobileMoreMenu :disabled="!todoPreferences.ready.value" :has-preference-error="todoPreferences.status.value === 'error'">
           <template #default="{ close }">
+            <button type="button" role="menuitem" class="todo-more-action todo-recent" :disabled="modeSwitchDisabled"
+              @click="close(); toggleRecent()"><ListIcon class="h-4 w-4" />{{ recent ? '返回当天待办' : '近期未完成' }}</button>
+            <button v-if="origin" type="button" role="menuitem" class="todo-more-action" @click="close(); returnCalendar()">
+              <ChevronLeft class="h-4 w-4" />返回原日历
+            </button>
+            <button v-if="canOpenCalendar" type="button" role="menuitem" class="todo-more-action" @click="close(); openCalendar()">
+              <CalendarDays class="h-4 w-4" />在日历查看这天
+            </button>
             <div class="todo-more-week-navigation" data-menu-row role="group" aria-label="切换周">
               <button type="button" role="menuitem" class="todo-more-action" @click="close(); shiftWeek(-7)"><ChevronLeft class="h-4 w-4" aria-hidden="true" />上一周</button>
               <button type="button" role="menuitem" class="todo-more-action" @click="close(); shiftWeek(7)">下一周<ChevronRight class="h-4 w-4" aria-hidden="true" /></button>
@@ -1974,6 +2250,13 @@ onUnmounted(() => {
       <div class="todo-mode-options">
         <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')"><ListIcon class="h-4 w-4" />普通清单</button>
         <button type="button" :aria-pressed="workMode === 'quadrant'" :disabled="modeSwitchDisabled" @click="switchWorkMode('quadrant')"><LayoutGrid class="h-4 w-4" />四象限</button>
+      </div>
+      <div class="todo-bridge">
+        <button type="button" class="todo-recent" :disabled="modeSwitchDisabled" :aria-pressed="recent" @click="toggleRecent">
+          <ListIcon :size="15" />近期未完成
+        </button>
+        <button v-if="origin" type="button" @click="returnCalendar"><ChevronLeft :size="15" />返回原日历</button>
+        <button v-if="canOpenCalendar" type="button" @click="openCalendar()"><CalendarDays :size="15" />在日历查看这天</button>
       </div>
       <div class="todo-toolbar-secondary">
         <div class="todo-view-options" role="group" aria-label="四象限视图" :inert="workMode !== 'quadrant' ? '' : null" :aria-hidden="workMode !== 'quadrant'" :style="{ visibility: workMode === 'quadrant' ? 'visible' : 'hidden' }">
@@ -2014,7 +2297,7 @@ onUnmounted(() => {
         ref="mobileWorkbenchRef"
         class="todo-mobile todo-mobile-only min-h-0 flex-1 md:hidden"
       >
-        <TodoTaskList v-if="workMode === 'simple'" :items="sortedTodos" title="待办清单" mobile continuous :current-label="selectedDate === today ? '今天' : selectedDateCompact.date"
+        <TodoTaskList :recent="recent" v-if="workMode === 'simple'" :items="sortedTodos" title="待办清单" mobile continuous :current-label="recent ? recentLabel : selectedDate === today ? '今天' : selectedDateCompact.date"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
           @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @postpone="postponeTodoToTomorrow" />
         <template v-else>
@@ -2036,7 +2319,8 @@ onUnmounted(() => {
                 <span v-if="dayStats.total > 0 && dayStats.done === dayStats.total" class="absolute text-[8px] font-bold text-emerald-500">✓</span>
               </div>
               <span class="todo-mobile-board-ribbon">
-                <template v-if="selectedDate === today">{{ viewMode === 'grid' ? '今日四象限' : '今日待办清单' }}</template>
+                <template v-if="recent">近期未完成</template>
+                <template v-else-if="selectedDate === today">{{ viewMode === 'grid' ? '今日四象限' : '今日待办清单' }}</template>
                 <template v-else><span>{{ selectedDateCompact.date }}</span><wbr><span>{{ viewMode === 'grid' ? '四象限' : '清单' }}</span></template>
               </span>
               <span class="todo-mobile-board-progress">{{ dayStats.done }}/{{ dayStats.total }}</span>
@@ -2159,7 +2443,8 @@ onUnmounted(() => {
                       </span>
                     </button>
                     <button type="button" class="todo-edit-trigger flex min-h-11 min-w-0 flex-1 flex-col justify-center py-1.5 pr-1 text-left disabled:cursor-wait disabled:opacity-50" :disabled="isTodoMutating(todo.id)" :aria-label="`编辑${todo.content}`" @click="swipeOffsetMap[todo.id] ? closeSwipeAction(todo.id) : openEdit(todo)">
-                      <span class="todo-mobile-paper-content" :class="{ 'is-completed': todo.completed }">{{ todo.content }}</span>
+                      <span class="todo-mobile-paper-content" :class="{ 'is-completed': todo.completed }"><span v-if="recent" class="todo-item-date">{{ todo.todo_date.slice(5) }}</span>{{ todo.content }}</span>
+                      <span v-if="todo.entry" class="text-xs text-slate-500 dark:text-slate-300">{{todoAttribution(todo)}}</span>
                       <div v-if="todo.remind_at || carryoverDays(todo) > 0" class="flex flex-wrap items-center gap-1.5 mt-0.5">
                         <span
                           v-if="todo.remind_at"
@@ -2285,7 +2570,8 @@ onUnmounted(() => {
                       <span
                         class="todo-mobile-paper-content block break-words text-sm font-medium leading-5"
                         :class="todo.completed ? 'is-completed text-slate-400 dark:text-slate-500' : 'text-slate-800 dark:text-slate-100'"
-                      >{{ todo.content }}</span>
+                      ><span v-if="recent" class="todo-item-date">{{ todo.todo_date.slice(5) }}</span>{{ todo.content }}</span>
+                      <span v-if="todo.entry" class="text-xs text-slate-500 dark:text-slate-300">{{todoAttribution(todo)}}</span>
                       <div v-if="todo.remind_at || carryoverDays(todo) > 0" class="flex flex-wrap items-center gap-2 mt-1">
                         <span
                           v-if="todo.remind_at"
@@ -2448,15 +2734,16 @@ onUnmounted(() => {
       <section class="todo-side-insight" aria-label="当天概览">
         <article class="todo-side-card">
           <header class="todo-side-card-head">
-            <h3>当天概览</h3>
-            <span>{{ selectedDateCompact.date }}</span>
+            <h3>{{ recent ? '近期未完成' : '当天概览' }}</h3>
+            <span>{{ recent ? recentLabel : selectedDateCompact.date }}</span>
           </header>
-          <p class="todo-side-stat">
+          <p v-if="recent" class="todo-side-stat">共 {{ dayStats.total }} 项</p>
+          <p v-else class="todo-side-stat">
             <span>已完成 {{ dayStats.done }}/{{ dayStats.total }}</span>
             <strong>{{ dayCompletionRate }}%</strong>
           </p>
           <div
-            class="todo-side-progress"
+            v-if="!recent" class="todo-side-progress"
             role="progressbar"
             aria-valuemin="0"
             aria-valuemax="100"
@@ -2469,17 +2756,17 @@ onUnmounted(() => {
         </article>
         <article class="todo-side-card todo-side-reminders">
           <header class="todo-side-card-head">
-            <h3>当天提醒</h3>
+            <h3>{{ recent ? '近期提醒' : '当天提醒' }}</h3>
             <span>{{ selectedReminders.length }}</span>
           </header>
           <ul v-if="selectedReminders.length">
             <li v-for="todo in selectedReminders" :key="todo.id">
               <span class="todo-side-remind-time" :class="{ 'is-sent': todo.reminder_state === 'sent' }">{{ remindAtShort(todo.remind_at, todo.todo_date) }}</span>
-              <span class="todo-side-remind-text" :class="{ 'is-done': todo.completed }" :title="todo.content">{{ todo.content }}</span>
+              <span class="todo-side-remind-text" :class="{ 'is-done': todo.completed }" :title="todo.content"><span v-if="recent" class="todo-item-date">{{ todo.todo_date.slice(5) }}</span>{{ todo.content }}</span>
               <span v-if="todo.reminder_state === 'sent'" class="todo-side-remind-state">已提醒</span>
             </li>
           </ul>
-          <p v-else class="todo-side-empty">当天没有提醒</p>
+          <p v-else class="todo-side-empty">{{ recent ? '近期没有提醒' : '当天没有提醒' }}</p>
         </article>
       </section>
       </div>
@@ -2496,11 +2783,11 @@ onUnmounted(() => {
       </div>
 
       <div class="todo-desktop-board">
-      <TodoTaskList v-if="workMode === 'simple'" :items="sortedTodos" title="待办清单" continuous :current-label="selectedDate === today ? '今天' : selectedDateCompact.date"
+      <TodoTaskList :recent="recent" v-if="workMode === 'simple'" :items="sortedTodos" title="待办清单" continuous :current-label="recent ? recentLabel : selectedDate === today ? '今天' : selectedDateCompact.date"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
           @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @classify="openMovingMenu" @postpone="postponeTodoToTomorrow" />
       <template v-else>
-      <TodoTaskList  :items="unclassifiedTodos" title="待分类" allow-classify class="todo-unclassified"
+      <TodoTaskList :recent="recent"  :items="unclassifiedTodos" title="待分类" allow-classify class="todo-unclassified"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
           @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @classify="openMovingMenu" @postpone="postponeTodoToTomorrow" />
       <section v-if="viewMode === 'grid'" class="grid min-h-0 min-w-0 flex-1 grid-cols-2 grid-rows-2 gap-3" aria-label="四象限网格">
@@ -2566,7 +2853,7 @@ onUnmounted(() => {
                 :class="todo.completed
                   ? 'text-gray-400 line-through dark:text-gray-500'
                   : 'text-gray-800 dark:text-gray-100'"
-              >{{ todo.content }}</span>
+              ><span v-if="recent" class="todo-item-date">{{ todo.todo_date.slice(5) }}</span>{{ todo.content }}</span>
               <span
                 v-if="todo.remind_at"
                 class="todo-reminder-chip mt-0.5"
@@ -2582,7 +2869,7 @@ onUnmounted(() => {
                   <Repeat class="h-2.5 w-2.5" /> 顺延{{ carryoverDays(todo) }}天
                 </span>
               </span>
-              <span v-if="workspace.isShared" class="mt-0.5 text-[10px] font-medium text-gray-400">
+              <span v-if="workspace.isShared || todo.entry" class="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-300">
                 {{ todoAttribution(todo) }}
               </span>
             </button>
@@ -2667,7 +2954,7 @@ onUnmounted(() => {
               <span
                 class="block break-words text-xs leading-5"
                 :class="todo.completed ? 'text-gray-400 line-through' : 'text-gray-800 dark:text-gray-100'"
-              >{{ todo.content }}</span>
+              ><span v-if="recent" class="todo-item-date">{{ todo.todo_date.slice(5) }}</span>{{ todo.content }}</span>
               <span
                 v-if="todo.remind_at"
                 class="todo-reminder-chip mt-0.5"
@@ -2675,7 +2962,7 @@ onUnmounted(() => {
               >
                 <Clock class="h-3 w-3" />{{ remindAtShort(todo.remind_at, todo.todo_date) }}
               </span>
-              <span v-if="workspace.isShared" class="block text-[10px] font-medium leading-4 text-gray-400">
+              <span v-if="workspace.isShared || todo.entry" class="block text-xs font-medium leading-4 text-slate-500 dark:text-slate-300">
                 {{ todoAttribution(todo) }}
               </span>
             </button>
@@ -2698,7 +2985,7 @@ onUnmounted(() => {
     <div v-if="unclassifiedOpen" ref="unclassifiedDialogRef" class="todo-centered-backdrop z-[35]"
       role="dialog" aria-modal="true" aria-labelledby="unclassified-todo-title" :inert="unclassifiedCovered || null"
       @click.self="closeUnclassified">
-      <TodoTaskList :items="unclassifiedTodos" title="待分类" mobile allow-classify class="todo-dialog-surface todo-unclassified-dialog"
+      <TodoTaskList :recent="recent" :items="unclassifiedTodos" title="待分类" mobile allow-classify class="todo-dialog-surface todo-unclassified-dialog"
         :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
         @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @classify="openMovingMenu">
         <template #heading>
@@ -2861,7 +3148,11 @@ onUnmounted(() => {
           :aria-describedby="editing.conflict ? 'todo-edit-conflict todo-edit-shortcut' : 'todo-edit-shortcut'"
           @keydown.enter="saveEditingOnEnter"
         />
-        <p id="todo-edit-shortcut" class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">按 Enter / 完成键直接保存</p>
+        <div class="todo-edit-links">
+          <p id="todo-edit-shortcut" class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">按 Enter / 完成键直接保存</p>
+          <button v-if="canOpenCalendar" type="button" :disabled="!editClean" @click="openCalendar(editing.original)"
+            :title="editClean ? '在日历定位' : '请先保存修改'"><CalendarDays :size="15" />在日历定位</button>
+        </div>
         <p v-if="editing.error" class="mt-2 text-xs font-semibold text-rose-600 dark:text-rose-300" role="alert">{{ editing.error }}</p>
         <div
           v-if="editing.conflict"
@@ -2906,7 +3197,7 @@ onUnmounted(() => {
           <div class="todo-edit-schedule-fields">
             <label class="todo-edit-schedule-field" for="todo-edit-date">
               <span>待办日期</span>
-              <input id="todo-edit-date" v-model="editing.todoDate" type="date" required />
+              <input id="todo-edit-date" v-model="editing.todoDate" @input="editing.error = ''" type="date" required />
               <span class="todo-native-face" aria-hidden="true">{{ formatScheduleDate(editing.todoDate) }}</span>
             </label>
             <label class="todo-edit-schedule-field" for="todo-edit-remind-time">
@@ -2914,6 +3205,7 @@ onUnmounted(() => {
               <input
                 id="todo-edit-remind-time"
                 v-model="editing.remindTime"
+                @input="editing.reminderEdited = true; editing.error = ''"
                 type="time"
                 :min="editingReminderTimeMin"
               />
@@ -2921,8 +3213,8 @@ onUnmounted(() => {
             </label>
           </div>
           <div class="todo-edit-schedule-note">
-            <span>提醒随待办日期调整</span>
-            <button v-if="editing.remindTime" type="button" :disabled="editing.saving" @click="editing.remindTime = ''">
+            <span>{{ reminderHint }}</span>
+            <button v-if="editing.remindTime" type="button" :disabled="editing.saving" @click="editing.remindTime = ''; editing.reminderEdited = true; editing.error = ''">
               <X class="h-3.5 w-3.5" aria-hidden="true" /> 清除提醒
             </button>
           </div>
@@ -3101,6 +3393,14 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.todo-bridge, .todo-edit-links { display:flex;align-items:center;gap:6px;flex-wrap:wrap }
+.todo-edit-links {justify-content:space-between}
+.todo-bridge button,.todo-edit-links button {display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:36px;border:0;border-radius:9px;background:transparent;color:var(--td-accent,#0f766e);font-size:13px;white-space:nowrap;padding:0 8px;cursor:pointer}
+.todo-bridge button[aria-pressed=true],.todo-bridge button:hover,.todo-edit-links button:hover {background:var(--td-accent-soft,#e7f4f0)}
+.todo-bridge button:disabled,.todo-edit-links button:disabled {opacity:.48;cursor:default}
+.todo-item-date {color:var(--td-accent,#0f766e);font-size:12px;margin-right:6px;font-weight:600}
+.todo-mode-toolbar { flex-wrap:wrap }
+
 .todo-overlay-host { display: contents; }
 .todo-mode-toolbar { display: flex; min-height: 56px; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 20px; border-block: 1px solid #e2e8f0; background: #fff; }
 .todo-mode-options { display: flex; gap: 4px; padding: 2px; border-radius: 12px; background: #f1f5f9; }

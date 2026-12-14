@@ -106,18 +106,19 @@ export class MySqlWebPushStore {
     { notificationId: notification.id, workspaceId: todo.workspace_id, remindAt: todo.remind_at, userId });
   }
 
-  async claim() {
+  async claim(agendaInbox = null) {
     const connection = await this.pool.getConnection();
     const leaseToken = randomUUID();
-    let id;
+    let id, expiredLease;
     try {
       await connection.beginTransaction();
-      const [rows] = await connection.query(`SELECT id FROM web_push_deliveries
+      const [rows] = await connection.query(`SELECT id, status FROM web_push_deliveries
         WHERE (status = 'pending' AND next_attempt_at <= NOW(3))
            OR (status = 'sending' AND lease_until < NOW(3))
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`);
       if (!rows.length) { await connection.rollback(); return null; }
       id = Number(rows[0].id);
+      expiredLease = rows[0].status === 'sending';
       await connection.query(`UPDATE web_push_deliveries SET status = 'sending', attempts = attempts + 1,
         lease_token = :leaseToken, lease_until = DATE_ADD(NOW(3), INTERVAL 60 SECOND) WHERE id = :id`, { id, leaseToken });
       await connection.commit();
@@ -125,14 +126,15 @@ export class MySqlWebPushStore {
     finally { connection.release(); }
     // 领取后重新检查绑定、成员资格、账号状态和待办状态，避免重试向旧成员/旧账号泄露内容。
     const [rows] = await this.pool.query(`SELECT d.*, s.endpoint, s.p256dh, s.auth,
-      n.title, n.body, n.todo_id, DATE_FORMAT(n.todo_date, '%Y-%m-%d') AS todo_date,
+      n.type, n.title, n.body, n.todo_id, DATE_FORMAT(n.todo_date, '%Y-%m-%d') AS todo_date,
       DATE_FORMAT(d.remind_at, '%Y-%m-%d %H:%i:%s') AS reminder_display_time,
+      LEFT(DATE_FORMAT(d.remind_at, '%Y-%m-%d %H:%i:%s.%f'), 23) AS legacy_due,
       TIMESTAMPDIFF(SECOND, NOW(3), d.expires_at) AS ttl,
       (s.is_active = 1 AND s.binding_version = d.binding_version AND s.user_id = d.user_id
         AND u.status = 'active' AND m.is_active = 1 AND w.status = 'active'
         AND (w.workspace_type = 'shared' OR w.owner_user_id = d.user_id)
-        AND t.workspace_id = d.workspace_id AND t.completed = 0 AND t.is_deleted = 0
-        AND t.reminder_state = 'sent' AND t.remind_at = d.remind_at AND n.is_read = 0
+        AND (n.type = 'agenda_reminder' OR (t.workspace_id = d.workspace_id AND t.completed = 0 AND t.is_deleted = 0
+        AND t.reminder_state = 'sent' AND t.remind_at = d.remind_at)) AND n.is_read = 0
         AND d.expires_at > NOW(3) AND d.attempts <= 3) AS eligible
       FROM web_push_deliveries d
       LEFT JOIN web_push_subscriptions s ON s.id = d.subscription_id
@@ -144,10 +146,14 @@ export class MySqlWebPushStore {
       WHERE d.id = :id AND d.lease_token = :leaseToken`, { id, leaseToken });
     const row = rows[0];
     if (!row) return null;
-    return { id, leaseToken, attempts: Number(row.attempts), eligible: !!row.eligible,
+    const agenda = row.type === "agenda_reminder";
+    const payload = agenda && row.eligible && !expiredLease ? await agendaInbox?.push(row) : null;
+    if (!agenda && row.eligible && agendaInbox && !await agendaInbox.legacyPush(row)) row.eligible = 0;
+    return { id, leaseToken, attempts: Number(row.attempts), agenda, uncertain: agenda && expiredLease,
+      eligible: !!row.eligible && (!agenda || !!payload),
       subscriptionId: Number(row.subscription_id), bindingVersion: Number(row.binding_version), ttl: Number(row.ttl),
       subscription: { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
-      payload: { ...buildTodoPushContent({ content: row.body || row.title, todoDate: row.todo_date,
+      payload: agenda ? payload : { ...buildTodoPushContent({ content: row.body || row.title, todoDate: row.todo_date,
         remindAt: row.reminder_display_time }),
         tag: `ma-notification-${row.notification_id}`,
         url: `/personal-todo?todoId=${row.todo_id}&date=${row.todo_date}&workspaceId=${row.workspace_id}` }

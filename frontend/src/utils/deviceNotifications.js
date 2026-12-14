@@ -15,13 +15,18 @@ export function supportsPageNotifications() {
   return window.isSecureContext && "Notification" in window && !mobile;
 }
 
-export function announcePageNotifications(items, token) {
+export function announcePageNotifications(items, token, onCalendarReminder) {
   const maxId = items.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0);
   if (foregroundToken !== token) { foregroundToken = token; foregroundMaxId = maxId; return; }
   const fresh = items.filter((item) => Number(item.id) > foregroundMaxId && !item.isRead);
   foregroundMaxId = Math.max(foregroundMaxId, maxId);
+  // 侧栏与移动顶栏共用同一轮询水位，只提示一次。日程不进入待办设备推送队列。
+  const isCalendar = item => item.type === "calendar_reminder" || (item.type === "agenda_reminder" && !item.workspaceId);
+  const calendar = fresh.filter(isCalendar);
+  const visible = !globalThis.document?.hidden;
+  if (calendar.length && visible) onCalendarReminder?.(calendar);
   if (devicePush.subscribed || !supportsPageNotifications() || Notification.permission !== "granted") return;
-  for (const item of fresh.slice(0, 3)) {
+  for (const item of fresh.filter((item) => !visible || !isCalendar(item)).slice(0, 3)) {
     try { new Notification(item.title, { body: item.body, tag: `ma-notification-${item.id}`, icon: "/icons/icon-192.png" }); }
     catch { /* 页面通知失败不影响站内记录。 */ }
   }

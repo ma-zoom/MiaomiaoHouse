@@ -1,3 +1,5 @@
+import { adminAgendaTodos } from "./agendaAdmin.js";
+
 const DATA_TYPES = new Set(["overview", "daily", "todo", "accounting"]);
 
 function badRequest(message) {
@@ -90,8 +92,9 @@ function addMoney(left, right) {
 }
 
 export class MySqlAdminUserDataStore {
-  constructor(pool) {
+  constructor(pool, agendaStore = null) {
     this.pool = pool;
+    this.agendaStore = agendaStore;
   }
 
   async query(filters) {
@@ -102,6 +105,7 @@ export class MySqlAdminUserDataStore {
   }
 
   async overview({ userId, startDate, endDate }) {
+    const counts = this.agendaStore && await adminAgendaTodos(this.agendaStore, this.pool, { userId, startDate, endDate }, true);
     const [rows] = await this.pool.query(
       `SELECT account.id AS userId, account.username, account.display_name AS displayName,
               account.role, account.status,
@@ -121,12 +125,13 @@ export class MySqlAdminUserDataStore {
             GROUP BY user_id
          ) AS daily_data ON daily_data.user_id = account.id
          LEFT JOIN (
+           ${counts ? "SELECT NULL AS userId, 0 AS recordCount, 0 AS completedCount WHERE 0" : `
            SELECT workspace.owner_user_id AS userId, COUNT(*) AS recordCount,
                   SUM(CASE WHEN todo.completed = 1 THEN 1 ELSE 0 END) AS completedCount
              FROM personal_todos AS todo
              JOIN personal_todo_workspaces AS workspace ON workspace.id = todo.workspace_id
             WHERE todo.is_deleted = 0 AND todo.todo_date BETWEEN :startDate AND :endDate
-            GROUP BY workspace.owner_user_id
+            GROUP BY workspace.owner_user_id`}
          ) AS todo_data ON todo_data.userId = account.id
          LEFT JOIN (
            SELECT book.owner_user_id AS userId, COUNT(*) AS recordCount,
@@ -147,8 +152,8 @@ export class MySqlAdminUserDataStore {
       ...toUser(row),
       dailyRecordCount: Number(row.dailyRecordCount || 0),
       dailyDayCount: Number(row.dailyDayCount || 0),
-      todoCount: Number(row.todoCount || 0),
-      completedTodoCount: Number(row.completedTodoCount || 0),
+      todoCount: counts?.get(Number(row.userId))?.todoCount ?? Number(row.todoCount || 0),
+      completedTodoCount: counts?.get(Number(row.userId))?.completedTodoCount ?? Number(row.completedTodoCount || 0),
       accountingCount: Number(row.accountingCount || 0),
       income: String(row.income || "0.00"),
       expense: String(row.expense || "0.00")
@@ -209,6 +214,20 @@ export class MySqlAdminUserDataStore {
 
   async todos(filters) {
     const params = this.pageParams(filters);
+    if (this.agendaStore) {
+      const all = await adminAgendaTodos(this.agendaStore, this.pool, filters);
+      const items = all.slice(params.offset, params.offset + params.limit);
+      const ids = [...new Set(items.map(item => item.creatorUserId).filter(Boolean))];
+      const [creators] = ids.length ? await this.pool.query(
+        "SELECT id, username, display_name FROM users WHERE id IN (:ids)", { ids }) : [[]];
+      for (const item of items) {
+        const creator = creators.find(user => Number(user.id) === item.creatorUserId);
+        item.creatorUsername = creator?.username || "";
+        item.creatorDisplayName = creator?.display_name || item.creatorUsername;
+        delete item.sortOrder;
+      }
+      return { items, pagination: pagination(filters.page, filters.pageSize, all.length) };
+    }
     const [countRows] = await this.pool.query(
       `SELECT COUNT(*) AS total
          FROM personal_todos AS todo

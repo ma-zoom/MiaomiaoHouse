@@ -93,7 +93,7 @@ export function createWebPushService({ env = process.env, loadLibrary = () => im
   };
 }
 
-export function startWebPushWorker({ store, service, enabled = true, intervalMs = 15_000, logger = console }) {
+export function startWebPushWorker({ store, service, agendaInbox = null, enabled = true, intervalMs = 15_000, logger = console }) {
   let running = false;
   let stopped = false;
   const tick = async () => {
@@ -104,8 +104,9 @@ export function startWebPushWorker({ store, service, enabled = true, intervalMs 
       await store.ensureSchema();
       // 每次只领取一条，租约不会在前序网络请求中消耗。
       for (let count = 0; count < 20 && !stopped; count += 1) {
-        const job = await store.claim();
+        const job = await store.claim(agendaInbox);
         if (!job) break;
+        if (job.uncertain) { await store.finish(job, "unknown"); continue; }
         if (!job.eligible) { await store.finish(job, "canceled"); continue; }
         try {
           await service.send(job.subscription, job.payload, { ttl: job.ttl });
@@ -113,6 +114,10 @@ export function startWebPushWorker({ store, service, enabled = true, intervalMs 
         } catch (error) {
           logWebPushFailure(logger, "reminder", describeWebPushError(error, job.subscription?.endpoint));
           const status = Number(error.statusCode) || 0;
+          if (job.agenda && !status) {
+            await store.finish(job, "unknown", 0);
+            continue;
+          }
           const gone = status === 404 || status === 410;
           if (gone) await store.invalidate(job.subscriptionId, job.bindingVersion);
           const retry = !gone && (status === 0 || status === 429 || status >= 500) && job.attempts < 3;

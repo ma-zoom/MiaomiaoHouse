@@ -5,19 +5,24 @@ export function createPageBindings(key, context) {
   const { sessionToken, storageScope, currentUser, canAccess, navigate } = context;
   const token = { sessionToken };
   const scoped = { sessionToken, storageScope };
+  const agenda = currentUser?.unifiedAgenda === true ? { unifiedAgenda: true } : {};
   if (GAME_KEYS.includes(key)) {
     return { props: { ...token, canViewLeaderboard: context.canViewGameLeaderboards }, events: {} };
   }
   const props = {
-    home: { ...scoped, sessionIdleMinutes: context.sessionIdleMinutes, canManageHolidays: context.canManageHolidays,
+    home: { ...scoped, ...agenda, canOpenTodos: canAccess("personal-todo"), canOpenCalendar: canAccess("calendar"), sessionIdleMinutes: context.sessionIdleMinutes,
+      canReadOverrides: canAccess("home"), canReadTodos: canAccess("calendar") && canAccess("personal-todo"),
       currentUser, petSession: context.petSession, weatherSession: context.weatherSession, petActive: context.petActive },
     formatter: {},
     conversion: token,
     "ai-chat": token,
     weather: { ...scoped, weatherSession: context.weatherSession },
+    calendar: { ...scoped, ...agenda, canReadTodos: canAccess("personal-todo"), canReadOverrides: canAccess("calendar") || canAccess("home") || canAccess("accounting"),
+      canManageHolidays: canAccess("calendar") && !!context.canManageHolidays },
     "doc-schedule": { ...scoped, fluidBackgroundEnabled: context.docScheduleFluidBackgroundEnabled },
     notes: { ...token, userId: Number(currentUser?.id) },
-    "personal-todo": { ...scoped, notificationTarget: context.todoNotificationTarget,
+    "personal-todo": { ...scoped, ...agenda, notificationTarget: context.todoNotificationTarget, agendaNoticeDate: context.agendaNoticeDate, agendaKey: context.agendaKey,
+      canOpenCalendar: canAccess("calendar"), calendarOrigin: context.calendarOrigin,
       canSwitchToAccounting: canAccess("accounting"), canSwitchToWeather: canAccess("weather") },
     accounting: { ...scoped, canSwitchToTodo: canAccess("personal-todo") },
     "pixel-pet": { ...scoped, userId: currentUser?.id, petSession: context.petSession,
@@ -31,9 +36,10 @@ export function createPageBindings(key, context) {
     "admin-user-data": token
   };
   const events = {
+    calendar: { navigate },
     home: { openPetRoom: context.openPetRoom, viewWeather: () => navigate("weather"), navigate,
       refreshUser: context.refreshUser },
-    "personal-todo": { switchToAccounting: () => navigate("accounting"), switchToWeather: () => navigate("weather") },
+    "personal-todo": { navigate, switchToAccounting: () => navigate("accounting"), switchToWeather: () => navigate("weather") },
     "doc-schedule": { toggleFluidBackground: context.toggleDocScheduleFluidBackground },
     accounting: { switchToTodo: () => navigate("personal-todo") },
     "menstrual-cycle": { clearData: context.openMenstrualClear },

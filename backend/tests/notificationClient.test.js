@@ -42,6 +42,29 @@ describe("Service Worker（VM 模拟，不使用浏览器插件）", () => {
     handlers.push({ data: { json: () => { throw new Error("bad JSON"); } }, waitUntil: (promise) => { pending = promise; } });
     await pending; expect(showNotification).toHaveBeenCalledWith("待办提醒", expect.any(Object));
   });
+  it("已导航到事项后，窗口无法获焦也不重复打开", async () => {
+    const { handlers, navigate, focus, openWindow } = fixture();
+    focus.mockRejectedValueOnce(new Error("focus denied"));
+    let pending;
+    const url = "/personal-todo?agendaNotice=9&workspaceId=7&date=2026-12-21";
+    handlers.notificationclick({ notification: { close: vi.fn(), data: { url } }, waitUntil: (p) => { pending = p; } });
+    await pending;
+    expect(navigate).toHaveBeenCalledWith("https://ma.example.com" + url);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+  it.each(["rejected", "null"])("现有窗口导航失败才回退到新窗口 %s", async (reason) => {
+    const { handlers, navigate, focus, openWindow } = fixture();
+    if (reason === "rejected") navigate.mockRejectedValueOnce(new Error("closed"));
+    else navigate.mockResolvedValueOnce(null);
+    let pending;
+    const url = "/personal-todo?agendaNotice=9&workspaceId=7&date=2026-12-21";
+    handlers.notificationclick({ notification: { close: vi.fn(), data: { url } }, waitUntil: (p) => { pending = p; } });
+    await pending;
+    expect(focus).not.toHaveBeenCalled();
+    expect(openWindow).toHaveBeenCalledOnce();
+    expect(openWindow).toHaveBeenCalledWith("https://ma.example.com" + url);
+  });
   it("点击通知不能导航到站外地址", async () => {
     const { handlers, navigate, focus } = fixture(); let pending;
     handlers.notificationclick({ notification: { close: vi.fn(), data: { url: "https://evil.test/" } }, waitUntil: (promise) => { pending = promise; } });
@@ -69,6 +92,18 @@ describe("设备通知与页面兼容逻辑", () => {
     api.getPushSettings.mockResolvedValue({ enabled: true, publicKey: "BAAA" });
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+  it("前台日程提醒只显示一次，已订阅设备推送也可收到站内提醒", () => {
+    const show = vi.fn();
+    const reminder = { id: 10, type: "calendar_reminder", title: "日程提醒", isRead: false };
+    devicePush.subscribed = true;
+    announcePageNotifications([], "calendar-test", show);
+    announcePageNotifications([reminder], "calendar-test", show);
+    announcePageNotifications([reminder], "calendar-test", show);
+    expect(show).toHaveBeenCalledOnce();
+    expect(show).toHaveBeenCalledWith([reminder]);
+    expect(notificationConstructor).not.toHaveBeenCalled();
+  });
 
   it("首次不弹历史、重复轮询不重弹、已读不弹", () => {
     announcePageNotifications([{ id: 1, title: "旧消息" }], "history-test");

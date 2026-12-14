@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, nextTick, ref } from "vue";
 import IosBottomSheet from "../src/components/IosBottomSheet.vue";
 import ClockHome from "../src/components/ClockHome.vue";
+import CalendarHolidays from "../src/components/calendar/CalendarHolidays.vue";
+import { shanghaiToday } from "../src/utils/calendarDates.js";
+import { getAgenda } from "../src/api/client.js";
 
 const apiMocks = vi.hoisted(() => ({
   holidayItems: [],
@@ -31,6 +34,7 @@ const apiMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/api/client.js", () => ({
+  getAgenda: vi.fn(async (_, query) => ({ workspaceId: query.calendarWorkspaceId ?? null, items: [] })),
   deleteHolidayOverride: vi.fn(async (_, date) => {
     apiMocks.holidayItems = apiMocks.holidayItems.filter((item) => item.date !== date);
     return { ok: true };
@@ -210,16 +214,90 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
-  it("ClockHome 假期设置和工时设置脱离文档流且支持保存失败保留、成功与刷新恢复", async () => {
+  it("日历假期设置使用独立弹窗，保存失败保留输入，重开可编辑、取消删除或确认删除", async () => {
+    window.visualViewport = createMockVisualViewport(844);
+    const mountPanel = async (canManage) => {
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const rules = ref(new Map(apiMocks.holidayItems.map(item => [item.date, item])));
+      const app = createApp({
+        components: { CalendarHolidays },
+        setup: () => ({
+          canManage, rules,
+          change: (date, item) => item ? rules.value.set(date, item) : rules.value.delete(date)
+        }),
+        template: '<CalendarHolidays date="2026-12-31" token="test-token" state="ready" :can-manage="canManage" :rules="rules" @changed="change" />'
+      });
+      app.mount(host);
+      mountedApps.push({ app, host });
+      await flushUi();
+      expect(host.querySelector("dialog")).toBeNull();
+      const sheet = document.body.querySelector(".ch-sheet[open]");
+      expect(sheet.textContent).toContain("国庆");
+      sheet.querySelector("nav button:last-child").click();
+      await flushUi();
+      return sheet;
+    };
+    function unmountPanel() {
+      const {app, host} = mountedApps.pop();
+      app.unmount();
+      host.remove();
+    }
+    const sheet = await mountPanel(true);
+    const input = sheet.querySelector('input[type="text"]');
+    input.value = "年末调休";
+    input.dispatchEvent(new Event("input"));
+    apiMocks.failNextHolidaySave = true;
+    sheet.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await flushUi();
+    expect(sheet.querySelector("footer").textContent).toContain("假期配置网络异常");
+    expect(input.value).toBe("年末调休");
+    sheet.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await flushUi();
+    expect(sheet.querySelector("footer").textContent).toContain("已保存");
+    expect(input.value).toBe("年末调休");
+    expect(sheet.querySelector("button[type=submit]").disabled).toBe(true);
+    expect(sheet.querySelector("article").textContent).toContain("年末调休");
+    unmountPanel();
+    const viewer = await mountPanel(false);
+    expect(viewer.querySelector("form")).toBeNull();
+    expect(viewer.querySelector(".ch-remove")).toBeNull();
+    expect(viewer.querySelector("article").textContent).toContain("年末调休");
+    unmountPanel();
+    const again = await mountPanel(true);
+    again.querySelector('[aria-label="编辑 2026-12-31"]').click();
+    await flushUi();
+    expect(again.querySelector('input[type="text"]').value).toBe("年末调休");
+    again.querySelector(".ch-remove").click();
+    await flushUi();
+    document.querySelector(".ch-confirm[open] button").click();
+    expect(apiMocks.holidayItems).toHaveLength(1);
+    again.querySelector(".ch-remove").click();
+    await flushUi();
+    document.querySelector(".ch-confirm[open] .ch-remove").click();
+    await flushUi();
+    expect(apiMocks.holidayItems).toHaveLength(0);
+    expect(again.querySelector("article")).toBeNull();
+  });
+
+  it("主页使用日历数据和选中日期，移除假期设置，工时设置仍支持保存和恢复", async () => {
     window.visualViewport = createMockVisualViewport(844, 0);
 
+    const navigate = vi.fn();
+    const today = shanghaiToday();
+    apiMocks.holidayItems = [{ date: today, type: "holiday", name: "公司休假" }];
+    getAgenda.mockResolvedValueOnce({ workspaceId: null, items: [
+      { title: "会议资料", occurrenceKey: "a/once", itemId: "a", date: today, kind: "date", status: "open", visibility: "private" }
+    ]});
     const mountClockHome = async () => {
       const host = document.createElement("div");
       document.body.appendChild(host);
       const app = createApp(ClockHome, {
         sessionToken: "test-token",
         storageScope: "alice",
-        canManageHolidays: true,
+        canOpenCalendar: true,
+        unifiedAgenda: true,
+        onNavigate: navigate,
         currentUser: { username: "MAMA", displayName: "MAMA", role: "super_admin" }
       });
       app.mount(host);
@@ -233,47 +311,13 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
     expect(first.host.querySelector(".quick-actions-dock")).not.toBeNull();
     expect(first.host.querySelector(".home-widgets-row")).not.toBeNull();
 
-    // 1. 打开假期安排弹窗 -> 验证脱离 .clock-home 文档流挂载在 body
-    first.host.querySelector(".holiday-schedule-button").click();
-    await flushUi();
-    const holidayBackdrop = document.body.querySelector(".ios-sheet-backdrop");
-    expect(holidayBackdrop).not.toBeNull();
-    expect(first.host.querySelector(".holiday-settings-sheet-inner")).toBeNull();
-    expect(document.body.style.overflow).toBe("hidden");
+    expect(first.host.querySelector(".holiday-schedule-button")).toBeNull();
+    const day = first.host.querySelector(`[data-date="${today}"] button`);
+    expect(day.textContent).toContain("公司休假");
+    expect(day.title).toContain("会议资料");
+    day.click();
+    expect(navigate).toHaveBeenCalledWith("calendar", { query: {view:"month",date:today} });
 
-    // 2. 切换至“公司调休与排班”选项卡并测试保存失败时保留错误提示与表单输入
-    const tabs = document.body.querySelectorAll(".holiday-tab-item");
-    expect(tabs.length).toBe(2);
-    tabs[1].click();
-    await flushUi();
-
-    const dateInput = document.body.querySelector('.holiday-settings-form input[type="date"]');
-    const nameInput = document.body.querySelector('.holiday-settings-form input[type="text"]');
-    dateInput.value = "2026-12-31";
-    dateInput.dispatchEvent(new Event("input"));
-    nameInput.value = "年末调休";
-    nameInput.dispatchEvent(new Event("input"));
-    await flushUi();
-
-    apiMocks.failNextHolidaySave = true;
-    document.body.querySelector(".holiday-settings-form").dispatchEvent(new Event("submit", { cancelable: true }));
-    await flushUi();
-    expect(document.body.querySelector(".holiday-settings-error")?.textContent).toContain("假期配置网络异常");
-    expect(nameInput.value).toBe("年末调休");
-
-    // 3. 再次提交成功保存
-    document.body.querySelector(".holiday-settings-form").dispatchEvent(new Event("submit", { cancelable: true }));
-    await flushUi();
-    expect(document.body.querySelector(".holiday-settings-error")).toBeNull();
-    expect(document.body.querySelector(".holiday-settings-items")?.textContent).toContain("年末调休");
-
-    // 关闭弹窗并验证恢复 body 滚动
-    document.body.querySelector('.holiday-settings-sheet-inner [aria-label="关闭假期设置"]').click();
-    await flushUi();
-    expect(document.body.querySelector(".ios-sheet-backdrop")).toBeNull();
-    expect(document.body.style.overflow).toBe("");
-
-    // 4. 打开工时设置弹窗，验证在 body 中且保存失败保留值、保存成功后刷新恢复
     first.host.querySelector(".work-config-btn").click();
     await flushUi();
     const workBackdrop = document.body.querySelector(".work-schedule-backdrop");
@@ -304,7 +348,7 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
     expect(document.body.querySelector(".work-schedule-backdrop")).toBeNull();
     expect(document.body.style.overflow).toBe("");
 
-    // 5. 模拟页面刷新（销毁并重建 ClockHome），验证配置从接口/缓存恢复
+    // 模拟页面刷新（销毁并重建 ClockHome），验证配置从接口/缓存恢复
     first.app.unmount();
     first.host.remove();
     mountedApps.pop();
@@ -315,10 +359,6 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
     expect(document.body.querySelector('.work-schedule-backdrop input[name="workEnd"]')?.value).toBe("17:30");
     document.body.querySelector(".work-schedule-backdrop .quick-dialog-close")?.click();
     await flushUi();
-    refreshed.host.querySelector(".holiday-schedule-button").click();
-    await flushUi();
-    document.body.querySelectorAll(".holiday-tab-item")[1].click();
-    await flushUi();
-    expect(document.body.querySelector(".holiday-settings-items")?.textContent).toContain("年末调休");
+    expect(refreshed.host.querySelector(`[data-date="${today}"] button`).textContent).toContain("公司休假");
   });
 });

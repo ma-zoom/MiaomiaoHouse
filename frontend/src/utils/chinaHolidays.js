@@ -35,12 +35,16 @@ const lunarDayLabels = [
   "三十"
 ];
 
-const lunarFormatter = new Intl.DateTimeFormat("zh-CN-u-ca-chinese", {
-  month: "long",
-  day: "numeric"
-});
+let lunarFormatter;
+try {
+  const formatter = new Intl.DateTimeFormat("zh-CN-u-ca-chinese", { month: "long", day: "numeric" });
+  if (formatter.resolvedOptions().calendar === "chinese") lunarFormatter = formatter;
+} catch {
+  // 不支持农历的运行环境保留公历。
+}
 
 export function getChineseLunarInfo(date) {
+  if (!lunarFormatter || !Number.isFinite(+date)) return { month: "", dayNumber: 0, dayLabel: "", label: "" };
   const parts = lunarFormatter.formatToParts(date);
   const month = parts.find((part) => part.type === "month")?.value ?? "";
   const dayValue = parts.find((part) => part.type === "day")?.value ?? "";
@@ -277,7 +281,7 @@ function isLunarNewYearsEve(date) {
   return tomorrowLunar.month === "正月" && tomorrowLunar.dayNumber === 1;
 }
 
-function getQingmingDay(year) {
+export function getQingmingDay(year) {
   if (year > QINGMING_FORMULA_LAST_YEAR) {
     return -1;
   }

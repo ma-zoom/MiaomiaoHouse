@@ -204,6 +204,7 @@ VALUES
   ('super_admin', 'sudoku', 1, 36, NOW(3)),
   ('super_admin', 'sudoku-leaderboard', 1, 37, NOW(3)),
   ('super_admin', 'daily', 1, 20, NOW(3)),
+  ('super_admin', 'calendar', 1, 32, NOW(3)),
   ('super_admin', 'doc-schedule', 1, 30, NOW(3)),
   ('super_admin', 'accounting', 1, 117, NOW(3)),
   ('super_admin', 'weather', 1, 40, NOW(3)),
@@ -230,6 +231,7 @@ INSERT IGNORE INTO role_menu_permissions
 VALUES
   ('user', 'home', 1, 0, NOW(3)),
   ('user', 'daily', 1, 10, NOW(3)),
+  ('user', 'calendar', 1, 23, NOW(3)),
   ('user', 'doc-schedule', 1, 20, NOW(3)),
   ('user', 'accounting', 1, 27, NOW(3)),
   ('user', 'weather', 1, 30, NOW(3)),
@@ -795,6 +797,7 @@ INSERT IGNORE INTO menus (menu_key, label, description, parent_key, type, path, 
   ('weather', '天气预报', '实时天气与未来七天预测', 'daily', 'page', '/weather', 'CloudSun', 1, 50),
   ('food-wheel', '今日吃什么', '转盘随机决定今天吃什么', 'daily', 'page', '/food-wheel', 'Sparkles', 1, 60),
   ('ai-news', 'AI早报', '每日最新 AI 行业动态与前沿技术资讯', 'daily', 'page', '/ai-news', 'Newspaper', 1, 70),
+  ('calendar', '日历', '按年、月、周、日查看日期、班休和待办', 'daily', 'page', '/calendar', 'CalendarDays', 1, 42),
   ('personal-todo', '个人待办', '四象限个人待办管理', 'daily', 'page', '/personal-todo', 'ListChecks', 1, 45),
   ('accounting', '日常记账', '快捷记录收支，按日期查看账单', 'daily', 'page', '/accounting', 'WalletCards', 1, 47),
   ('dev-guide', '开发指南', 'OpenCode 快捷键与 Git 约定式提交速查', 'daily', 'page', '/dev-guide', 'BookOpen', 1, 75),
@@ -892,6 +895,7 @@ ON DUPLICATE KEY UPDATE member_role = 'owner', is_active = 1, updated_at = NOW(3
 -- 创建个人待办（四象限）表，数据归属于工作区并记录真实操作人
 CREATE TABLE IF NOT EXISTS personal_todos (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  create_key CHAR(64) CHARACTER SET ascii NULL UNIQUE,
   workspace_id BIGINT UNSIGNED NULL,
   user_id BIGINT UNSIGNED NOT NULL,
   created_by_user_id BIGINT UNSIGNED NULL,
@@ -915,6 +919,170 @@ CREATE TABLE IF NOT EXISTS personal_todos (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 站内通知：提醒到期时由后端调度器写入，前端轮询展示并标记已读
+-- 个人日程，next_due 与 last_fired 为北京时间的分钟序号
+CREATE TABLE IF NOT EXISTS calendar_events (
+  user_id BIGINT UNSIGNED NOT NULL,
+  event_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  version INT UNSIGNED NOT NULL,
+  payload JSON NULL,
+  mutation_hash CHAR(64) CHARACTER SET ascii NOT NULL,
+  first_day DATE NULL,
+  last_day DATE NULL,
+  next_due BIGINT NULL,
+  last_fired BIGINT NULL,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (user_id, event_id),
+  INDEX idx_calendar_window (user_id, last_day, first_day),
+  INDEX idx_calendar_due (next_due)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 统一事项方案 C，独立执行的增量建表脚本。只创建新表，不切换读写或启动调度。
+CREATE TABLE IF NOT EXISTS agenda_batches (
+  batch_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  cutover_at CHAR(16) CHARACTER SET ascii NOT NULL,
+  manifest_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  source_count INT UNSIGNED NOT NULL,
+  processed INT UNSIGNED NOT NULL DEFAULT 0,
+  status VARCHAR(16) CHARACTER SET ascii NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  CONSTRAINT chk_agenda_batch CHECK (status IN ('loading', 'staged', 'active', 'rolled_back') AND processed <= source_count)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS agenda_items (
+  item_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  owner_user_id BIGINT UNSIGNED NOT NULL,
+  workspace_id BIGINT UNSIGNED NULL,
+  visibility VARCHAR(16) CHARACTER SET ascii NOT NULL,
+  title VARCHAR(500) NULL,
+  location VARCHAR(200) NULL,
+  notes TEXT NULL,
+  item_date DATE NULL,
+  kind VARCHAR(12) CHARACTER SET ascii NOT NULL,
+  start_at DATETIME NULL,
+  end_at DATETIME NULL,
+  repeat_type VARCHAR(12) CHARACTER SET ascii NOT NULL,
+  repeat_until DATE NULL,
+  quadrant TINYINT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  overflow_mode VARCHAR(10) CHARACTER SET ascii NOT NULL DEFAULT 'none',
+  carryover_since DATE NULL,
+  version INT UNSIGNED NOT NULL,
+  is_deleted TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  created_by_user_id BIGINT UNSIGNED NULL,
+  updated_by_user_id BIGINT UNSIGNED NULL,
+  created_at DATETIME(3) NULL,
+  updated_at DATETIME(3) NULL,
+  CONSTRAINT chk_agenda_visibility CHECK (
+    (visibility = 'private' AND workspace_id IS NULL) OR
+    (visibility IN ('personal', 'shared') AND workspace_id IS NOT NULL)
+  ),
+  CONSTRAINT chk_agenda_time CHECK (
+    (is_deleted = 1 AND kind = 'deleted') OR
+    (item_date IS NOT NULL AND title IS NOT NULL AND (
+      (kind = 'date' AND start_at IS NULL AND end_at IS NULL) OR
+      (kind IN ('timed', 'allDay') AND start_at IS NOT NULL AND end_at IS NOT NULL AND end_at > start_at)
+    ))
+  ),
+  INDEX idx_agenda_owner_day (owner_user_id, visibility, is_deleted, item_date),
+  INDEX idx_agenda_workspace_day (workspace_id, is_deleted, item_date),
+  INDEX idx_agenda_repeat (repeat_type, repeat_until)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS agenda_occurrences (
+  item_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  original_key VARCHAR(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  occurrence_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  override_payload JSON NULL,
+  actual_start DATETIME NULL,
+  actual_end DATETIME NULL,
+  is_canceled TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  completion VARCHAR(12) CHARACTER SET ascii NULL,
+  completed_by_user_id BIGINT UNSIGNED NULL,
+  completed_at DATETIME(3) NULL,
+  version INT UNSIGNED NOT NULL,
+  PRIMARY KEY (item_id, original_key),
+  INDEX idx_agenda_actual (actual_start, actual_end),
+  CONSTRAINT fk_agenda_occ_item FOREIGN KEY (item_id) REFERENCES agenda_items(item_id) ON DELETE CASCADE,
+  CONSTRAINT chk_agenda_completion CHECK (completion IS NULL OR completion IN ('open', 'done', 'unmarked'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 保存旧提醒的原始精度和处理进度。迁移过程不产生投递任务。
+CREATE TABLE IF NOT EXISTS agenda_reminders (
+  item_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  minutes_before INT UNSIGNED NULL,
+  remind_at DATETIME(3) NULL,
+  reminder_state VARCHAR(16) CHARACTER SET ascii NULL,
+  next_due BIGINT NULL,
+  last_fired BIGINT NULL,
+  version INT UNSIGNED NOT NULL,
+  INDEX idx_agenda_reminder_due (next_due),
+  INDEX idx_agenda_reminder_pending (reminder_state, remind_at),
+  CONSTRAINT fk_agenda_reminder_item FOREIGN KEY (item_id) REFERENCES agenda_items(item_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS agenda_refs (
+  source_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  item_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  batch_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  source_version INT UNSIGNED NOT NULL,
+  source_user_id BIGINT UNSIGNED NOT NULL,
+  mutation_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  create_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL UNIQUE,
+  first_day DATE NULL,
+  last_day DATE NULL,
+  content_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  INDEX idx_agenda_refs_batch (batch_id, source_key),
+  CONSTRAINT fk_agenda_ref_item FOREIGN KEY (item_id) REFERENCES agenda_items(item_id) ON DELETE CASCADE,
+  CONSTRAINT fk_agenda_ref_batch FOREIGN KEY (batch_id) REFERENCES agenda_batches(batch_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 统一事项第三阶段，保留拆分系列的原始身份及请求重试结果。
+CREATE TABLE IF NOT EXISTS agenda_segments (
+  item_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  root_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  parent_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  boundary_date DATE NOT NULL,
+  INDEX idx_agenda_segments_root (root_id, boundary_date),
+  CONSTRAINT fk_agenda_segment_item FOREIGN KEY (item_id) REFERENCES agenda_items(item_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS agenda_operations (
+  actor_user_id BIGINT UNSIGNED NOT NULL,
+  request_id VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  request_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  action_name VARCHAR(20) CHARACTER SET ascii NOT NULL,
+  edit_scope VARCHAR(12) CHARACTER SET ascii NULL,
+  workspace_id BIGINT UNSIGNED NULL,
+  item_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  result_json JSON NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (actor_user_id, request_id),
+  INDEX idx_agenda_activity_workspace (workspace_id, created_at),
+  INDEX idx_agenda_activity_item (item_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 旧入口新建的编号映射，与历史迁移批次分开保存。
+CREATE TABLE IF NOT EXISTS agenda_legacy_links (
+  source_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  item_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  CONSTRAINT fk_agenda_legacy_item FOREIGN KEY (item_id) REFERENCES agenda_items(item_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 统一事项第四阶段。通知清空后仍保留逻辑投递凭据，防止补发。
+CREATE TABLE IF NOT EXISTS agenda_deliveries (
+  occurrence_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  reminder_version INT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  item_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  workspace_id BIGINT UNSIGNED NULL,
+  due_at DATETIME(3) NOT NULL,
+  notification_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (occurrence_key, reminder_version, user_id),
+  INDEX idx_agenda_inbox (user_id, notification_id),
+  INDEX idx_agenda_delivery_item (item_id, due_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS user_notifications (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   user_id BIGINT UNSIGNED NOT NULL,

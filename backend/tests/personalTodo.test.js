@@ -54,6 +54,39 @@ function createTestApp() {
 }
 
 describe("personal todo api", () => {
+  it("shares one row across calendar and list, protects retries, scope, revisions and reminder changes", async () => {
+    const { app } = createTestApp();
+    const api = "/api/personal-todos";
+    await request(app).get(api + "/1").expect(401);
+    const login = await request(app).post("/api/auth/login").send(mamaCredentials()).expect(200);
+    const auth = { Authorization: "Bearer " + login.body.token };
+    const board = (await request(app).get("/api/personal-todo-workspace").set(auth).expect(200)).body.workspace.id;
+    const draft = { expectedWorkspaceId: board, requestId: crypto.randomUUID(), todo_date: "2028-02-29", content: "提交周报",
+      remind_at: "2028-02-28 16:00:00", quadrant: null };
+    const create = body => request(app).post(api).set(auth).send(body);
+    await create({ ...draft, expectedWorkspaceId: board + 1 }).expect(409);
+    await create({ ...draft, todo_date: "2027-02-29" }).expect(400);
+    const item = (await create(draft).expect(201)).body.item;
+    expect((await create(draft).expect(201)).body.item.id).toBe(item.id);
+    await create({ ...draft, content: "另一条" }).expect(409);
+    const url = api + "/" + item.id;
+    const put = patch => request(app).put(url).set(auth).send({ expectedWorkspaceId: board, ...patch });
+    await request(app).get(url).set(auth).query({ expectedWorkspaceId: board + 1 }).expect(409);
+    await put({ todo_date: "2028-03-01", revision: 1 }).expect(400);
+    await put({ expectedWorkspaceId: board + 1, revision: 1, completed: true }).expect(409);
+    await put({ revision: 1, todo_date: "2028-03-01", remind_at: "2028-02-29 16:00:00" }).expect(200);
+    await put({ revision: 1, completed: true }).expect(409);
+    const moved = (await request(app).get(url).set(auth).expect(200)).body.item;
+    expect(moved).toMatchObject({ id: item.id, revision: 2, todo_date: "2028-03-01", quadrant: null });
+    expect((await put({ revision: 2, completed: true }).expect(200)).body.item.reminder_state).toBe("canceled");
+    expect((await put({ revision: 3, completed: false }).expect(200)).body.item.reminder_state).toBe("canceled");
+    const rows = (await request(app).get(api).set(auth).query({ startDate: "2028-02-29", endDate: "2028-03-01" })).body.items;
+    expect(rows).toHaveLength(1);
+    await request(app).delete(url).set(auth).query({ revision: 4 }).expect(200);
+    await request(app).get(url).set(auth).expect(404);
+    await create(draft).expect(409);
+  });
+
   it("persists account view preferences and isolates shared board members", async () => {
     const { app } = createTestApp();
     await request(app).get("/api/auth/me/todo-preferences").expect(401);

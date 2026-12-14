@@ -6,7 +6,7 @@ import { loadTextDiffPage } from "../router/routes.js";
 import { createPageBindings } from "../navigation/pageBindings.js";
 import { installShellNavigation } from "../navigation/shellNavigation.js";
 import { showAppToast } from "../utils/appToast.js";
-import { Blocks, Bomb, Brain, Coffee, Folder, Grid2x2, Grid3x3, Home, Lightbulb, ListChecks, LogOut, Maximize2, Menu, Minimize2, CloudSun, Puzzle, RefreshCw, X, Zap } from "@lucide/vue";
+import { Blocks, Bomb, Brain, CalendarDays, Coffee, Folder, Grid2x2, Grid3x3, Home, Lightbulb, ListChecks, LogOut, Maximize2, Menu, Minimize2, CloudSun, Puzzle, RefreshCw, X, Zap } from "@lucide/vue";
 import * as AllLucideIcons from "@lucide/vue";
 import { createDefaultMenuCatalog, mergeMenuCatalog, GAME_KEYS, GAME_PERMISSION_KEY, GAME_LEADERBOARD_PERMISSION_KEY } from "../navigation/menuCatalog.js";
 import { buildRoleParentMap as resolveRoleParentMap, getParentKeyForMenu, normalizeMenuKeys, canAccessPage } from "../navigation/accessPolicy.js";
@@ -22,6 +22,8 @@ const MenstrualDataClear = defineAsyncComponent(() => import("./MenstrualDataCle
 import PetGlobalFeedback from "./PetGlobalFeedback.vue";
 import SidebarPetHost from "./SidebarPetHost.vue";
 import CodexQuotaCard from "./CodexQuotaCard.vue";
+import AgendaNotificationDetail from "./AgendaNotificationDetail.vue";
+import { agendaDestination, agendaNoticeId } from "../utils/agendaNotificationLink.js";
 import NotificationCenter from "./NotificationCenter.vue";
 import SidebarMenuTree from "./SidebarMenuTree.vue";
 import ThemeSwitcher from "./ThemeSwitcher.vue";
@@ -34,7 +36,7 @@ import { SIDEBAR_PETS, HOUSE_COMPANION_ID, normalizeSidebarPetIds } from "../con
 import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
 import { useMobileVisualViewport } from "../utils/useMobileVisualViewport.js";
 
-const VIEWPORT_WORKBENCH_KEYS = ["doc-schedule", "personal-todo", "weather", "accounting", "ai-chat", "page-cycle", "menstrual-cycle", "notes", "text-diff", "pixel-pet"];
+const VIEWPORT_WORKBENCH_KEYS = ["calendar", "doc-schedule", "personal-todo", "weather", "accounting", "ai-chat", "page-cycle", "menstrual-cycle", "notes", "text-diff", "pixel-pet"];
 const IOS_STANDALONE_SETTLE_DELAYS = [120, 400, 800];
 
 const props = defineProps({
@@ -398,7 +400,10 @@ function toggleMenuGroup(menuKey) {
 const activeKey = computed(() => route.name);
 const showDocScheduleFluidBackground = computed(() => activeKey.value === "doc-schedule" && docScheduleFluidBackgroundEnabled.value);
 const pageCycleOpened = ref(false);
-const mobileViewport = useMobileVisualViewport(() => ["weather", "notes", "menstrual-cycle", "doc-schedule"].includes(activeKey.value));
+const mobileViewport = useMobileVisualViewport(
+  () => ["weather", "notes", "menstrual-cycle", "doc-schedule", "calendar"].includes(activeKey.value),
+  () => !!document.querySelector("dialog[data-mobile-viewport][open]")
+);
 const textDiffOpened = ref(false);
 watch([activeKey, storageScope, () => canAccessRoute("text-diff")], ([key, scope, allowed], previous = []) => {
   if (scope !== previous[1] || !allowed) textDiffOpened.value = false;
@@ -435,10 +440,10 @@ const mobileQuickSwitchItem = computed(() => {
       icon: AllLucideIcons.NotebookPen
     };
   }
-  if (["home", "accounting", "weather", "notes"].includes(activeKey.value) && allowedMenuKeySet.value.has("personal-todo")) {
+  if (["home", "accounting", "weather", "notes", "calendar"].includes(activeKey.value) && canAccessRoute("personal-todo")) {
     return {
       key: "personal-todo",
-      label: "待办",
+      label: activeKey.value === "calendar" ? "个人待办" : "待办",
       accessibleLabel: "切换到个人待办",
       icon: ListChecks
     };
@@ -550,7 +555,21 @@ async function revealActiveGameDockItem() {
 const todoNotificationTarget = computed(() => activeKey.value === "personal-todo"
   ? readTodoNotificationTarget(new URL(route.fullPath, window.location.origin).search) : null);
 
+const activeNotice = computed(() => canAccessRoute(activeKey.value)
+  ? agendaNoticeId(activeKey.value, route.query) : null);
+function updateNoticeRoute(date) {
+  if (!activeNotice.value || date === route.query.date) return;
+  const query = { ...route.query };
+  if (date) query.date = date;
+  else {
+    delete query.agendaNotice;
+    if (activeKey.value === "personal-todo") delete query.workspaceId;
+  }
+  void router.replace({ name: activeKey.value, query, hash: route.hash });
+}
 async function openTodoNotification(item) {
+  const target = agendaDestination(item);
+  if (target) return setActiveRoute(target.name, { query: target.query });
   const query = item?.todoId ? { todoId: String(item.todoId), date: item.todoDate,
     ...(item.workspaceId ? { workspaceId: String(item.workspaceId) } : {}) } : {};
   return setActiveRoute("personal-todo", { query });
@@ -844,6 +863,9 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
   petActive: !isHomeStandby.value,
   petFocusRequest: petFocusRequest.value,
   todoNotificationTarget: todoNotificationTarget.value,
+  agendaNoticeDate: activeNotice.value ? route.query.date : undefined,
+  agendaKey: typeof route.query.agendaKey === "string" ? route.query.agendaKey : undefined,
+  calendarOrigin: route.query.fromCalendar ? { view: route.query.fromCalendar, date: route.query.originDate, targetDate: route.query.date } : null,
   openPetRoom: openCompanionRoom,
   openMenstrualClear,
   refreshMenus: fetchMenus,
@@ -879,7 +901,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
     />
     <header
       class="mobile-app-bar"
-      :class="{ 'has-page-shortcuts': ['home', 'personal-todo', 'weather'].includes(activeKey) }"
+      :class="{ 'has-page-shortcuts': ['home', 'personal-todo', 'weather', 'calendar'].includes(activeKey) }"
       :inert="isMobileSidebarOpen ? '' : null"
     >
       <button
@@ -904,11 +926,11 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         >Ma</span>
         <span class="mobile-app-brand-text min-w-0">
           <strong>{{ activeKey === 'personal-todo' ? '个人待办' : "Ma's妙妙屋" }}</strong>
-          <small>{{ activeItem.label }}</small>
+          <small v-if="activeKey !== 'personal-todo'">{{ activeItem.label }}</small>
         </span>
       </div>
       <button
-        v-if="['personal-todo', 'weather'].includes(activeKey) && allowedMenuKeySet.has('home')"
+        v-if="['personal-todo', 'weather', 'calendar'].includes(activeKey) && canAccessRoute('home')"
         type="button"
         class="mobile-page-quick-switch"
         aria-label="返回主页"
@@ -924,7 +946,8 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         class="mobile-page-quick-switch"
         :aria-label="mobileQuickSwitchItem.accessibleLabel"
         :title="mobileQuickSwitchItem.accessibleLabel"
-        @click="setActiveRoute(mobileQuickSwitchItem.key)"
+        :disabled="activeKey === 'calendar' && !routedPageRef?.openTodos"
+        @click="activeKey === 'calendar' ? routedPageRef.openTodos() : setActiveRoute(mobileQuickSwitchItem.key)"
       >
         <component :is="mobileQuickSwitchItem.icon" :size="17" stroke-width="2" aria-hidden="true" />
         <span class="mobile-quick-switch-text">{{ mobileQuickSwitchItem.label }}</span>
@@ -940,12 +963,25 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         <CloudSun :size="17" stroke-width="2" aria-hidden="true" />
         <span class="mobile-quick-switch-text">天气</span>
       </button>
+      <button
+        v-if="activeKey === 'personal-todo' && canAccessRoute('calendar')"
+        type="button"
+        class="mobile-page-quick-switch mobile-calendar-shortcut"
+        aria-label="打开日历"
+        title="在日历查看所选日期"
+        :disabled="!routedPageRef?.openCalendar"
+        @click="routedPageRef.openCalendar()"
+      >
+        <CalendarDays :size="17" aria-hidden="true" />
+        <span class="mobile-quick-switch-text">日历</span>
+      </button>
       <NotificationCenter
         class="mobile-topbar-notification"
         :user-id="Number(currentUser?.id || 0)"
         :session-token="sessionToken"
         variant="topbar"
         @open-todo="openTodoNotification"
+        @open-calendar="date => setActiveRoute('calendar', { query: { view: 'day', date } })"
       />
     </header>
 
@@ -1012,6 +1048,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         :session-token="sessionToken"
         variant="sidebar"
         @open-todo="openTodoNotification"
+        @open-calendar="date => setActiveRoute('calendar', { query: { view: 'day', date } })"
       />
 
       <div v-if="currentUser" class="sidebar-user-card">
@@ -1050,9 +1087,10 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
     <div
       class="workspace"
       :class="{
-        'headerless-workspace': ['doc-schedule', 'personal-todo', 'accounting', 'stock', 'ai-chat', 'page-cycle', 'menstrual-cycle', 'notes', 'text-diff', 'pixel-pet', 'weather'].includes(activeKey) && !isGameActive,
+        'headerless-workspace': ['calendar', 'doc-schedule', 'personal-todo', 'accounting', 'stock', 'ai-chat', 'page-cycle', 'menstrual-cycle', 'notes', 'text-diff', 'pixel-pet', 'weather'].includes(activeKey) && !isGameActive,
         'is-text-diff-workspace': activeKey === 'text-diff',
         'is-personal-todo-workspace': activeKey === 'personal-todo',
+        'is-calendar-workspace': activeKey === 'calendar',
         'is-doc-schedule-workspace': activeKey === 'doc-schedule',
         'is-accounting-workspace': activeKey === 'accounting',
         'is-menstrual-workspace': activeKey === 'menstrual-cycle',
@@ -1093,7 +1131,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         </button>
       </nav>
       <header
-        v-if="!['doc-schedule', 'personal-todo', 'accounting', 'stock', 'ai-chat', 'minesweeper', 'page-cycle', 'menstrual-cycle', 'notes', 'text-diff', 'pixel-pet', 'weather'].includes(activeKey) && !isGameActive"
+        v-if="!['calendar', 'doc-schedule', 'personal-todo', 'accounting', 'stock', 'ai-chat', 'minesweeper', 'page-cycle', 'menstrual-cycle', 'notes', 'text-diff', 'pixel-pet', 'weather'].includes(activeKey) && !isGameActive"
         class="topbar"
       >
         <div>
@@ -1167,6 +1205,9 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
       />
     </div>
 
+    <AgendaNotificationDetail v-if="activeNotice" :key="[sessionToken, activeKey, activeNotice, route.query.workspaceId].join('/')"
+      :session-token="sessionToken" :notice-id="activeNotice" :workspace-id="route.query.workspaceId"
+      @close="updateNoticeRoute()" @located="updateNoticeRoute" />
     <MenstrualDataClear v-if="showMenstrualClear" :key="sessionToken" :session-token="sessionToken" :current-user="currentUser" @close="showMenstrualClear = false" @cleared="onMenstrualCleared" />
     <button
       v-if="isHomeStandby"
@@ -1221,6 +1262,31 @@ html.dark .doc-schedule-mesh {
   .has-page-shortcuts .mobile-quick-switch-text {
     font-size: 12px;
     line-height: 1.2;
+  }
+}
+
+@media (max-width: 520px) {
+  .mobile-app-bar:has(.mobile-calendar-shortcut) {
+    gap: 4px;
+  }
+  .mobile-app-bar:has(.mobile-calendar-shortcut) .mobile-page-quick-switch {
+    min-width: 44px;
+    padding: 2px 4px;
+    flex-direction: column;
+    gap: 2px;
+  }
+}
+@media (max-width: 425px) {
+  .mobile-app-bar:has(.mobile-calendar-shortcut) .mobile-app-brand-text {
+    display: none;
+  }
+}
+@media (max-width: 345px) {
+  .mobile-app-bar:has(.mobile-calendar-shortcut) .mobile-app-brand {
+    display: none;
+  }
+  .mobile-app-bar:has(.mobile-calendar-shortcut) {
+    justify-content: space-between;
   }
 }
 

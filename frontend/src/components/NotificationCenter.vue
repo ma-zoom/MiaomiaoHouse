@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { Bell, BellRing, CheckCheck, ChevronDown, ChevronRight, Inbox, Loader2, Send, Settings2, Trash2, X } from "@lucide/vue";
 import { clearNotifications, getNotifications, markAllNotificationsRead, markNotificationRead } from "../api/client.js";
-import { showAppToast, useAppToastSource } from "../utils/appToast.js";
+import { dismissAppToast, showAppToast, useAppToastSource } from "../utils/appToast.js";
 import { devicePush, prepareDevicePush, enableDevicePush, disableDevicePush, testDevicePush,
   supportsPageNotifications, announcePageNotifications } from "../utils/deviceNotifications.js";
 
@@ -19,7 +19,7 @@ const props = defineProps({
   }
 });
 
-const emit = defineEmits(["open-todo"]);
+const emit = defineEmits(["open-todo", "open-calendar"]);
 
 const POLL_INTERVAL_MS = 30_000;
 const NOTIFICATIONS_CLEARED_EVENT = "ma-light-app:notifications-cleared";
@@ -63,7 +63,17 @@ async function poll() {
     const data = await getNotifications(token, 50);
     if (disposed || token !== props.sessionToken || version !== listVersion) return;
     const list = Array.isArray(data.items) ? data.items : [];
-    announcePageNotifications(list, props.sessionToken);
+    announcePageNotifications(list, props.sessionToken, (reminders) => {
+      const item = reminders[0];
+      showAppToast(reminders.length > 1 ? `收到 ${reminders.length} 条日程提醒` : `日程提醒 · ${item.body}`, {
+        key: "calendar-reminder", duration: 9000, actionLabel: "查看",
+        onAction: () => {
+          if (disposed || token !== props.sessionToken) return;
+          if (!item.agendaNotice) void markRead(item);
+          openTodo(item);
+        }
+      });
+    });
     items.value = list;
     unreadCount.value = Number(data.unreadCount) || 0;
     errorMessage.value = "";
@@ -115,6 +125,7 @@ async function clearAllNotifications() {
 }
 
 watch(() => [props.sessionToken, props.userId], () => {
+  dismissAppToast("calendar-reminder");
   listVersion += 1;
   items.value = [];
   unreadCount.value = 0;
@@ -239,7 +250,8 @@ async function markAllRead() {
 
 function openTodo(item = null) {
   panelOpen.value = false;
-  emit("open-todo", item?.todoId ? item : null);
+  if (item?.type === "calendar_reminder") emit("open-calendar", item.todoDate);
+  else emit("open-todo", item?.todoId || item?.agendaNotice ? item : null);
 }
 
 function handleClickOutside(event) {
@@ -285,6 +297,7 @@ function formatTime(value) {
 }
 
 onMounted(() => {
+  window.addEventListener("ma-light-app:agenda-notice-read", poll);
   window.addEventListener(NOTIFICATIONS_CLEARED_EVENT, handleNotificationsCleared);
   void prepareDevicePush(props.sessionToken, props.userId);
   void poll(true);
@@ -297,6 +310,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  dismissAppToast("calendar-reminder");
+  window.removeEventListener("ma-light-app:agenda-notice-read", poll);
   window.removeEventListener(NOTIFICATIONS_CLEARED_EVENT, handleNotificationsCleared);
   restorePageScroll();
   if (pollTimer) window.clearInterval(pollTimer);
@@ -412,7 +427,7 @@ onBeforeUnmount(() => {
                     type="button"
                     class="notification-item"
                     :class="{ 'is-unread': !item.isRead }"
-                    @click="markRead(item); openTodo(item)"
+                    @click="!item.agendaNotice && markRead(item); openTodo(item)"
                   >
                     <span class="notification-item-icon" aria-hidden="true"><Bell :size="17" /></span>
                     <span class="notification-item-main">
@@ -422,7 +437,7 @@ onBeforeUnmount(() => {
                       </span>
                       <span class="notification-item-body">{{ item.body }}</span>
                       <span class="notification-item-meta">
-                        <span v-if="item.todoDate">待办 {{ item.todoDate }}</span>
+                        <span v-if="item.todoDate">{{ item.type === "calendar_reminder" || (item.agendaNotice && !item.workspaceId) ? "日程" : "待办" }} {{ item.todoDate }}</span>
                         <span>提醒 {{ formatTime(item.createdAt) }}</span>
                       </span>
                     </span>

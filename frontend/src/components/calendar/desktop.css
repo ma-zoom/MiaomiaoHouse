@@ -1,0 +1,541 @@
+/* 桌面视图从工具栏下方取得可用高度，长内容由各自区域滚动。 */
+.calendar-page.desktop {
+  justify-content: center;
+}
+.calendar-page.desktop > :is(.tool, .cal-pane) {
+  width: min(100%, 1352px);
+  align-self: center;
+}
+.calendar-page.desktop .cal-pane {
+  container: calendar-body / size;
+  max-height: 842px;
+  overflow: clip;
+}
+.calendar-page.desktop .cal-pane > div {
+  height: 100%;
+  min-height: 0;
+}
+.calendar-page.desktop
+  :is(
+    .miniwrap,
+    .summary-content,
+    .week-task-section,
+    .schedule-allday,
+    .schedule-hours,
+    .event-day-plan .cal-tasks,
+    .day-info,
+    .month-board
+  ) {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline) transparent;
+}
+
+/* 一般高度下 4 列 3 行，窗口特别矮时仅月份列表滚动。 */
+.calendar-page.desktop .miniwrap {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(172px, 1fr));
+  padding: 8px 12px;
+  gap: 4px 8px;
+}
+.calendar-page.desktop .mini {
+  min-height: 0;
+  padding: 5px clamp(4px, 1cqw, 16px);
+}
+.calendar-page.desktop .minititle {
+  margin: 0 3px 2px;
+}
+.calendar-page.desktop .minititle b {
+  font-size: clamp(16px, 2.7cqh, 21px);
+}
+.calendar-page.desktop .miniD span {
+  width: clamp(17px, 3cqh, 26px);
+  height: clamp(17px, 3cqh, 26px);
+  font-size: clamp(12px, 2.1cqh, 14.5px);
+  line-height: 1;
+}
+.calendar-page.desktop .dow {
+  line-height: 1.1;
+}
+.calendar-page.desktop .yr .legend {
+  height: clamp(34px, 6cqh, 48px);
+}
+
+/* 月：约束宽屏月格，选中日的详情与操作不挤占日期区。 */
+.calendar-page.desktop .mo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(264px, 30cqw, 392px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: clamp(10px, 1.4cqw, 18px);
+}
+.calendar-page.phone .dateid small {
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.calendar-page.phone :is(.month-board, .summary-content) {
+  display: contents;
+}
+.calendar-page.desktop .monthgrid {
+  container: month / size;
+}
+.calendar-page.desktop .month-board {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding-inline: clamp(6px, 1.8cqw, 18px);
+}
+.calendar-page.desktop .month-overview {
+  display: none;
+  position: relative;
+  flex: none;
+  align-items: center;
+  padding-inline: 24px;
+  gap: 24px;
+  background: var(--tint);
+  isolation: isolate;
+  border-bottom: 1px solid var(--line);
+}
+.calendar-page.desktop .month-overview .landscape {
+  z-index: -1;
+  object-position: 60% 76%;
+  mask-image: linear-gradient(90deg, transparent 36%, #000 90%);
+}
+.calendar-page.desktop .month-overview span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.calendar-page.desktop .month-overview b {
+  font-size: 18px;
+  color: var(--ink);
+}
+.calendar-page.desktop .month-overview span:first-of-type svg {
+  color: var(--event);
+}
+.calendar-page.desktop .month-overview span:last-of-type:not(:first-of-type) svg {
+  color: var(--teal);
+}
+.calendar-page.desktop .weekdays {
+  height: clamp(34px, 6.4cqh, 50px);
+  flex: none;
+  font-size: 13px;
+}
+.calendar-page.desktop .grid42 {
+  flex: 1 0 300px;
+  min-height: 300px;
+  border-bottom: 1px solid var(--line);
+}
+.calendar-page.desktop .monthgrid .legend {
+  border: 0;
+  height: clamp(34px, 6.4cqh, 52px);
+  gap: clamp(12px, 3cqw, 24px);
+  font-size: 12px;
+}
+.calendar-page.desktop .dt {
+  container: month-cell / size;
+  padding: 2px clamp(3px, 0.6cqw, 7px);
+}
+.calendar-page.desktop .dt.picked {
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+}
+.calendar-page.desktop .dateid {
+  gap: 3px;
+  margin-right: 0;
+}
+.calendar-page.desktop .dt:has(.flag) .dateid {
+  margin-right: 17px;
+}
+.calendar-page.desktop .dateid strong {
+  height: 22px;
+  min-width: 22px;
+  font-size: 16px;
+}
+.calendar-page.desktop .dateid small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.calendar-page.desktop .adj .dateid strong {
+  font-size: 13px;
+}
+.calendar-page.desktop .dt .flag {
+  inset: 6px 5px auto auto;
+  width: 16px;
+  height: 16px;
+  font-size: 11px;
+}
+.calendar-page.desktop .lines {
+  gap: 2px;
+  margin-top: 2px;
+}
+.calendar-page.desktop .tag {
+  height: 16px;
+  line-height: 1.25;
+  padding-inline: 4px;
+  gap: 3px;
+  font-size: 12px;
+}
+.calendar-page.desktop .tag-time {
+  margin-right: 3px;
+  font-size: 11px;
+}
+.calendar-page.desktop .tag b {
+  display: none;
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+}
+.calendar-page.desktop .tag .point {
+  width: 4px;
+  height: 4px;
+}
+
+/* 日期与间距占 24px，标题每行 16px、行距 2px。只在最后一条可见标题旁标出剩余数。 */
+@container month-cell (height < 58px) {
+  .calendar-page.desktop .tag:nth-child(n + 2) {
+    display: none;
+  }
+  .calendar-page.desktop .tag:first-child b {
+    display: block;
+  }
+}
+@container month-cell (58px <= height < 76px) {
+  .calendar-page.desktop .tag:nth-child(3) {
+    display: none;
+  }
+  .calendar-page.desktop .tag:nth-child(2) b {
+    display: block;
+  }
+}
+@container month-cell (height >= 76px) {
+  .calendar-page.desktop .tag:nth-child(3) b {
+    display: block;
+  }
+}
+@container month-cell (height >= 88px) {
+  .calendar-page.desktop .dateid strong {
+    height: 26px;
+    min-width: 26px;
+  }
+  .calendar-page.desktop .tag {
+    height: 18px;
+  }
+}
+@container month-cell (width < 90px) {
+  .calendar-page.desktop .tag {
+    padding-inline: 3px;
+    gap: 2px;
+  }
+  .calendar-page.desktop .tag-time,
+  .calendar-page.desktop .tag .point {
+    display: none;
+  }
+  .calendar-page.desktop .dt .flag {
+    right: 3px;
+    width: 14px;
+    height: 14px;
+    font-size: 10px;
+  }
+}
+
+.calendar-page.desktop .summary .stamp.side {
+  height: clamp(82px, 16cqh, 130px);
+  overflow: hidden;
+}
+.calendar-page.desktop .summary .landscape {
+  mask-image: linear-gradient(90deg, transparent 15%, #000 85%);
+}
+.calendar-page.desktop .summary .datecopy {
+  height: 100%;
+  padding: 0 18px;
+  gap: 12px;
+}
+.calendar-page.desktop .summary .hero-num {
+  font-size: clamp(42px, 7.5cqh, 56px);
+}
+.calendar-page.desktop .summary .policy {
+  margin: 0 18px;
+  height: 44px;
+}
+.calendar-page .ag-finished,
+.calendar-page .ag-finished :is(b,.truncate) {
+  text-decoration: line-through;
+}
+.calendar-page .ag-focused { outline: 2px solid var(--blue); outline-offset: -2px; }
+.calendar-page.desktop .summary-content {
+  flex: 1;
+}
+.calendar-page.desktop .summary .month-events {
+  margin-inline: 18px;
+  padding-block: 8px 12px;
+}
+.calendar-page.desktop .summary .schedule-row {
+  min-height: 36px;
+  padding-block: 6px;
+  margin-top: 4px;
+}
+.calendar-page.desktop .summary .cal-tasks {
+  padding: 10px 18px 0;
+}
+.calendar-page.desktop .summary .gotoday {
+  margin: 10px 18px 14px;
+  height: 38px;
+}
+@container calendar-body (min-height: 608px) {
+  .calendar-page.desktop .month-overview {
+    display: flex;
+    height: clamp(48px, calc(100cqh - 590px), 156px);
+  }
+  .calendar-page.desktop .summary .landscape {
+    display: none;
+  }
+  .calendar-page.desktop .summary .stamp.side {
+    height: clamp(76px, 12cqh, 98px);
+  }
+}
+@container calendar-body (min-height: 716px) and (min-width: 945px) {
+  .calendar-page.desktop .month-overview {
+    display: grid;
+    grid-template-columns: max-content max-content;
+    align-content: center;
+    gap: 6px 24px;
+    padding-left: 30px;
+  }
+  .calendar-page.desktop .month-overview strong {
+    grid-column: 1 / -1;
+    font-size: 20px;
+  }
+  .calendar-page.desktop .month-overview span {
+    font-size: 14px;
+  }
+}
+@container calendar-body (max-height: 460px) {
+  .calendar-page.desktop .summary .stamp.side {
+    height: 54px;
+  }
+  .calendar-page.desktop .summary .hero-num {
+    font-size: 30px;
+  }
+  .calendar-page.desktop .summary .gotoday {
+    margin-block: 4px;
+    height: 32px;
+  }
+}
+
+/* 周：日期列与时间轴统一宽度，待办在底部独立滚动。 */
+.calendar-page.desktop .with-events .weekdaytitle {
+  padding: 8px 0 6px;
+  gap: 2px;
+}
+.calendar-page.desktop .with-events .weekdaytitle strong {
+  width: 32px;
+  height: 32px;
+  font-size: 19px;
+}
+.calendar-page.desktop .with-events .weekdaytitle .flag {
+  top: 11px;
+}
+.calendar-page.desktop .with-events .workstatus {
+  height: 29px;
+  padding: 0 4px;
+}
+.calendar-page.desktop .weekpaper:not(:has(.flag)) .workstatus {
+  display: none;
+}
+/* 为每行预留相同的滚动条宽度，日期、全天事件和时间刻度对齐。 */
+.calendar-page.desktop .weekdesk :is(.weekpaper, .schedule-allday, .schedule-hours, .week-task-section) {
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+.calendar-page.desktop .weekpaper {
+  overflow: hidden;
+}
+.calendar-page.desktop .with-events .week-task-section {
+  padding: 6px 0;
+  flex: 0 1 auto;
+  max-height: min(28cqh, 238px);
+}
+.calendar-page.desktop .week-task-section .weekcolumns {
+  margin-top: 0;
+}
+.calendar-page.desktop .week-task-section .agroup {
+  padding: 0 7px;
+}
+.calendar-page.desktop .week-task-section .ct-link {
+  width: 100%;
+}
+.calendar-page.desktop .week-task-section .timeblock {
+  margin-bottom: 4px;
+  padding: 4px 7px;
+}
+.calendar-page.desktop .week-task-section .timeblock > b {
+  margin-top: 1px;
+  font-size: 13px;
+}
+.calendar-page.desktop .week-task-section .timeblock > span {
+  flex-wrap: wrap;
+}
+.calendar-page.desktop .weekdesk .bottom {
+  height: 40px;
+}
+.calendar-page.desktop .schedule-axis {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.calendar-page.desktop .schedule-hours {
+  flex: 1 1 0;
+  height: auto;
+}
+.calendar-page.desktop .schedule-allday {
+  flex: none;
+  max-height: min(18cqh, 120px);
+}
+.calendar-page.desktop .schedule-allday > div {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.calendar-page.desktop .weekly .schedule-heading {
+  padding-block: 0;
+  margin-bottom: 0;
+}
+.calendar-page.desktop .schedule-heading strong {
+  font-size: 16px;
+}
+
+/* 日：左侧日期、班休与待办，右侧时间轴占满可用高度。 */
+.calendar-page.desktop .daypage.with-events {
+  display: grid;
+  grid-template-columns: clamp(294px, 33cqw, 430px) minmax(0, 1fr);
+  grid-template-rows: clamp(82px, 19cqh, 180px) auto minmax(0, 1fr);
+}
+.calendar-page.desktop .daypage :is(.daybody, .event-day-plan) {
+  display: contents;
+}
+.calendar-page.desktop .daypage.with-events .banner {
+  height: auto;
+  padding-left: 22px;
+  overflow: hidden;
+}
+.calendar-page.desktop .daypage .banner .landscape {
+  mask-image: linear-gradient(90deg, transparent, #000 98%);
+}
+.calendar-page.desktop .daypage .print {
+  transform: none;
+  gap: 16px;
+}
+.calendar-page.desktop .daypage .print strong {
+  font-size: clamp(46px, 8cqh, 76px);
+  letter-spacing: -2px;
+}
+.calendar-page.desktop .daypage .print b {
+  font-size: 18px;
+}
+.calendar-page.desktop .daypage .print p {
+  margin-top: 6px;
+  font-size: 14px;
+}
+.calendar-page.desktop .day-info {
+  padding: 16px 20px 0;
+  max-height: 37cqh;
+  border: 0;
+}
+.calendar-page.desktop .day-info .minor {
+  font-size: 15px;
+}
+.calendar-page.desktop .day-info .strip {
+  padding: 10px 0;
+  margin: 0 -5px;
+}
+.calendar-page.desktop .day-info .strip > button {
+  height: 64px;
+  gap: 6px;
+}
+.calendar-page.desktop .day-info .rule {
+  padding: 10px 0 0;
+}
+.calendar-page.desktop .day-info .rule .policy {
+  height: 44px;
+  margin: 0;
+}
+.calendar-page.desktop .event-day-plan .cal-tasks {
+  margin: 0;
+  padding: 0 20px 12px;
+  scroll-padding-top: 56px;
+  grid-row: 3;
+}
+.calendar-page.desktop .event-day-plan .ct-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  padding: 10px 0;
+}
+.calendar-page.desktop .event-day-plan .schedule-axis {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  padding: 10px 18px 0;
+  border-left: 1px solid var(--line);
+}
+@container calendar-body (max-height: 590px) {
+  .calendar-page.desktop .day-info {
+    padding-top: 0;
+  }
+  .calendar-page.desktop .day-info .minor {
+    display: none;
+  }
+  .calendar-page.desktop .day-info .rule {
+    padding-top: 0;
+  }
+  .calendar-page.desktop .weekdesk .weekdaytitle {
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+    padding: 3px 0;
+  }
+  .calendar-page.desktop .weekdesk .weekdaytitle small,
+  .calendar-page.desktop .weekdesk .workstatus,
+  .calendar-page.desktop .weekdesk .bottom {
+    display: none;
+  }
+  .calendar-page.desktop .weekdesk .weekdaytitle .flag {
+    position: static;
+  }
+  .calendar-page.desktop .with-events .week-task-section {
+    padding: 4px 0;
+  }
+}
+@container calendar-body (max-width: 860px) {
+  .calendar-page.desktop .summary .datecopy {
+    gap: 8px;
+  }
+  .calendar-page.desktop .week-task-section .agroup {
+    padding-inline: 3px;
+  }
+  .calendar-page.desktop .event-day-plan .schedule-axis {
+    padding-inline: 10px;
+  }
+  .calendar-page.desktop .legend {
+    gap: 12px;
+  }
+}
+@container (max-width: 820px) {
+  .calendar-page.desktop .tool {
+    padding-inline: 9px;
+    gap: 6px;
+  }
+  .calendar-page.desktop .segments button {
+    width: 38px;
+  }
+  .calendar-page.desktop .range {
+    font-size: 16px;
+  }
+}

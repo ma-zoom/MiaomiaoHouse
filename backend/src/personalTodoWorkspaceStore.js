@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { validDay } from "../../shared/calendarEvents.mjs";
 import { ensureTodoQuadrantNullable, normalizeTodoInput } from "./personalTodoStore.js";
 
 const MAMA_USERNAME = "MAMA";
@@ -24,6 +26,30 @@ function conflictError() {
   error.code = "TODO_REVISION_CONFLICT";
   error.status = 409;
   return error;
+}
+
+function createKey(actorId, requestId) {
+  if (requestId === undefined) return null;
+  if (typeof requestId !== "string" || !/^[a-f0-9-]{32,36}$/i.test(requestId)) throw new Error("Invalid request id");
+  return createHash("sha256").update(actorId + "/" + requestId).digest("hex");
+}
+
+function replayCreate(current, data) {
+  if (!current || current.todo_date !== data.todo_date || current.content !== data.content
+      || current.quadrant !== data.quadrant || current.remind_at !== data.remind_at) {
+    throw Object.assign(new Error("上次新建可能已保存，请刷新并核对待办。"), { status: 409 });
+  }
+  return current;
+}
+
+function workspaceInput(todo, current) {
+  const data = normalizeTodoInput(todo, current);
+  if (!validDay(data.todo_date)) throw new Error("Invalid todo date");
+  if (current && todo.expectedWorkspaceId != null && data.todo_date !== current.todo_date
+      && current.remind_at && !Object.hasOwn(todo, "remind_at")) {
+    throw new Error("Invalid reminder choice");
+  }
+  return data;
 }
 
 function expectedRevision(value) {
@@ -137,6 +163,7 @@ export class MySqlPersonalTodoWorkspaceStore {
 
     const columns = [
       ["workspace_id", "BIGINT UNSIGNED NULL AFTER id"],
+      ["create_key", "CHAR(64) CHARACTER SET ascii NULL UNIQUE"],
       ["created_by_user_id", "BIGINT UNSIGNED NULL AFTER user_id"],
       ["updated_by_user_id", "BIGINT UNSIGNED NULL AFTER created_by_user_id"],
       ["remind_at", "DATETIME(3) NULL AFTER sort_order"],
@@ -265,8 +292,9 @@ export class MySqlPersonalTodoWorkspaceStore {
     return rows.map((row) => Number(row.user_id));
   }
 
-  async countIncompletePersonalTodos(userId) {
+  async countIncompletePersonalTodos(userId, agendaStore = null) {
     const workspace = await this.ensureWorkspace(userId, "personal", "个人待办");
+    if (agendaStore) return agendaStore.personalToShared(userId, workspace.id);
     const [rows] = await this.pool.query(
       `SELECT COUNT(*) AS count FROM personal_todos
         WHERE workspace_id = :workspaceId AND is_deleted = 0 AND completed = 0`,
@@ -299,7 +327,9 @@ export class MySqlPersonalTodoWorkspaceStore {
         );
       }
       let migratedCount = 0;
-      if (enabled && options.migrateIncomplete === true) {
+      if (enabled && options.migrateIncomplete === true && options.agendaStore) {
+        migratedCount = await options.agendaStore.personalToShared(targetUserId, personal.id, shared, connection);
+      } else if (enabled && options.migrateIncomplete === true) {
         const [result] = await connection.query(
           `UPDATE personal_todos
               SET workspace_id = :sharedId, user_id = :mamaUserId,
@@ -364,19 +394,25 @@ export class MySqlPersonalTodoWorkspaceStore {
     return rows.map(toTodo);
   }
 
+  async get(workspaceId, id) {
+    await this.ensureSchema();
+    return this.findById(this.pool, workspaceId, id);
+  }
+
   async create(workspace, actorUserId, todo) {
     await this.ensureSchema();
-    const data = normalizeTodoInput(todo);
+    const key = createKey(actorUserId, todo.requestId);
+    const data = workspaceInput(todo);
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
       const [result] = await connection.query(
         `INSERT INTO personal_todos
            (workspace_id, user_id, created_by_user_id, updated_by_user_id, todo_date, quadrant,
-            content, completed, overflow_mode, sort_order, remind_at, reminder_state, revision)
+            content, completed, overflow_mode, sort_order, remind_at, reminder_state, revision, create_key)
          VALUES (:workspaceId, :ownerUserId, :actorUserId, :actorUserId, :todo_date, :quadrant,
-                 :content, :completed, :overflow_mode, :sortOrder, :remind_at, :reminder_state, 1)`,
-        { workspaceId: workspace.id, ownerUserId: workspace.ownerUserId, actorUserId, ...data,
+                 :content, :completed, :overflow_mode, :sortOrder, :remind_at, :reminder_state, 1, :key)`,
+        { key, workspaceId: workspace.id, ownerUserId: workspace.ownerUserId, actorUserId, ...data,
           sortOrder: Number(todo.sort_order ?? todo.sortOrder ?? 0) }
       );
       const created = await this.findById(connection, workspace.id, result.insertId);
@@ -385,6 +421,13 @@ export class MySqlPersonalTodoWorkspaceStore {
       return created;
     } catch (error) {
       await connection.rollback();
+      if (key && error.code === "ER_DUP_ENTRY") {
+        const [rows] = await connection.query(
+          `SELECT ${TODO_COLUMNS} FROM personal_todos WHERE create_key = :key AND workspace_id = :workspaceId AND is_deleted = 0`,
+          { key, workspaceId: workspace.id }
+        );
+        return replayCreate(rows.length ? toTodo(rows[0]) : null, data);
+      }
       throw error;
     } finally {
       connection.release();
@@ -400,7 +443,7 @@ export class MySqlPersonalTodoWorkspaceStore {
       if (!current) { await connection.rollback(); return null; }
       const wantedRevision = expectedRevision(todo.revision);
       if (wantedRevision !== null && wantedRevision !== current.revision) throw conflictError();
-      const data = normalizeTodoInput(todo, current);
+      const data = workspaceInput(todo, current);
       const [result] = await connection.query(
         `UPDATE personal_todos SET todo_date = :todo_date, quadrant = :quadrant, content = :content,
                 completed = :completed, overflow_mode = :overflow_mode, sort_order = :sortOrder,
@@ -598,8 +641,9 @@ export class MemoryPersonalTodoWorkspaceStore {
     ).map((member) => member.userId);
   }
 
-  async countIncompletePersonalTodos(userId) {
+  async countIncompletePersonalTodos(userId, agendaStore = null) {
     const workspace = this.ensureWorkspace(userId, "personal", "个人待办");
+    if (agendaStore) return agendaStore.personalToShared(userId, workspace.id);
     return [...this.todos.values()].filter((todo) =>
       todo.workspace_id === workspace.id && !todo.is_deleted && !todo.completed
     ).length;
@@ -609,11 +653,10 @@ export class MemoryPersonalTodoWorkspaceStore {
     const shared = this.ensureWorkspace(mamaUserId, "shared", "MAMA 共同待办");
     const personal = this.ensureWorkspace(targetUserId, "personal", "个人待办");
     const enabled = options.enabled === true;
-    this.members.set(this.membershipKey(shared.id, targetUserId), {
-      workspaceId: shared.id, userId: Number(targetUserId), role: "editor", active: enabled
-    });
     let migratedCount = 0;
-    if (enabled && options.migrateIncomplete === true) {
+    if (enabled && options.migrateIncomplete === true && options.agendaStore) {
+      migratedCount = await options.agendaStore.personalToShared(targetUserId, personal.id, shared);
+    } else if (enabled && options.migrateIncomplete === true) {
       for (const todo of this.todos.values()) {
         if (todo.workspace_id === personal.id && !todo.is_deleted && !todo.completed) {
           todo.workspace_id = shared.id;
@@ -624,6 +667,9 @@ export class MemoryPersonalTodoWorkspaceStore {
         }
       }
     }
+    this.members.set(this.membershipKey(shared.id, targetUserId), {
+      workspaceId: shared.id, userId: Number(targetUserId), role: "editor", active: enabled
+    });
     this.activityLogs.push({
       workspaceId: shared.id,
       todoId: null,
@@ -643,11 +689,21 @@ export class MemoryPersonalTodoWorkspaceStore {
     ).sort((a, b) => a.todo_date.localeCompare(b.todo_date) || a.id - b.id).map(toTodo);
   }
 
+  async get(workspaceId, id) {
+    const row = this.todos.get(Number(id));
+    return row && !row.is_deleted && row.workspace_id === Number(workspaceId) ? toTodo(row) : null;
+  }
+
   async create(workspace, actorUserId, todo) {
+    const key = createKey(actorUserId, todo.requestId);
+    const data = workspaceInput(todo);
+    const prior = key && [...this.todos.values()].find(row => row.create_key === key);
+    if (prior) return replayCreate(await this.get(workspace.id, prior.id), data);
     const record = {
+      create_key: key,
       id: this.nextId++, workspace_id: Number(workspace.id), user_id: Number(workspace.ownerUserId),
       created_by_user_id: Number(actorUserId), updated_by_user_id: Number(actorUserId),
-      ...normalizeTodoInput(todo), carryover_since: null,
+      ...data, carryover_since: null,
       sort_order: Number(todo.sort_order ?? todo.sortOrder ?? 0), revision: 1, is_deleted: false,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString()
     };
@@ -661,7 +717,7 @@ export class MemoryPersonalTodoWorkspaceStore {
     if (!record || record.workspace_id !== Number(workspaceId) || record.is_deleted) return null;
     const wantedRevision = expectedRevision(todo.revision);
     if (wantedRevision !== null && wantedRevision !== record.revision) throw conflictError();
-    Object.assign(record, normalizeTodoInput(todo, toTodo(record)));
+    Object.assign(record, workspaceInput(todo, toTodo(record)));
     record.sort_order = Number(todo.sort_order ?? todo.sortOrder ?? record.sort_order);
     record.updated_by_user_id = Number(actorUserId);
     record.revision += 1;

@@ -1,6 +1,12 @@
 import { MemoryWorkReportStore, MySqlWorkReportStore } from "./workReportStore.js";
 import { createWorkReportService } from "./workReportService.js";
 import { createWorkReportRouter } from "./workReportRoutes.js";
+import { MemoryCalendarStore, MySqlCalendarStore } from "./calendarEventStore.js";
+import { createCalendarEventRouter, startCalendarScheduler } from "./calendarEventRoutes.js";
+import { agendaViewer, createAgendaRouter } from "./agendaRoutes.js";
+import { createAgendaCompatibility } from "./agendaCompatibility.js";
+import { createAgendaInbox } from "./agendaInbox.js";
+import { startAgendaScheduler } from "./agendaReminders.js";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
@@ -614,13 +620,26 @@ export function createApp(options = {}) {
   const webPushService = options.webPushService
     ?? createWebPushService(process.env.NODE_ENV === "test" ? { env: {} } : {});
   const webPushStore = options.webPushStore ?? new MySqlWebPushStore(getPool());
+  // 只有明确切换到统一调度后才停止旧调度，普通部署沿用原行为。
+  const unified = options.agendaReminders === true;
+  if (unified && !options.agendaStore) throw new Error("统一提醒需要提供统一事项存储");
+  const agendaServices = unified ? {
+    store: options.agendaStore, notificationStore, todoStore: personalTodoStore,
+    pushStore: webPushService.enabled ? webPushStore : null,
+    viewerFor: async id => {
+      const user = await userStore.findById(Number(id));
+      return user?.status === "active" ? agendaViewer(user, roleService, personalTodoStore) : null;
+    }
+  } : null;
+  const agendaInbox = unified ? createAgendaInbox(agendaServices) : null;
   const webPushWorker = startWebPushWorker({
-    store: webPushStore, service: webPushService,
+    store: webPushStore, service: webPushService, agendaInbox,
     enabled: options.enableReminderScheduler !== false && process.env.NODE_ENV !== "test"
   });
   // 待办提醒调度器：测试环境默认关闭，可用 options 显式控制。
-  const reminderScheduler =
-    options.reminderScheduler
+  const reminderScheduler = unified ? startAgendaScheduler(agendaServices, {
+    enabled: options.enableReminderScheduler !== false && process.env.NODE_ENV !== "test"
+  }) : options.reminderScheduler
     ?? startTodoReminderScheduler({
       todoStore: personalTodoStore,
       notificationStore,
@@ -645,7 +664,7 @@ export function createApp(options = {}) {
     canAccessMenu: (user) => roleService.userCanAccessMenu(user, "pixel-pet")
   });
   const adminUserDataStore =
-    options.adminUserDataStore ?? new MySqlAdminUserDataStore(getPool());
+    options.adminUserDataStore ?? new MySqlAdminUserDataStore(getPool(), unified ? options.agendaStore : null);
   const foodRecipeStore =
     options.foodRecipeStore ?? new MySqlFoodRecipeStore(getPool());
   const stockWatchlistStore =
@@ -713,8 +732,15 @@ export function createApp(options = {}) {
     }
     return next();
   };
-  const resolvePersonalTodoWorkspace = (req) =>
-    personalTodoStore.getActiveWorkspaceForUser(req.auth.session.user);
+  const resolvePersonalTodoWorkspace = async (req) => {
+    const active = await personalTodoStore.getActiveWorkspaceForUser(req.auth.session.user);
+    // 客户端只能核对打开表单时的工作区，不能凭参数选择工作区。
+    const expected = req.body?.expectedWorkspaceId ?? req.query.expectedWorkspaceId;
+    if (expected !== undefined && String(active.id) !== String(expected)) {
+      throw Object.assign(new Error("待办工作区已变化，请刷新后重新确认。"), { status: 409, code: "TODO_WORKSPACE_CHANGED" });
+    }
+    return active;
+  };
   const getPublicWorkspaceContext = async (req) => {
     const workspace = await resolvePersonalTodoWorkspace(req);
     const rawMembers = await personalTodoStore.getWorkspaceMembers(workspace.id);
@@ -791,6 +817,16 @@ export function createApp(options = {}) {
   const app = express();
   // 挂载提醒调度器句柄，便于测试手动触发与优雅停机。
   app.locals.reminderScheduler = reminderScheduler;
+  const calendarStore = options.calendarStore ?? (process.env.NODE_ENV === "test"
+    ? new MemoryCalendarStore() : new MySqlCalendarStore(getPool()));
+  app.locals.calendarScheduler = unified ? { tick: async () => {}, stop() {} } : startCalendarScheduler({
+    store: calendarStore, notificationStore,
+    enabled: process.env.NODE_ENV !== "test" && options.enableReminderScheduler !== false,
+    canNotify: async (id) => {
+      const user = await userStore.findById(id);
+      return user?.status === "active" && await roleService.userCanAccessMenu(user, "calendar");
+    }
+  });
   app.locals.webPushWorker = webPushWorker;
 
   app.set("trust proxy", CONFIG.trustProxy || "loopback");
@@ -933,7 +969,7 @@ export function createApp(options = {}) {
       });
       return res.json({
         ...session,
-        user: { ...await userService.getPublicUser(authResult.user), launchPreferences: await launchPreferencesStore.get(authResult.user.id) }
+        user: { ...await userService.getPublicUser(authResult.user), ...(unified ? { unifiedAgenda: true } : {}), launchPreferences: await launchPreferencesStore.get(authResult.user.id) }
       });
     } catch (error) {
       return next(error);
@@ -945,6 +981,7 @@ export function createApp(options = {}) {
     try {
       const user = await userService.getPublicUser(req.auth.session.user);
       user.launchPreferences = await launchPreferencesStore.get(req.auth.session.user.id);
+      if (unified) user.unifiedAgenda = true;
       return res.json({
         authenticated: true,
         user,
@@ -2451,7 +2488,7 @@ export function createApp(options = {}) {
     }
   });
 
-  app.get("/api/holiday-overrides", requireAuth, requireAnyMenuAccess("home", "accounting"), async (_req, res, next) => {
+  app.get("/api/holiday-overrides", requireAuth, requireAnyMenuAccess("home", "accounting", "calendar"), async (_req, res, next) => {
     try {
       const items = await holidayOverrideStore.list();
       res.set("Cache-Control", "no-store");
@@ -2461,11 +2498,11 @@ export function createApp(options = {}) {
     }
   });
 
-  app.put("/api/holiday-overrides/:date", requireAuth, requireMenuAccess("home"), async (req, res, next) => {
+  app.put("/api/holiday-overrides/:date", requireAuth, requireAnyMenuAccess("home", "calendar"), async (req, res, next) => {
     try {
       const hasPermission = await roleService.userCanAccessMenu(req.auth.session.user, "holiday-override-edit");
       if (!hasPermission) {
-        return res.status(403).json({ message: "权限不足，缺少主页假期设置操作权限。" });
+        return res.status(403).json({ message: "权限不足，缺少假期设置操作权限。" });
       }
 
       const date = String(req.params.date || "").trim();
@@ -2492,11 +2529,11 @@ export function createApp(options = {}) {
     }
   });
 
-  app.delete("/api/holiday-overrides/:date", requireAuth, requireMenuAccess("home"), async (req, res, next) => {
+  app.delete("/api/holiday-overrides/:date", requireAuth, requireAnyMenuAccess("home", "calendar"), async (req, res, next) => {
     try {
       const hasPermission = await roleService.userCanAccessMenu(req.auth.session.user, "holiday-override-edit");
       if (!hasPermission) {
-        return res.status(403).json({ message: "权限不足，缺少主页假期设置操作权限。" });
+        return res.status(403).json({ message: "权限不足，缺少假期设置操作权限。" });
       }
 
       const date = String(req.params.date || "").trim();
@@ -2718,6 +2755,18 @@ export function createApp(options = {}) {
   app.use("/api/doc-schedule/work-reports", requireAuth, requireMenuAccess("doc-schedule"), createWorkReportRouter({
     service: workReportService, canUseAi: user => roleService.userCanAccessMenu(user, "ai-chat")
   }));
+  // 迁移与提醒切换完成前，仅在显式传入统一事项存储的环境开放新接口。
+  if (options.agendaStore) {
+    app.use("/api/agenda", requireAuth, requireAnyMenuAccess("calendar", "personal-todo"),
+      createAgendaRouter({ store: options.agendaStore, roleService, personalTodoStore, reminders: agendaInbox }));
+  }
+  if (unified) {
+    const bridge = { store: options.agendaStore, roleService, personalTodoStore, enrich: enrichPersonalTodoActors };
+    app.use("/api/calendar/events", requireAuth, requireMenuAccess("calendar"), createAgendaCompatibility(bridge, true));
+    app.use("/api/personal-todos", requireAuth, requireMenuAccess("personal-todo"), createAgendaCompatibility(bridge, false));
+  } else {
+    app.use("/api/calendar/events", requireAuth, requireMenuAccess("calendar"), createCalendarEventRouter(calendarStore));
+  }
   app.use("/api/doc-schedule/calendar", requireAuth, requireMenuAccess("doc-schedule"), createDocScheduleCalendarRouter(docScheduleStore));
 
   app.get("/api/doc-schedule/blocks", requireAuth, requireMenuAccess("doc-schedule"), async (req, res, next) => {
@@ -3089,7 +3138,7 @@ export function createApp(options = {}) {
             status: user.status,
             hasTodoAccess: await roleService.userCanAccessMenu(user, "personal-todo"),
             shared: sharedSet.has(Number(user.id)),
-            incompletePersonalTodoCount: await personalTodoStore.countIncompletePersonalTodos(user.id)
+            incompletePersonalTodoCount: await personalTodoStore.countIncompletePersonalTodos(user.id, agendaServices?.store)
           }))
       );
       return res.json({ items: candidates });
@@ -3121,7 +3170,7 @@ export function createApp(options = {}) {
       const result = await personalTodoStore.setSharedMember(
         Number(req.auth.session.user.id),
         targetUserId,
-        { enabled, migrateIncomplete: req.body?.migrateIncomplete === true }
+        { enabled, migrateIncomplete: req.body?.migrateIncomplete === true, agendaStore: agendaServices?.store }
       );
       return res.json({
         item: {
@@ -3151,6 +3200,20 @@ export function createApp(options = {}) {
       const workspace = await resolvePersonalTodoWorkspace(req);
       const items = await personalTodoStore.list(workspace.id, startDate, endDate);
       return res.json({ items: await enrichPersonalTodoActors(items), workspaceId: workspace.id });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/personal-todos/:id", requireAuth, requireMenuAccess("personal-todo"), async (req, res, next) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "待办编号不正确。" });
+      const workspace = await resolvePersonalTodoWorkspace(req);
+      const item = await personalTodoStore.get(workspace.id, id);
+      if (!item) return res.status(404).json({ message: "待办已删除或不可访问。" });
+      const [enriched] = await enrichPersonalTodoActors([item]);
+      return res.set("Cache-Control", "no-store").json({ item: enriched });
     } catch (error) {
       return next(error);
     }
@@ -3247,9 +3310,10 @@ export function createApp(options = {}) {
     try {
       const limit = Number(req.query.limit) || 50;
       const userId = req.auth.session.user.id;
+      const links = await agendaInbox?.links(userId);
       const [items, unreadCount] = await Promise.all([
-        notificationStore.listRecent(userId, limit),
-        notificationStore.countUnread(userId)
+        notificationStore.listRecent(userId, limit, links),
+        notificationStore.countUnread(userId, links)
       ]);
       return res.json({ items, unreadCount, serverTime: new Date().toISOString() });
     } catch (error) {
@@ -3263,11 +3327,13 @@ export function createApp(options = {}) {
       if (!Number.isInteger(id) || id <= 0) {
         return res.status(400).json({ message: "通知编号不正确。" });
       }
-      const marked = await notificationStore.markRead(req.auth.session.user.id, id, { todoStore: personalTodoStore, userStore });
+      const links = await agendaInbox?.links(req.auth.session.user.id);
+      const marked = await notificationStore.markRead(req.auth.session.user.id, id, unified ? { links } : { todoStore: personalTodoStore, userStore });
       if (!marked) {
         return res.status(404).json({ message: "通知不存在。" });
       }
-      const unreadCount = await notificationStore.countUnread(req.auth.session.user.id);
+      await agendaInbox?.markPeers(req.auth.session.user.id, id, links);
+      const unreadCount = await notificationStore.countUnread(req.auth.session.user.id, await agendaInbox?.links(req.auth.session.user.id));
       return res.json({ success: true, unreadCount });
     } catch (error) {
       return next(error);
@@ -3283,7 +3349,7 @@ export function createApp(options = {}) {
       }
       const userId = req.auth.session.user.id;
       const deletedCount = await notificationStore.clearThrough(userId, throughId);
-      const unreadCount = await notificationStore.countUnread(userId);
+      const unreadCount = await notificationStore.countUnread(userId, await agendaInbox?.links(userId));
       return res.json({ success: true, deletedCount, unreadCount, throughId });
     } catch (error) {
       return next(error);
@@ -3292,8 +3358,10 @@ export function createApp(options = {}) {
 
   app.put("/api/notifications/read-all", requireAuth, async (req, res, next) => {
     try {
-      const markedCount = await notificationStore.markAllRead(req.auth.session.user.id, { todoStore: personalTodoStore, userStore });
-      const unreadCount = await notificationStore.countUnread(req.auth.session.user.id);
+      const links = await agendaInbox?.links(req.auth.session.user.id);
+      const markedCount = await notificationStore.markAllRead(req.auth.session.user.id, unified ? { links } : { todoStore: personalTodoStore, userStore });
+      await agendaInbox?.markPeers(req.auth.session.user.id, null, links);
+      const unreadCount = await notificationStore.countUnread(req.auth.session.user.id, await agendaInbox?.links(req.auth.session.user.id));
       return res.json({ success: true, markedCount, unreadCount });
     } catch (error) {
       return next(error);
@@ -3686,6 +3754,7 @@ export function createApp(options = {}) {
     const status = error.status || 500;
     return res.status(status).json({
       message: status < 500 ? error.message : "服务端处理失败。",
+      ...(error.code === "TODO_WORKSPACE_CHANGED" ? { code: error.code } : {}),
       detail: process.env.NODE_ENV === "production" && !error.status ? undefined : error.message
     });
   });

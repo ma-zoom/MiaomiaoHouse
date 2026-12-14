@@ -319,6 +319,9 @@ html.dark .todo-mobile-more-menu {
   min-height: 0;
   margin-left: 16px;
   gap: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .todo-page.todo-modern .todo-desktop-calendar {
@@ -338,7 +341,7 @@ html.dark .todo-mobile-more-menu {
   flex: 1 1 auto;
   flex-direction: column;
   gap: 12px;
-  min-height: 0;
+  min-height: min-content;
 }
 
 .todo-page.todo-modern .todo-side-card {
@@ -1626,6 +1629,44 @@ html.dark .todo-page.todo-modern .task-carryover {
     width: auto !important;
     min-width: 72px;
     min-height: 36px;
+  }
+}
+
+/* 笔记本优先展示当月、概览和第一条提醒；更多内容只滚动左栏。 */
+@media (min-width: 821px) and (max-height: 800px) {
+  .todo-page.todo-modern :is(.todo-desktop-side, .todo-side-insight) {
+    gap: 8px;
+  }
+
+  .todo-page.todo-modern .todo-desktop-calendar {
+    padding-block: 10px !important;
+  }
+
+  .todo-page.todo-modern .todo-calendar-month-nav,
+  .todo-page.todo-modern .todo-calendar-tools {
+    margin-bottom: 6px;
+  }
+
+  .todo-page.todo-modern .todo-desktop-calendar button.calendar-day {
+    height: 36px;
+    min-height: 36px;
+  }
+
+  .todo-page.todo-modern .calendar-holiday-legend {
+    padding-top: 6px;
+    margin-top: 6px;
+  }
+
+  .todo-page.todo-modern .todo-side-card {
+    padding-block: 9px;
+  }
+
+  .todo-page.todo-modern .todo-side-card-head {
+    margin-bottom: 6px;
+  }
+
+  .todo-page.todo-modern .todo-side-progress {
+    margin-top: 6px;
   }
 }
 

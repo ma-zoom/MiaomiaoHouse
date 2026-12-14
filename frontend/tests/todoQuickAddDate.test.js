@@ -18,7 +18,8 @@ function setup(create) {
   const restoredFocus = [];
   const messages = [];
   const selectedDate = ref('2026-09-11');
-  const context = { ref, computed, nextTick, selectedDate, props: { sessionToken: 'test' }, todos: ref([]),
+  const context = { ref, computed, nextTick, selectedDate, recent: ref(false), loadedTodosWorkspaceId: 7,
+    handleLostWorkspace: () => false, pastReminder: value => !!value && value.slice(0, 16) < '2026-09-11 09:00', todoRequestId: () => "a".repeat(32), props: { sessionToken: 'test' }, todos: ref([]),
     workMode: ref('quadrant'), document: { activeElement: null }, quickAddReturnFocusElement: null,
     restoreFocus(element) { restoredFocus.push(element); },
     showCollaborationMessage(message, type) { messages.push({ message, type }); }, dismissAppToast() {},
@@ -86,6 +87,21 @@ test('cleared date blocks Enter save without losing input', async () => {
   assert.equal(s.calls.length, 0);
   assert.deepEqual(s.messages, [{ message: '请选择待办日期。', type: 'error' }]);
   assert.equal(s.api.quickAdd.value.content, '看牙');
+});
+
+test('过去的提醒不发起写入，清除后可以用同一新建请求保存', async () => {
+  const s = setup();
+  await s.api.openQuickAdd();
+  Object.assign(s.api.quickAdd.value, { content: '对账', remindTime: '08:59' });
+  await s.api.saveQuickTodo();
+  assert.equal(s.calls.length, 0);
+  assert.match(s.messages[0].message, /已过/);
+  assert.equal(s.api.quickAdd.value.visible, true);
+  s.api.quickAdd.value.remindTime = '';
+  await s.api.saveQuickTodo();
+  assert.equal(s.calls[0].expectedWorkspaceId, 7);
+  assert.equal(s.calls[0].requestId, 'a'.repeat(32));
+  assert.equal(s.calls[0].remind_at, null);
 });
 
 test('reminder lower bound follows draft date rather than page date', async () => {

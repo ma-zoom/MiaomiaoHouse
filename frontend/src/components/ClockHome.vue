@@ -2,13 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   CalendarDays,
-  CalendarCheck2,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  PartyPopper,
   Pencil,
   RotateCcw,
   Settings2,
@@ -40,26 +38,21 @@ import {
   Terminal,
   Moon,
   Notebook,
-  ListChecks,
   Newspaper
 } from "@lucide/vue";
-import {
-  getChinaStatutoryHoliday,
-  getStatutoryHolidayExtended,
-  getYearStatutoryHolidays,
-  getChineseLunarInfo
-} from "../utils/chinaHolidays.js";
+import { annualRule, calendarDayLabels, monthHolidays, policyName } from "../utils/calendarHolidays.js";
+import { calendarMonthDays, dayOffset, shanghaiToday, shiftCalendarMonth as shiftedMonth } from "../utils/calendarDates.js";
+import { monthPreviews } from "../utils/agendaItems.js";
+import { useCalendarData } from "./calendar/useCalendarData.js";
 import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
 import { DEFAULT_WORK_SCHEDULE, WORK_SALARY_MODES, cloneWorkSchedule, validateWorkSchedule, normalizeWorkSchedule } from "../../../shared/workPreferences.mjs";
+import { todoRequestId } from "../utils/todoBridge.js";
 import { showAppToast } from "../utils/appToast.js";
 import { useMobileVisualViewport } from "../utils/useMobileVisualViewport.js";
 import { calculateWorkEarnings, formatWorkMoney, formatWorkedDuration } from "../utils/workEarnings.js";
 import { calculateWorkProgressSegments } from "../utils/workProgress.js";
 import { useCalendarFisheye } from "../utils/useCalendarFisheye.js";
 import {
-  deleteHolidayOverride,
-  getHolidayOverrides,
-  saveHolidayOverride,
   getWeatherForecast,
   updateCurrentUserTimeEvents,
   getCurrentUserWorkPreferences,
@@ -71,6 +64,7 @@ import {
   deleteDesktopApp,
   createAccountingTransaction,
   getAccountingBootstrap,
+  getPersonalTodoWorkspace,
   createPersonalTodo
 } from "../api/client.js";
 
@@ -96,10 +90,11 @@ const props = defineProps({
     type: [Number, Object],
     default: 10
   },
-  canManageHolidays: {
-    type: Boolean,
-    default: false
-  },
+  canOpenCalendar: Boolean,
+  canOpenTodos: Boolean,
+  canReadOverrides: { type: Boolean, default: true },
+  canReadTodos: Boolean,
+  unifiedAgenda: Boolean,
   currentUser: {
     type: Object,
     default: null
@@ -152,17 +147,24 @@ watch(
 );
 
 const currentTime = ref(new Date());
-const displayedMonth = ref(startOfMonth(new Date()));
-const isHolidaySettingsOpen = ref(false);
-const activeHolidayTab = ref("statutory"); // "statutory" | "overrides"
+const calendarToday = computed(() => shanghaiToday(currentTime.value));
+const displayedMonth = ref(new Date(calendarToday.value + "T12:00:00"));
+const monthKey = computed(() => formatDateKey(displayedMonth.value).slice(0, 7));
+const grid = computed(() => calendarMonthDays(monthKey.value));
+const calendarRange = computed(() => {
+  const days = grid.value.map((cell) => cell.date).filter(Boolean);
+  return days[0] + "/" + days.at(-1);
+});
+const { sources, groups, tasks, refresh: refreshCalendar, refreshEvents } = useCalendarData(
+  props, calendarToday, calendarRange
+);
+const { lunar, rules, refreshTodos } = sources;
 const targetedCalendarDate = ref("");
 let targetedTimer = 0;
-const holidayOverrides = ref([]);
-const holidayForm = ref(createHolidayForm());
-const holidayConfigLoading = ref(true);
-const holidayConfigSaving = ref(false);
-const holidayConfigError = ref("");
-const editingHolidayDate = ref("");
+function resumeCalendar(event) {
+  if (event.type === "pageshow" && !event.persisted) return;
+  if (document.visibilityState === "visible") refreshCalendar();
+}
 const desktopApps = ref([]);
 const desktopAppsLoading = ref(true);
 const desktopAppsError = ref("");
@@ -288,59 +290,8 @@ const monthTitle = computed(() => {
   }).format(displayedMonth.value);
 });
 
-const currentYearStatutoryHolidays = computed(() => {
-  return getYearStatutoryHolidays(displayedMonth.value.getFullYear());
-});
-
-const monthHolidaysSummary = computed(() => {
-  const currentMonthNum = displayedMonth.value.getMonth() + 1;
-  const currentYearNum = displayedMonth.value.getFullYear();
-  const pad = (n) => String(n).padStart(2, "0");
-  const monthPrefix = `${currentYearNum}-${pad(currentMonthNum)}`;
-
-  const summaries = [];
-
-  // 1. 本月的法定节假日
-  for (const h of currentYearStatutoryHolidays.value) {
-    if (h.month === currentMonthNum) {
-      summaries.push({
-        type: "statutory",
-        name: h.fullName,
-        label: `${h.rangeText} (休${h.daysCount}天)`,
-        targetDate: h.firstDate,
-        badgeText: "法定假"
-      });
-    }
-  }
-
-  // 2. 本月的人工配置假期或调休
-  for (const item of sortedHolidayOverrides.value) {
-    if (item.date.startsWith(monthPrefix)) {
-      summaries.push({
-        type: item.type,
-        name: item.name,
-        label: `${item.date.slice(5)} (${item.type === "holiday" ? "放假" : "调休"})`,
-        targetDate: item.date,
-        badgeText: item.type === "holiday" ? "公司假" : "调休"
-      });
-    }
-  }
-
-  return summaries;
-});
-
-const sortedHolidayOverrides = computed(() => {
-  return [...holidayOverrides.value].sort((left, right) => left.date.localeCompare(right.date));
-});
-
-const isEditingHoliday = computed(() => Boolean(editingHolidayDate.value));
-
-const isViewingCurrentMonth = computed(() => {
-  return (
-    displayedMonth.value.getFullYear() === currentTime.value.getFullYear() &&
-    displayedMonth.value.getMonth() === currentTime.value.getMonth()
-  );
-});
+const monthHolidaysSummary = computed(() => monthHolidays(monthKey.value, rules.value));
+const isViewingCurrentMonth = computed(() => calendarToday.value.startsWith(monthKey.value));
 
 function focusDate(targetDateStr) {
   if (!targetDateStr) return;
@@ -454,95 +405,34 @@ watch(
   { flush: "post" }
 );
 
-function focusDateAndClose(targetDateStr) {
-  closeHolidaySettings();
-  focusDate(targetDateStr);
-}
-
-function prefillHolidayOverride(dateStr, defaultName) {
-  activeHolidayTab.value = "overrides";
-  holidayForm.value = {
-    date: dateStr,
-    type: "holiday",
-    name: defaultName ? `${defaultName}调休` : "公司放假"
+const calendarDays = computed(() => grid.value.map(({ date: dateKey, day, inMonth }, index) => {
+  if (!inMonth) return { key: "blank-" + index, day: "", isBlank: true };
+  const custom = rules.value?.get(dateKey);
+  const rule = custom ?? annualRule(dateKey);
+  const labels = calendarDayLabels(dateKey, custom, lunar.value);
+  const events = groups.value.get(dateKey) || [];
+  const todos = tasks.value.get(dateKey) || [];
+  const count = events.length + todos.length;
+  const preview = monthPreviews(events, todos);
+  const titles = preview.map((row) => [row.time, row.title].filter(Boolean).join(" "));
+  if (count > preview.length) titles.push("另有 " + (count - preview.length) + " 项");
+  const details = [labels.lunar, labels.festival, policyName(rule), ...titles].filter(Boolean).join("，");
+  return {
+    key: dateKey,
+    dateKey,
+    day,
+    lunarText: labels.label,
+    ariaLabel: [day + "日", details].filter(Boolean).join("，"),
+    details,
+    isBlank: false,
+    isWeekend: index % 7 >= 5,
+    isToday: dateKey === calendarToday.value,
+    isHoliday: rule?.type === "holiday",
+    isWorkdayOverride: rule?.type === "workday",
+    hasEvents: !!events.length,
+    hasTodos: !!todos.length,
   };
-  editingHolidayDate.value = "";
-}
-
-const calendarDays = computed(() => {
-  const date = displayedMonth.value;
-  const today = currentTime.value;
-  const year = date.getFullYear();
-  const month = date.getMonth();
-  const firstDay = new Date(year, month, 1);
-  const lastDay = new Date(year, month + 1, 0);
-  const leadingBlanks = getChineseWeekNumber(firstDay) - 1;
-  const days = [];
-
-  for (let index = 0; index < leadingBlanks; index += 1) {
-    days.push({
-      key: `blank-start-${index}`,
-      day: "",
-      isBlank: true,
-      isWeekend: false,
-      isToday: false
-    });
-  }
-
-  for (let day = 1; day <= lastDay.getDate(); day += 1) {
-    const dayDate = new Date(year, month, day);
-    const dateKey = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    const week = getChineseWeekNumber(dayDate);
-    const lunarInfo = getChineseLunarInfo(dayDate);
-    const statutoryHoliday = getStatutoryHolidayExtended(dayDate, lunarInfo);
-    const override = getHolidayOverride(dayDate);
-    const isWorkdayOverride = override?.type === "workday";
-    const holiday = override?.type === "holiday"
-      ? {
-          name: override.name || "公司放假",
-          source: "custom"
-        }
-      : isWorkdayOverride
-        ? null
-        : statutoryHoliday;
-    const displayLabel = isWorkdayOverride
-      ? override.name || "调休上班"
-      : holiday?.name ?? lunarInfo.label;
-
-    days.push({
-      key: `day-${day}`,
-      dateKey,
-      day,
-      lunarText: displayLabel,
-      holidayName: holiday?.name ?? "",
-      ariaLabel: isWorkdayOverride
-        ? `${day}日，农历${lunarInfo.label}，人工配置为调休上班`
-        : holiday
-          ? `${day}日，农历${lunarInfo.label}，${holiday.name}，放假`
-          : `${day}日，农历${lunarInfo.label}`,
-      isBlank: false,
-      isWeekend: week >= 6,
-      isToday: isSameDate(dayDate, today),
-      isHoliday: Boolean(holiday),
-      isWorkdayOverride,
-      holidaySource: override ? "custom" : statutoryHoliday ? (statutoryHoliday.isConnectedWeekend ? "statutory-connected" : "statutory") : ""
-    });
-  }
-
-  const trailingBlanks = 42 - days.length;
-
-  for (let index = 0; index < trailingBlanks; index += 1) {
-    days.push({
-      key: `blank-end-${index}`,
-      day: "",
-      isBlank: true,
-      isWeekend: false,
-      isToday: false
-    });
-  }
-
-  return days;
-});
+}));
 
 const hourAngle = computed(() => {
   const date = currentTime.value;
@@ -556,26 +446,16 @@ const minuteAngle = computed(() => {
 
 const secondAngle = computed(() => currentTime.value.getSeconds() * 6);
 
-function getChineseWeekNumber(date = new Date()) {
-  const rawWeek = date.getDay();
-  return rawWeek === 0 ? 7 : rawWeek;
-}
-
-function startOfMonth(date) {
-  return new Date(date.getFullYear(), date.getMonth(), 1);
-}
-
-function isSameDate(left, right) {
-  return (
-    left.getFullYear() === right.getFullYear() &&
-    left.getMonth() === right.getMonth() &&
-    left.getDate() === right.getDate()
-  );
+function openCalendar(date) {
+  const month = monthKey.value;
+  const target = date || (targetedCalendarDate.value.startsWith(month) && targetedCalendarDate.value) ||
+    (isViewingCurrentMonth.value ? calendarToday.value : month + "-01");
+  if (!props.canOpenCalendar) return focusDate(target);
+  emit("navigate", "calendar", { query: { view: "month", date: target } });
 }
 
 function shiftCalendarMonth(offset) {
-  const month = displayedMonth.value;
-  displayedMonth.value = new Date(month.getFullYear(), month.getMonth() + offset, 1);
+  displayedMonth.value = new Date(shiftedMonth(monthKey.value, offset) + "-01T12:00:00");
 }
 
 const calendarGridRef = ref(null);
@@ -682,7 +562,7 @@ function cancelCalendarTouch() {
 
 function goToToday() {
   currentTime.value = new Date();
-  displayedMonth.value = startOfMonth(currentTime.value);
+  displayedMonth.value = new Date(calendarToday.value + "T12:00:00");
 }
 
 function formatDateKey(date) {
@@ -692,139 +572,11 @@ function formatDateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
-function createHolidayForm() {
-  return {
-    date: formatDateKey(new Date()),
-    type: "holiday",
-    name: "公司放假"
-  };
-}
-
-async function loadHolidayOverrides() {
-  holidayConfigLoading.value = true;
-  holidayConfigError.value = "";
-
-  try {
-    const result = await getHolidayOverrides(props.sessionToken);
-    holidayOverrides.value = Array.isArray(result.items) ? result.items : [];
-  } catch (error) {
-    holidayConfigError.value = error.message || "假期配置加载失败。";
-    showAppToast(holidayConfigError.value, {
-      type: "warning",
-      key: "home-holiday-overrides-error",
-      actionLabel: "重新加载",
-      onAction: loadHolidayOverrides,
-      duration: 0
-    });
-  } finally {
-    holidayConfigLoading.value = false;
-  }
-}
-
-function getHolidayOverride(date) {
-  const dateKey = formatDateKey(date);
-  return holidayOverrides.value.find((item) => item.date === dateKey) ?? null;
-}
-
-function openHolidaySettings(preferredTab = "statutory") {
-  activeHolidayTab.value = preferredTab;
-  resetHolidayForm(formatDateKey(displayedMonth.value));
-  isHolidaySettingsOpen.value = true;
-}
-
-function closeHolidaySettings() {
-  isHolidaySettingsOpen.value = false;
-  resetHolidayForm(formatDateKey(displayedMonth.value));
-}
-
-function resetHolidayForm(date = formatDateKey(new Date())) {
-  holidayForm.value = {
-    ...createHolidayForm(),
-    date
-  };
-  editingHolidayDate.value = "";
-}
-
-function editHolidayConfiguration(item) {
-  editingHolidayDate.value = item.date;
-  holidayForm.value = {
-    date: item.date,
-    type: item.type,
-    name: item.name
-  };
-  holidayConfigError.value = "";
-}
-
-function cancelHolidayEdit() {
-  resetHolidayForm(formatDateKey(displayedMonth.value));
-}
-
-async function saveHolidayConfiguration() {
-  const date = holidayForm.value.date;
-
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return;
-  }
-
-  const nextItem = {
-    date,
-    type: holidayForm.value.type,
-    name: holidayForm.value.name.trim() || (holidayForm.value.type === "holiday" ? "公司放假" : "调休上班")
-  };
-  holidayConfigSaving.value = true;
-  holidayConfigError.value = "";
-
-  try {
-    const result = await saveHolidayOverride(props.sessionToken, nextItem);
-    const existingIndex = holidayOverrides.value.findIndex((item) => item.date === date);
-
-    if (existingIndex >= 0) {
-      holidayOverrides.value.splice(existingIndex, 1, result.item);
-    } else {
-      holidayOverrides.value.push(result.item);
-    }
-
-    holidayOverrides.value = [...holidayOverrides.value];
-    resetHolidayForm(date);
-  } catch (error) {
-    holidayConfigError.value = error.message || "假期配置保存失败。";
-  } finally {
-    holidayConfigSaving.value = false;
-  }
-}
-
-async function removeHolidayConfiguration(date) {
-  const confirmDelete = await showConfirm(
-    "删除假期配置",
-    `确定要删除 ${date} 的自定义假期配置吗？删除后该日期将恢复为默认状态。`
-  );
-  if (!confirmDelete) return;
-
-  holidayConfigSaving.value = true;
-  holidayConfigError.value = "";
-
-  try {
-    await deleteHolidayOverride(props.sessionToken, date);
-    holidayOverrides.value = holidayOverrides.value.filter((item) => item.date !== date);
-
-    if (editingHolidayDate.value === date) {
-      cancelHolidayEdit();
-    }
-  } catch (error) {
-    holidayConfigError.value = error.message || "假期配置删除失败。";
-  } finally {
-    holidayConfigSaving.value = false;
-  }
-}
-
 function handleEscape(event) {
   if (event.key !== "Escape") {
     return;
   }
 
-  if (isHolidaySettingsOpen.value) {
-    closeHolidaySettings();
-  }
   if (isWorkScheduleModalOpen.value) {
     closeWorkScheduleModal();
   }
@@ -1191,26 +943,11 @@ function persistDesktopAppsOpenPreference(isOpen) {
 }
 
 const nextHolidayCountdown = computed(() => {
-  const now = currentTime.value;
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  
   for (let index = 0; index <= 365; index += 1) {
-    const futureDate = new Date(today.getTime() + index * 24 * 60 * 60 * 1000);
-    const lunarInfo = getChineseLunarInfo(futureDate);
-    const statutoryHoliday = getStatutoryHolidayExtended(futureDate, lunarInfo);
-    const override = getHolidayOverride(futureDate);
-    
-    const isWorkdayOverride = override?.type === "workday";
-    
-    let holidayName = "";
-    if (override?.type === "holiday") {
-      holidayName = override.name || "公司放假";
-    } else if (!isWorkdayOverride && statutoryHoliday) {
-      holidayName = statutoryHoliday.name;
-    }
-    
-    if (holidayName) {
-      const dateKey = formatDateKey(futureDate);
+    const dateKey = dayOffset(calendarToday.value, index);
+    const rule = rules.value?.get(dateKey) ?? annualRule(dateKey);
+    if (rule?.type === "holiday") {
+      const holidayName = rule.name || "公司放假";
       if (index === 0) {
         return {
           name: holidayName,
@@ -1235,7 +972,8 @@ const nextHolidayCountdown = computed(() => {
 onMounted(() => {
   window.addEventListener("keydown", handleEscape);
   window.addEventListener("resize", checkHolidaysBarScroll);
-  void loadHolidayOverrides();
+  document.addEventListener("visibilitychange", resumeCalendar);
+  window.addEventListener("pageshow", resumeCalendar);
   void loadWorkPreferences();
   void loadHomeWeather();
   void loadAccountingCategories();
@@ -1260,6 +998,11 @@ onBeforeUnmount(() => {
   weatherAlive=false;
   window.removeEventListener("keydown", handleEscape);
   window.removeEventListener("resize", checkHolidaysBarScroll);
+  document.removeEventListener("visibilitychange", resumeCalendar);
+  window.removeEventListener("pageshow", resumeCalendar);
+  window.clearTimeout(targetedTimer);
+  window.removeEventListener("mousemove", onHolidaysBarMouseMove);
+  window.removeEventListener("mouseup", onHolidaysBarMouseUp);
   window.clearInterval(timerId);
   window.cancelAnimationFrame(desktopAppsUiReadyFrame);
 });
@@ -1665,16 +1408,14 @@ function timeStrToMinutes(str) {
 const workDashboardInfo = computed(() => {
   const now = currentTime.value;
   const todayKey = formatDateKey(now);
-
-  // 与主页日历使用相同的 API 字段和假日数据，人工排班优先。
-  const override = holidayOverrides.value.find(item => item.date === todayKey);
-  const statutory = getStatutoryHolidayExtended(now);
+  const custom = rules.value?.get(todayKey);
+  const rule = custom ?? annualRule(todayKey);
   const isWeekend = now.getDay() === 0 || now.getDay() === 6;
-  const isWorkday = override?.type === "workday" || (override?.type !== "holiday" && !statutory && !isWeekend);
-  const statusText = override?.type === "workday" ? "调休补班日"
-    : override?.type === "holiday" ? "假期休假"
-    : statutory ? "法定假期" : isWeekend ? "周末双休" : "常规工作日";
-  const holidayName = override?.type === "holiday" ? (override.name || "特别休假") : (statutory?.name || "");
+  const isWorkday = rule ? rule.type === "workday" : !isWeekend;
+  const statusText = rule?.type === "workday" ? "调休补班日"
+    : rule?.type === "holiday" ? (custom ? "假期休假" : "法定假期")
+    : isWeekend ? "周末双休" : "常规工作日";
+  const holidayName = rule?.type === "holiday" ? rule.name || "特别休假" : "";
 
   // 判定今日是否属于设定的加班日 (如周一/周二/周四)
   const currentDayOfWeek = now.getDay();
@@ -2106,55 +1847,70 @@ async function handleQuickAccountingSubmit() {
   }
 }
 
-// ==================== 极速待办浮层逻辑 ====================
+// 打开时固定清单，失败重试沿用同一请求编号，避免网络中断后重复新增。
 const isQuickTodoOpen = ref(false);
 const quickTodoSaving = ref(false);
-const quickTodoError = ref("");
-const quickTodoForm = ref({
-  content: "",
-  quadrant: "important_not_urgent"
-});
-
+const quickTodoLoading = ref(false);
+const quickTodoTrigger = ref(null);
+const quickTodoInput = ref(null);
+const quickTodoForm = ref({ content: "", quadrant: 4 });
 const TODO_QUADRANTS = [
-  { key: "important_urgent", label: "重要且紧急", tag: "火急", colorClass: "quadrant-iu" },
-  { key: "important_not_urgent", label: "重要不紧急", tag: "重点", colorClass: "quadrant-inu" },
-  { key: "urgent_not_important", label: "紧急不重要", tag: "速办", colorClass: "quadrant-uni" },
-  { key: "not_important_not_urgent", label: "不重要不紧急", tag: "备忘", colorClass: "quadrant-ninu" }
+  { key: 2, label: "重要且紧急", tag: "火急", colorClass: "quadrant-iu" },
+  { key: 4, label: "重要不紧急", tag: "重点", colorClass: "quadrant-inu" },
+  { key: 1, label: "紧急不重要", tag: "速办", colorClass: "quadrant-uni" },
+  { key: 3, label: "不重要不紧急", tag: "备忘", colorClass: "quadrant-ninu" }
 ];
-
-function openQuickTodo() {
-  quickTodoForm.value = {
-    content: "",
-    quadrant: "important_not_urgent"
-  };
-  quickTodoError.value = "";
-  isQuickTodoOpen.value = true;
+let quickTodoRequest;
+onBeforeUnmount(() => quickTodoRequest?.abort());
+async function openQuickTodo() {
+  if (!props.canOpenTodos || quickTodoLoading.value || quickTodoSaving.value) return;
+  quickTodoLoading.value = true;
+  const token = props.sessionToken;
+  quickTodoRequest = new AbortController();
+  try {
+    const { workspace } = await getPersonalTodoWorkspace(token, quickTodoRequest.signal);
+    if (token !== props.sessionToken || quickTodoRequest.signal.aborted) return;
+    if (!workspace?.id) throw new Error("暂时无法读取待办清单，请重试");
+    quickTodoForm.value = {
+      content: "", quadrant: 4, expectedWorkspaceId: workspace.id, requestId: todoRequestId(),
+      todo_date: shanghaiToday(), name: workspace.name
+    };
+    isQuickTodoOpen.value = true;
+    await nextTick();
+    quickTodoInput.value?.focus({ preventScroll: true });
+  } catch (error) {
+    if (!quickTodoRequest.signal.aborted) showAppToast(error.message || "待办清单加载失败", "error");
+  } finally {
+    quickTodoLoading.value = false;
+  }
 }
 
 function closeQuickTodo() {
+  if (quickTodoSaving.value) return;
   isQuickTodoOpen.value = false;
-  quickTodoError.value = "";
+  nextTick(() => quickTodoTrigger.value?.focus({ preventScroll: true }));
 }
 
 async function handleQuickTodoSubmit() {
-  const content = quickTodoForm.value.content.trim();
-  if (!content) {
-    quickTodoError.value = "请输入待办内容";
-    return;
-  }
+  if (!isQuickTodoOpen.value || quickTodoSaving.value) return;
+  const draft = quickTodoForm.value;
+  const content = draft.content.trim();
+  if (!content) return showAppToast("请输入待办内容", "error");
+  const { quadrant, expectedWorkspaceId, requestId, todo_date } = draft;
   quickTodoSaving.value = true;
-  quickTodoError.value = "";
-
+  const token = props.sessionToken;
   try {
-    await createPersonalTodo(props.sessionToken, {
-      todo_date: formatDateKey(currentTime.value),
-      quadrant: quickTodoForm.value.quadrant,
-      content: content
-    });
-    showAppToast("待办已成功加入今日事项！", "success");
+    await createPersonalTodo(token, { todo_date, quadrant, expectedWorkspaceId, requestId, content }, quickTodoRequest.signal);
+    if (token !== props.sessionToken || quickTodoRequest.signal.aborted) return;
+    if (sources.enabled.value) {
+      refreshTodos();
+      if (props.unifiedAgenda) refreshEvents();
+    }
+    quickTodoSaving.value = false;
     closeQuickTodo();
-  } catch (err) {
-    quickTodoError.value = err.message || "添加待办失败，请稍后重试";
+    showAppToast("已添加到待办清单", "success");
+  } catch (error) {
+    if (!quickTodoRequest.signal.aborted) showAppToast(error.message || "添加待办失败，请稍后重试", "error");
   } finally {
     quickTodoSaving.value = false;
   }
@@ -2429,20 +2185,19 @@ async function handleQuickTodoSubmit() {
               </div>
             </button>
 
-            <button
-              type="button"
-              class="quick-action-chip is-todo"
-              @click="$emit('navigate', 'personal-todo')"
-              title="跳转个人待办"
-            >
-              <div class="chip-icon-wrapper is-indigo">
-                <ListChecks :size="15" stroke-width="2.2" />
-              </div>
-              <div class="chip-info">
-                <span class="chip-label">个人待办</span>
-                <span class="chip-sub">象限清单</span>
-              </div>
-            </button>
+            <div v-if="canOpenTodos" class="quick-action-chip is-todo">
+              <button type="button" class="todo-nav" @click="$emit('navigate', 'personal-todo')" title="跳转个人待办">
+                <span class="chip-info">
+                  <span class="chip-label">个人待办</span>
+                  <span class="chip-sub">象限清单</span>
+                </span>
+              </button>
+              <button ref="quickTodoTrigger" type="button" class="todo-add" title="新建今日待办"
+                aria-label="新建今日待办" :disabled="quickTodoLoading" @click="openQuickTodo">
+                <LoaderCircle v-if="quickTodoLoading" class="animate-spin" :size="17" />
+                <Plus v-else :size="18" stroke-width="2.2" />
+              </button>
+            </div>
 
             <button
               type="button"
@@ -2555,19 +2310,11 @@ async function handleQuickTodoSubmit() {
       >
         <div class="calendar-header">
           <div>
-            <p class="calendar-eyebrow">农历日历</p>
+            <button v-if="canOpenCalendar" class="calendar-eyebrow open-calendar" type="button" @click="openCalendar()">打开日历 ↗</button>
+            <p v-else class="calendar-eyebrow">农历日历</p>
             <h2>{{ monthTitle }}</h2>
           </div>
           <div class="calendar-actions" aria-label="月份切换">
-            <button
-              class="calendar-nav-button holiday-schedule-button"
-              type="button"
-              :aria-label="canManageHolidays ? '假期安排与管理设置' : '查看国家法定节假日与休假安排'"
-              :title="canManageHolidays ? '假期安排与管理设置' : '查看国家法定节假日与休假安排'"
-              @click="openHolidaySettings('statutory')"
-            >
-              <CalendarCheck2 :size="17" stroke-width="2.1" />
-            </button>
             <button
               class="calendar-nav-button"
               type="button"
@@ -2705,11 +2452,15 @@ async function handleQuickTodoSubmit() {
               :aria-label="item.ariaLabel"
               :aria-current="item.isToday ? 'date' : undefined"
               :aria-hidden="item.isBlank ? true : undefined"
-              :title="item.holidayName ? `${item.holidayName}（${item.holidaySource === 'custom' ? '人工配置' : '国家法定放假日'}）` : ''"
-              @click="item.dateKey && focusDate(item.dateKey)"
+              :title="item.details"
+              @click="item.dateKey && openCalendar(item.dateKey)"
             >
               <span class="calendar-solar-row">
                 <span class="calendar-solar">{{ item.day }}</span>
+              </span>
+              <span v-if="item.hasEvents || item.hasTodos" class="home-day-marks" aria-hidden="true">
+                <i v-if="item.hasEvents" class="home-event-mark"></i>
+                <i v-if="item.hasTodos" class="home-task-mark"></i>
               </span>
               <span v-if="item.isHoliday" class="calendar-holiday-badge">休</span>
               <span v-else-if="item.isWorkdayOverride" class="calendar-workday-badge">班</span>
@@ -2734,16 +2485,11 @@ async function handleQuickTodoSubmit() {
             <span class="calendar-workday-badge legend-badge">班</span>
             <span>调休上班</span>
           </div>
+          <div v-if="canOpenCalendar" class="home-mark-legend">
+            <span><i class="home-event-mark"></i>日程</span>
+            <span v-if="sources.enabled.value"><i class="home-task-mark"></i>待办</span>
+          </div>
           <div class="legend-actions-group">
-            <button
-              class="legend-schedule-btn"
-              type="button"
-              :title="canManageHolidays ? '法定节假日与休假安排设置' : '查看国家法定节假日与休假安排'"
-              @click="openHolidaySettings('statutory')"
-            >
-              <CalendarCheck2 :size="12" stroke-width="2.2" />
-              <span>法定假期安排</span>
-            </button>
             <button
               ref="petSettingsToggleRef"
               class="legend-schedule-btn pet-selector-btn"
@@ -2925,223 +2671,6 @@ async function handleQuickTodoSubmit() {
       </button>
     </div>
     </div>
-
-    <IosBottomSheet
-      :open="isHolidaySettingsOpen"
-      title-id="holiday-settings-title"
-      max-width="720px"
-      dialog-class="holiday-settings-sheet-panel"
-      @close="closeHolidaySettings"
-    >
-      <div class="holiday-settings-sheet-inner">
-        <header class="holiday-settings-header">
-          <div>
-            <div class="holiday-header-title-row">
-              <h2 id="holiday-settings-title">{{ canManageHolidays ? "假期安排与管理设置" : "节假日与休假安排" }}</h2>
-              <span class="holiday-public-tag">全员开放</span>
-            </div>
-            <p>国家法定节假日全员共享{{ canManageHolidays ? " · 管理员可自定义调休与公司假期" : " · 实时同步国务院法定放假安排与公司排班" }}</p>
-          </div>
-          <button class="calendar-nav-button" type="button" aria-label="关闭假期设置" title="关闭" @click="closeHolidaySettings">
-            <X :size="18" stroke-width="2.2" />
-          </button>
-        </header>
-
-        <!-- 选项卡切换: 国家法定节假日 VS 公司调休与排班 -->
-        <div class="holiday-tabs-bar" role="tablist">
-          <button
-            type="button"
-            class="holiday-tab-item"
-            :class="{ 'is-active': activeHolidayTab === 'statutory' }"
-            role="tab"
-            :aria-selected="activeHolidayTab === 'statutory'"
-            @click="activeHolidayTab = 'statutory'"
-          >
-            <PartyPopper :size="15" />
-            <span>国家法定节假日 ({{ currentYearStatutoryHolidays.length }} 组)</span>
-          </button>
-          <button
-            type="button"
-            class="holiday-tab-item"
-            :class="{ 'is-active': activeHolidayTab === 'overrides' }"
-            role="tab"
-            :aria-selected="activeHolidayTab === 'overrides'"
-            @click="activeHolidayTab = 'overrides'"
-          >
-            <CalendarCheck2 :size="15" />
-            <span>公司调休与排班 ({{ sortedHolidayOverrides.length }} 条)</span>
-          </button>
-        </div>
-
-        <!-- 选项卡 1：国家法定节假日（所有用户可见） -->
-        <div v-if="activeHolidayTab === 'statutory'" class="holiday-statutory-panel">
-          <div class="statutory-overview-header">
-            <span>{{ displayedMonth.getFullYear() }} 年度法定节假日安排（共 {{ currentYearStatutoryHolidays.length }} 组，所有员工均可查看）：</span>
-          </div>
-
-          <div class="statutory-cards-container">
-            <article
-              v-for="h in currentYearStatutoryHolidays"
-              :key="h.name"
-              class="statutory-holiday-card"
-              :class="{
-                'is-current-month': h.month === (displayedMonth.getMonth() + 1),
-                'is-featured': h.name === '中秋'
-              }"
-            >
-              <div class="statutory-card-main">
-                <div class="statutory-card-header">
-                  <div class="statutory-name-wrap">
-                    <strong class="statutory-holiday-title">{{ h.fullName }}</strong>
-                    <span v-if="h.month === (displayedMonth.getMonth() + 1)" class="statutory-badge-current">本月</span>
-                    <span v-if="h.name === '中秋'" class="statutory-badge-featured">即将到来 · 连休 3 天</span>
-                  </div>
-                  <span class="statutory-holiday-days">放假 {{ h.daysCount }} 天</span>
-                </div>
-                <div class="statutory-card-dates">
-                  <span class="statutory-date-range">{{ h.rangeText }}</span>
-                  <span class="statutory-lunar-tip">农历{{ h.lunarLabel }}</span>
-                </div>
-                <p class="statutory-holiday-desc">{{ h.desc }}</p>
-              </div>
-
-              <div class="statutory-card-actions">
-                <button
-                  type="button"
-                  class="statutory-action-btn is-jump"
-                  @click="focusDateAndClose(h.firstDate)"
-                  title="在主页日历中定位"
-                >
-                  日历查看
-                </button>
-                <button
-                  v-if="canManageHolidays"
-                  type="button"
-                  class="statutory-action-btn is-edit"
-                  @click="prefillHolidayOverride(h.firstDate, h.fullName)"
-                  title="以此法定节假日为基准进行人工调休或覆盖"
-                >
-                  自定义调休
-                </button>
-              </div>
-            </article>
-          </div>
-        </div>
-
-        <!-- 选项卡 2：公司调休与自定义排班 -->
-        <div v-else-if="activeHolidayTab === 'overrides'" class="holiday-overrides-panel">
-          <!-- 管理员可见新增/修改表单 -->
-          <div v-if="canManageHolidays" class="holiday-admin-form-box">
-            <div class="holiday-admin-form-title">
-              <strong>{{ isEditingHoliday ? "修改公司假期/调休" : "新增公司放假 / 调休" }}</strong>
-              <small>人工配置将优先于国家法定节假日显示在日历上</small>
-            </div>
-
-            <form class="holiday-settings-form" @submit.prevent="saveHolidayConfiguration">
-              <label>
-                <span>日期</span>
-                <input
-                  v-model="holidayForm.date"
-                  class="input input-bordered"
-                  type="date"
-                  required
-                  :disabled="isEditingHoliday"
-                />
-              </label>
-
-              <label>
-                <span>类型</span>
-                <select v-model="holidayForm.type" class="select select-bordered">
-                  <option value="holiday">放假</option>
-                  <option value="workday">调休上班</option>
-                </select>
-              </label>
-
-              <label class="holiday-name-field">
-                <span>名称</span>
-                <input
-                  v-model="holidayForm.name"
-                  class="input input-bordered"
-                  maxlength="12"
-                  placeholder="例如：公司年会假或中秋连休"
-                  type="text"
-                />
-              </label>
-
-              <div class="holiday-form-actions">
-                <button class="btn btn-primary holiday-save-button" :disabled="holidayConfigSaving" type="submit">
-                  <span v-if="holidayConfigSaving" class="loading loading-spinner loading-xs"></span>
-                  <Check v-else :size="17" stroke-width="2.2" />
-                  {{ isEditingHoliday ? "更新配置" : "保存配置" }}
-                </button>
-                <button
-                  v-if="isEditingHoliday"
-                  class="holiday-cancel-button"
-                  type="button"
-                  aria-label="取消编辑"
-                  title="取消编辑"
-                  :disabled="holidayConfigSaving"
-                  @click="cancelHolidayEdit"
-                >
-                  <RotateCcw :size="17" stroke-width="2.1" />
-                </button>
-              </div>
-            </form>
-          </div>
-
-          <p v-if="holidayConfigError" class="holiday-settings-error">{{ holidayConfigError }}</p>
-
-          <div class="holiday-settings-list">
-            <div class="holiday-settings-list-header">
-              <h3>已生效公司排班配置</h3>
-              <span>{{ sortedHolidayOverrides.length }} 条</span>
-            </div>
-
-            <p v-if="holidayConfigLoading" class="holiday-settings-empty">正在加载数据库配置...</p>
-            <p v-else-if="sortedHolidayOverrides.length === 0" class="holiday-settings-empty">暂无人工调休与放假配置，遵从国家法定假日通知</p>
-
-            <div v-else-if="!holidayConfigLoading" class="holiday-settings-items">
-              <div
-                v-for="item in sortedHolidayOverrides"
-                :key="item.date"
-                class="holiday-settings-item"
-                :class="{ 'is-editing': editingHolidayDate === item.date }"
-              >
-                <div class="holiday-item-summary">
-                  <strong>{{ item.date }}</strong>
-                  <span>{{ item.name }}</span>
-                </div>
-                <span class="holiday-settings-type" :class="`is-${item.type}`">
-                  {{ item.type === "holiday" ? "放假" : "调休上班" }}
-                </span>
-                <div v-if="canManageHolidays" class="holiday-item-actions">
-                  <button
-                    class="holiday-edit-button"
-                    type="button"
-                    :aria-label="`编辑 ${item.date} 配置`"
-                    title="编辑"
-                    :disabled="holidayConfigSaving"
-                    @click="editHolidayConfiguration(item)"
-                  >
-                    <Pencil :size="16" stroke-width="2" />
-                  </button>
-                  <button
-                    class="holiday-delete-button"
-                    type="button"
-                    :aria-label="`删除 ${item.date} 配置`"
-                    title="删除"
-                    :disabled="holidayConfigSaving"
-                    @click="removeHolidayConfiguration(item.date)"
-                  >
-                    <Trash2 :size="17" stroke-width="2" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </IosBottomSheet>
 
     <!-- 全局高颜值自定义确认模态框 -->
     <Teleport to="body">
@@ -3503,8 +3032,8 @@ async function handleQuickTodoSubmit() {
       <div class="home-quick-dialog is-embedded-sheet quick-todo-dialog">
         <header class="quick-dialog-header">
           <div>
-            <h3 id="quick-todo-modal-title">主页极速加待办</h3>
-            <p>1秒将要紧事项归档进今日四象限</p>
+            <h3 id="quick-todo-modal-title">新建待办</h3>
+            <p>{{ quickTodoForm.todo_date }} · {{ quickTodoForm.name }}</p>
           </div>
           <button class="quick-dialog-close" type="button" aria-label="关闭" @click="closeQuickTodo">
             <X :size="18" />
@@ -3515,6 +3044,9 @@ async function handleQuickTodoSubmit() {
           <!-- 待办事项内容输入 -->
           <div class="todo-input-field">
             <textarea
+              ref="quickTodoInput"
+              aria-label="待办内容"
+              :disabled="quickTodoSaving"
               v-model="quickTodoForm.content"
               placeholder="请输入待办事项内容，如：下午 3 点前提交周报初稿..."
               maxlength="300"
@@ -3535,6 +3067,8 @@ async function handleQuickTodoSubmit() {
                 type="button"
                 class="quadrant-chip-btn"
                 :class="[quad.colorClass, { 'is-active': quickTodoForm.quadrant === quad.key }]"
+                :disabled="quickTodoSaving"
+                :aria-pressed="quickTodoForm.quadrant === quad.key"
                 @click="quickTodoForm.quadrant = quad.key"
               >
                 <span class="quad-tag">{{ quad.tag }}</span>
@@ -3543,12 +3077,11 @@ async function handleQuickTodoSubmit() {
             </div>
           </div>
 
-          <p v-if="quickTodoError" class="dialog-error-msg">{{ quickTodoError }}</p>
-
           <div class="quick-dialog-actions-split">
             <button
               type="button"
               class="btn-link"
+              :disabled="quickTodoSaving"
               @click="$emit('navigate', 'personal-todo'); closeQuickTodo()"
             >
               前往四象限清单
@@ -3567,6 +3100,15 @@ async function handleQuickTodoSubmit() {
 </template>
 
 <style scoped>
+.calendar-eyebrow.open-calendar {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #3974da;
+  cursor: pointer;
+}
+.calendar-eyebrow.open-calendar:hover { text-decoration: underline; }
 .clock-home {
   --home-mobile-bg: #f3f6f8;
   --home-mobile-surface: rgba(255, 255, 255, 0.94);
@@ -4208,14 +3750,6 @@ html.dark .chip-sub {
 
 .work-sheet-grabber-wrap {
   display: none;
-}
-
-.holiday-settings-sheet-inner {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  gap: 18px;
-  padding: 22px 24px;
-  min-height: 0;
 }
 
 .home-quick-dialog.work-schedule-dialog {
@@ -6185,279 +5719,43 @@ html.dark .desktop-app-dock-trigger:focus-visible {
   to { transform: rotate(360deg); }
 }
 
-/* ==================== 假期安排与法定节假日样式 ==================== */
-.holiday-header-title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.clock-home .calendar-day .calendar-lunar {
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-
-.holiday-public-tag {
+.home-mark-legend, .home-mark-legend span {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  background: rgba(16, 185, 129, 0.12);
-  color: #059669;
-  border: 1px solid rgba(16, 185, 129, 0.28);
+  gap: 4px;
 }
-
-html.dark .holiday-public-tag {
-  background: rgba(16, 185, 129, 0.2);
-  color: #34d399;
-  border-color: rgba(16, 185, 129, 0.35);
+.home-mark-legend { gap: 7px; }
+.home-mark-legend i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
 }
-
-.holiday-tabs-bar {
-  display: flex;
-  gap: 8px;
-  padding: 4px;
-  background: rgba(148, 163, 184, 0.14);
-  border-radius: 12px;
-}
-
-html.dark .holiday-tabs-bar {
-  background: rgba(30, 41, 59, 0.6);
-}
-
-.holiday-tab-item {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 8px 12px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: #64748b;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.holiday-tab-item.is-active {
-  background: #fff;
-  color: #0f766e;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-}
-
-html.dark .holiday-tab-item.is-active {
-  background: rgba(15, 118, 110, 0.35);
-  color: #2dd4bf;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-}
-
-.holiday-statutory-panel {
+.home-day-marks {
+  position: absolute;
+  top: 5px;
+  left: 3px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 3px;
+  pointer-events: none;
 }
-
-.statutory-overview-header {
-  font-size: 12px;
-  font-weight: 600;
-  color: #64748b;
+.home-day-marks i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
 }
-
-.statutory-cards-container {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 10px;
-  max-height: min(420px, 48vh);
-  overflow-y: auto;
-  padding-right: 4px;
-  overscroll-behavior: contain;
-}
-
-.statutory-holiday-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
-  transition: all 0.2s ease;
-}
-
-.statutory-holiday-card.is-featured {
-  border-color: rgba(245, 158, 11, 0.45);
-  background: linear-gradient(135deg, rgba(254, 243, 199, 0.5) 0%, rgba(255, 251, 235, 0.7) 100%);
-  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.12);
-}
-
-html.dark .statutory-holiday-card {
-  background: rgba(22, 27, 34, 0.75);
-  border-color: rgba(148, 163, 184, 0.14);
-}
-
-html.dark .statutory-holiday-card.is-featured {
-  background: linear-gradient(135deg, rgba(120, 53, 15, 0.25) 0%, rgba(69, 26, 3, 0.2) 100%);
-  border-color: rgba(245, 158, 11, 0.35);
-}
-
-.statutory-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.statutory-name-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.statutory-holiday-title {
-  font-size: 15px;
-  font-weight: 800;
-  color: #0f172a;
-}
-
-html.dark .statutory-holiday-title {
-  color: #f8fafc;
-}
-
-.statutory-badge-current {
-  padding: 1px 6px;
-  border-radius: 6px;
-  font-size: 10px;
-  font-weight: 800;
-  background: rgba(14, 165, 233, 0.12);
-  color: #0284c7;
-}
-
-.statutory-badge-featured {
-  padding: 2px 7px;
-  border-radius: 6px;
-  font-size: 10px;
-  font-weight: 800;
-  background: rgba(245, 158, 11, 0.16);
-  color: #d97706;
-  border: 1px solid rgba(245, 158, 11, 0.3);
-}
-
-html.dark .statutory-badge-featured {
-  background: rgba(245, 158, 11, 0.25);
-  color: #fbbf24;
-}
-
-.statutory-holiday-days {
-  font-size: 12px;
-  font-weight: 700;
-  color: #0f766e;
-}
-
-html.dark .statutory-holiday-days {
-  color: #2dd4bf;
-}
-
-.statutory-card-dates {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.statutory-date-range {
-  font-size: 13px;
-  font-weight: 700;
-  color: #334155;
-}
-
-html.dark .statutory-date-range {
-  color: #cbd5e1;
-}
-
-.statutory-lunar-tip {
-  font-size: 11px;
-  color: #64748b;
-}
-
-.statutory-holiday-desc {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: #64748b;
-  line-height: 1.4;
-}
-
-.statutory-card-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px dashed rgba(148, 163, 184, 0.2);
-}
-
-.statutory-action-btn {
-  flex: 1;
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  border: none;
-}
-
-.statutory-action-btn.is-jump {
-  background: rgba(15, 118, 110, 0.1);
-  color: #0f766e;
-}
-
-.statutory-action-btn.is-jump:hover {
-  background: rgba(15, 118, 110, 0.18);
-}
-
-html.dark .statutory-action-btn.is-jump {
-  background: rgba(45, 212, 191, 0.14);
-  color: #2dd4bf;
-}
-
-.statutory-action-btn.is-edit {
-  background: rgba(245, 158, 11, 0.12);
-  color: #b45309;
-}
-
-html.dark .statutory-action-btn.is-edit {
-  background: rgba(245, 158, 11, 0.2);
-  color: #fbbf24;
-}
-
-.holiday-admin-form-box {
-  margin-bottom: 12px;
-  padding: 12px 14px;
-  background: rgba(15, 118, 110, 0.04);
-  border: 1px dashed rgba(15, 118, 110, 0.25);
-  border-radius: 14px;
-}
-
-.holiday-admin-form-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.holiday-admin-form-title strong {
-  font-size: 13px;
-  color: #0f766e;
-}
-
-.holiday-admin-form-title small {
-  font-size: 11px;
-  color: #64748b;
-}
-
-html.dark .holiday-admin-form-title strong {
-  color: #2dd4bf;
-}
+.home-event-mark { background: #8354db; }
+.home-task-mark { background: #0d9488; }
+:global(html.dark .home-event-mark) { background: #c4adff; }
+:global(html.dark .home-task-mark) { background: #5eead4; }
+.calendar-day.is-today .home-day-marks i { background: currentColor; }
 
 /* 本月假期标签栏与横向滚动控制 */
 .month-holidays-wrapper {
@@ -7302,9 +6600,7 @@ html.dark .countdown-hint {
     gap: 6px;
   }
 
-  .calendar-nav-button,
-  .holiday-edit-button,
-  .holiday-delete-button {
+  .calendar-nav-button {
     width: 42px;
     height: 42px;
     border-radius: 12px;
@@ -7312,17 +6608,12 @@ html.dark .countdown-hint {
     transition: transform 0.16s ease, background-color 0.16s ease;
   }
 
-  .calendar-nav-button:focus-visible,
-  .holiday-edit-button:focus-visible,
-  .holiday-delete-button:focus-visible,
-  .holiday-cancel-button:focus-visible {
+  .calendar-nav-button:focus-visible {
     outline: 2px solid rgba(13, 148, 136, 0.72);
     outline-offset: 2px;
   }
 
   .calendar-nav-button:active,
-  .holiday-edit-button:active,
-  .holiday-delete-button:active,
   .tenure-edit-btn-inline:active,
   .tenure-action-btn:active,
   .desktop-app-dock-trigger:active {
@@ -7461,120 +6752,12 @@ html.dark .countdown-hint {
     border-radius: 18px;
   }
 
-  .holiday-settings-backdrop {
-    align-items: end;
-    padding: env(safe-area-inset-top) 0 0;
-  }
-
-  .holiday-settings-dialog {
-    width: 100%;
-    max-height: calc(100vh - env(safe-area-inset-top));
-    max-height: calc(100dvh - env(safe-area-inset-top));
-    gap: 16px;
-    overflow-y: auto;
-    border-right: 0;
-    border-bottom: 0;
-    border-left: 0;
-    border-radius: 24px 24px 0 0;
-    padding: 20px max(16px, env(safe-area-inset-right))
-      calc(18px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-  }
-
-  .holiday-settings-header {
-    align-items: center;
-  }
-
-  .holiday-settings-header h2 {
-    font-size: 20px;
-  }
-
-  .holiday-settings-form {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-
-  .holiday-name-field,
-  .holiday-form-actions {
-    grid-column: auto;
-  }
-
-  .holiday-settings-form .input,
-  .holiday-settings-form .select,
-  .holiday-save-button,
-  .holiday-cancel-button {
-    min-height: 44px;
-    font-size: 16px;
-  }
-
-  .holiday-form-actions {
-    justify-content: stretch;
-    gap: 8px;
-  }
-
-  .holiday-save-button {
-    flex: 1 1 auto;
-  }
-
-  .holiday-cancel-button {
-    width: 44px;
-    height: 44px;
-    flex: 0 0 44px;
-  }
-
-  .holiday-settings-list {
-    overflow: visible;
-  }
-
-  .holiday-settings-items {
-    max-height: none;
-    overflow: visible;
-  }
-
-  .holiday-settings-item {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-    min-height: 64px;
-  }
-
-  .holiday-item-summary {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 3px;
-  }
-
-  .holiday-settings-type {
-    justify-self: end;
-  }
-
-  .holiday-item-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-
   .clock-home .btn-sm {
     min-height: 44px;
   }
 
   .clock-home button {
     touch-action: manipulation;
-  }
-}
-
-@media (hover: none) and (pointer: coarse) and
-  (orientation: landscape) and
-  (max-width: 960px) and (max-height: 500px) {
-  .holiday-settings-backdrop {
-    align-items: center;
-    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
-      max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-  }
-
-  .holiday-settings-dialog {
-    width: min(680px, 100%);
-    max-height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-    border: 1px solid var(--home-mobile-border);
-    border-radius: 20px;
   }
 }
 
@@ -8373,9 +7556,7 @@ html.dark .countdown-hint {
     inset: -3px -2px;
   }
 
-  .calendar-nav-button,
-  .holiday-edit-button,
-  .holiday-delete-button {
+  .calendar-nav-button {
     width: 44px;
     height: 44px;
     min-width: 44px;
@@ -8486,49 +7667,6 @@ html.dark .countdown-hint {
     box-shadow:
       0 -14px 40px rgba(0, 0, 0, 0.56),
       inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  }
-
-  .holiday-settings-sheet-inner {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 8px max(16px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom))
-      max(16px, env(safe-area-inset-left));
-  }
-
-  .holiday-settings-sheet-inner .statutory-cards-container,
-  .holiday-settings-sheet-inner .holiday-settings-items {
-    max-height: none;
-    overflow: visible;
-  }
-
-  .holiday-tab-item {
-    min-height: 44px;
-    padding: 6px 8px;
-    gap: 5px;
-    font-size: 12px;
-    white-space: nowrap;
-    touch-action: manipulation;
-  }
-
-  .statutory-action-btn {
-    min-height: 44px;
-    font-size: 13px;
-    border-radius: 10px;
-    touch-action: manipulation;
-  }
-
-  .holiday-settings-form .input,
-  .holiday-settings-form .select {
-    min-height: 44px;
-    height: 44px;
-    font-size: 16px;
-    color-scheme: light;
-  }
-
-  :global(html.dark body .holiday-settings-form .input),
-  :global(html.dark body .holiday-settings-form .select) {
-    color-scheme: dark;
   }
 
   .home-quick-dialog.is-embedded-sheet {
@@ -8688,4 +7826,30 @@ html.dark .countdown-hint {
     transition: none !important;
   }
 }
+.quick-actions-dock .quick-action-chip.is-todo {
+  padding: 0 4px 0 9px;
+  gap: 2px;
+  container-type: inline-size;
+}
+.todo-nav, .todo-add {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  min-height: 40px;
+  border-radius: 10px;
+}
+.todo-nav { flex: 1; text-align: left; min-width: 0; }
+.todo-add { justify-content: center; color: #4f46e5; width: 36px; }
+.todo-add:hover, .todo-add:focus-visible { background: #6366f11a; }
+:global(html.dark .clock-home .todo-add) { color: #a5b4fc; }
+@media (pointer: coarse) { .todo-add { width: 44px; min-height: 44px; } }
+@container (max-width: 92px) {
+  .todo-nav .chip-label { font-size: 12px; }
+  .todo-nav .chip-sub { display: none; }
+  .todo-add { width: 30px; }
+}
+.quick-todo-dialog .quick-dialog-header p { overflow-wrap: anywhere; }
 </style>

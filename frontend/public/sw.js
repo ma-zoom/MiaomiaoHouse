@@ -49,10 +49,14 @@ self.addEventListener("notificationclick", (event) => {
     for (const client of windows) {
       if (new URL(client.url).origin !== self.location.origin) continue;
       // 导航让现有登录/菜单鉴权照常执行，过期会话登录后保留通知目标。
+      let navigated;
       try {
-        const navigated = await client.navigate(url);
-        if (navigated) { await navigated.focus(); return; }
-      } catch { /* 无法复用的窗口交给 openWindow。 */ }
+        navigated = await client.navigate(url);
+      } catch { continue; }
+      if (!navigated) continue;
+      // 导航已完成。即使浏览器拒绝前台聚焦，也不再跳转其他标签页或重复开窗。
+      try { await navigated.focus(); } catch { /* 保留已打开的目标页。 */ }
+      return;
     }
     await self.clients.openWindow(url);
   })());

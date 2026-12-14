@@ -9,6 +9,7 @@ const props = defineProps({
   allowClassify: { type: Boolean, default: false },
   creating: { type: Boolean, default: false },
   mobile: { type: Boolean, default: false },
+  recent: Boolean,
   continuous: { type: Boolean, default: false },
   currentLabel: { type: String, default: "今天" },
   isMutating: { type: Function, required: true },
@@ -23,6 +24,7 @@ const { activeSwipeTodoId, swipeOffsetMap, isTouchSwiping, onTodoTouchStart, onT
 const bottomComposer = computed(() => props.continuous && props.mobile);
 const groups = computed(() => {
   if (!props.continuous) return [{ key: "all", items: props.items }];
+  if (props.recent) return [{ key: "current", label: "近期未完成 · " + props.currentLabel, items: props.items }];
   const carried = [], current = [], completed = [];
   for (const todo of props.items) {
     if (todo.completed) completed.push(todo);
@@ -59,7 +61,7 @@ const groups = computed(() => {
       <header v-if="continuous" class="task-group-heading" :data-task-group="group.key">
         <h3>{{ group.label }}<span>{{ group.items.length }}</span></h3>
       </header>
-      <p v-if="continuous && !group.items.length" class="task-group-empty">{{ items.length ? '暂无新增待办' : '记下一件事，开始今天的安排' }}</p>
+      <p v-if="continuous && !group.items.length" class="task-group-empty">{{ recent ? '近期没有未完成待办' : items.length ? '暂无新增待办' : '记下一件事，开始今天的安排' }}</p>
       <article v-for="todo in group.items" :key="todo.id" :data-todo-id="todo.id" class="task-list-row" :class="{ 'is-mobile-row': mobile, 'is-done': todo.completed }">
         <button v-if="mobile" type="button" class="task-swipe-delete" :disabled="isMutating(todo.id) || activeSwipeTodoId !== todo.id || isTouchSwiping"
           :style="{ visibility: (swipeOffsetMap[todo.id] || 0) < 0 ? 'visible' : 'hidden' }"
@@ -78,8 +80,9 @@ const groups = computed(() => {
         <div class="task-list-copy">
           <button type="button" class="task-list-content" :aria-label="todo.content" :disabled="isMutating(todo.id)" @click="$emit('edit', todo)">
             <span class="task-list-title" :class="{ 'is-completed': todo.completed }">{{ todo.content }}</span>
-            <span v-if="todo.remind_at || carryoverDays(todo) > 0 || attribution(todo)" class="task-list-metadata">
-              <span v-if="todo.remind_at" class="task-reminder" :class="{ 'is-sent': todo.reminder_state === 'sent' }"><Bell :size="12" aria-hidden="true" />{{ reminderLabel(todo.remind_at, todo.todo_date) }}{{ todo.reminder_state === 'sent' ? ' · 已提醒' : '' }}</span>
+            <span v-if="recent || todo.remind_at || carryoverDays(todo) > 0 || attribution(todo)" class="task-list-metadata">
+              <span v-if="recent" class="task-date">{{ todo.todo_date.slice(5) }}</span>
+              <span v-if="todo.remind_at" class="task-reminder" :class="{ 'is-sent': todo.reminder_state === 'sent' }"><Bell :size="12" aria-hidden="true" />{{ reminderLabel(todo.remind_at, todo.todo_date) }}{{ todo.reminder_state === 'sent' ? ' · 已提醒' : todo.reminder_state === 'canceled' ? ' · 已取消' : '' }}</span>
               <span v-if="carryoverDays(todo) > 0" class="task-carryover">顺延 {{ carryoverDays(todo) }} 天</span>
               <span v-if="attribution(todo)" class="task-attribution" :title="attribution(todo)">{{ attribution(todo) }}</span>
             </span>

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { computed, effectScope, nextTick, reactive, ref, watch } from "vue";
-import { getStatutoryHolidayExtended } from "../src/utils/chinaHolidays.js";
+import { annualRule } from "../src/utils/calendarHolidays.js";
 import { getScopedStorageItem, getScopedStorageKey, setScopedStorageItem } from "../src/utils/userStorage.js";
 import { DEFAULT_WORK_SCHEDULE, WORK_SALARY_MODES, cloneWorkSchedule, validateWorkSchedule, normalizeWorkSchedule, normalizeWorkPreferences } from "../../shared/workPreferences.mjs";
 import { calculateWorkEarnings, formatWorkMoney, formatWorkedDuration } from "../src/utils/workEarnings.js";
@@ -51,6 +51,7 @@ async function createHome(t, username = "Alice", now = "2026-09-24T15:09:45", { 
     constructor(...args) { super(...(args.length ? args : [now])); }
   }
   const props = reactive({ storageScope: username, sessionToken: username });
+  const holidayOverrides = ref([]);
   const context = vm.createContext({
     Date: TestDate, console, ref, computed, watch, nextTick, props,
     getScopedStorageItem, setScopedStorageItem,
@@ -60,9 +61,8 @@ async function createHome(t, username = "Alice", now = "2026-09-24T15:09:45", { 
     DEFAULT_WORK_SCHEDULE, WORK_SALARY_MODES, cloneWorkSchedule, validateWorkSchedule, normalizeWorkSchedule,
     getCurrentUserWorkPreferences: (...args) => apiGet(...args),
     updateCurrentUserWorkPreferences: (...args) => apiSave(...args),
-    currentTime: ref(new TestDate()), holidayOverrides: ref([]),
-    getChinaStatutoryHoliday: date => getStatutoryHolidayExtended(date),
-    getStatutoryHolidayExtended,
+    currentTime: ref(new TestDate()), holidayOverrides, annualRule,
+    rules: computed(() => new Map(holidayOverrides.value.map((item) => [item.date, item]))),
     showAppToast() {},
     formatDateKey: date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
   });

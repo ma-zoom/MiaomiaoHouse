@@ -1,6 +1,24 @@
 // 站内通知存储：提醒到期时由调度器写入，供前端轮询展示与标记已读。
 const DEFAULT_LIMIT = 50;
 
+// 统一事项先按当前账号、菜单及成员关系过滤，再分页和统计。旧通知保留原查询路径。
+function agendaFilter(links) {
+  return links ? " AND (type NOT IN ('agenda_reminder','calendar_reminder','todo_reminder') OR id IN (:agendaIds))" : " AND type <> 'agenda_reminder'";
+}
+function agendaIds(links) {
+  return links?.size ? [...links.keys()] : [0];
+}
+function visible(row, links) {
+  if (!links) return row.type !== "agenda_reminder";
+  return !["agenda_reminder", "calendar_reminder", "todo_reminder"].includes(row.type) || links.has(Number(row.id));
+}
+function withTarget(item, links) {
+  const link = links?.get(item.id);
+  if (!link) return item;
+  if (link.legacy) return link.workspace_id ? { ...item, workspaceId: link.workspace_id } : item;
+  return { ...item, workspaceId: link.workspace_id, agendaNotice: String(item.id) };
+}
+
 // Read receipt scope: existing reminders for the same shared todo, not todo completion.
 // The owned source row and both active memberships prevent cross-workspace updates.
 function sharedReadSql(single) {
@@ -93,7 +111,7 @@ export class MySqlNotificationStore {
     return rows.length ? toNotification(rows[0]) : null;
   }
 
-  async listRecent(userId, limit = DEFAULT_LIMIT) {
+  async listRecent(userId, limit = DEFAULT_LIMIT, links) {
     await this.ensureSchema();
     const [rows] = await this.pool.query(
       `SELECT id, user_id, type, title, body, todo_id,
@@ -101,39 +119,39 @@ export class MySqlNotificationStore {
               is_read,
               DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
          FROM user_notifications
-        WHERE user_id = :userId
+        WHERE user_id = :userId${agendaFilter(links)}
         ORDER BY id DESC
         LIMIT :limit`,
-      { userId: Number(userId), limit: Math.max(1, Math.min(200, Number(limit) || DEFAULT_LIMIT)) }
+      { userId: Number(userId), limit: Math.max(1, Math.min(200, Number(limit) || DEFAULT_LIMIT)), agendaIds: agendaIds(links) }
     );
-    return rows.map(toNotification);
+    return rows.map(row => withTarget(toNotification(row),links));
   }
 
-  async countUnread(userId) {
+  async countUnread(userId, links) {
     await this.ensureSchema();
     const [rows] = await this.pool.query(
-      "SELECT COUNT(*) AS count FROM user_notifications WHERE user_id = :userId AND is_read = 0",
-      { userId: Number(userId) }
+      "SELECT COUNT(*) AS count FROM user_notifications WHERE user_id = :userId AND is_read = 0" + agendaFilter(links),
+      { userId: Number(userId), agendaIds: agendaIds(links) }
     );
     return Number(rows[0]?.count || 0);
   }
 
-  async markRead(userId, id, { todoStore } = {}) {
+  async markRead(userId, id, { todoStore, links } = {}) {
     await this.ensureSchema();
     if (todoStore) await todoStore.ensureSchema();
     const [result] = await this.pool.query(
-      todoStore ? sharedReadSql(true) : "UPDATE user_notifications SET is_read = 1 WHERE user_id = :userId AND id = :id",
-      { userId: Number(userId), id: Number(id) }
+      todoStore ? sharedReadSql(true) : "UPDATE user_notifications SET is_read = 1 WHERE user_id = :userId AND id = :id" + (links ? agendaFilter(links) : ""),
+      { userId: Number(userId), id: Number(id), agendaIds: agendaIds(links) }
     );
     return result.affectedRows > 0;
   }
 
-  async markAllRead(userId, { todoStore } = {}) {
+  async markAllRead(userId, { todoStore, links } = {}) {
     await this.ensureSchema();
     if (todoStore) await todoStore.ensureSchema();
     const [result] = await this.pool.query(
-      todoStore ? sharedReadSql(false) : "UPDATE user_notifications SET is_read = 1 WHERE user_id = :userId AND is_read = 0",
-      { userId: Number(userId) }
+      todoStore ? sharedReadSql(false) : "UPDATE user_notifications SET is_read = 1 WHERE user_id = :userId AND is_read = 0" + (links ? agendaFilter(links) : ""),
+      { userId: Number(userId), agendaIds: agendaIds(links) }
     );
     return Number(result.affectedRows || 0);
   }
@@ -172,21 +190,17 @@ export class MemoryNotificationStore {
     return toNotification(record);
   }
 
-  async listRecent(userId, limit = DEFAULT_LIMIT) {
+  async listRecent(userId, limit = DEFAULT_LIMIT, links) {
     return this.notifications
-      .filter((item) => item.user_id === Number(userId))
+      .filter((item) => item.user_id === Number(userId) && visible(item, links))
       .sort((a, b) => b.id - a.id)
       .slice(0, Math.max(1, Math.min(200, Number(limit) || DEFAULT_LIMIT)))
-      .map((item) => toNotification({
-        ...item,
-        todo_date: item.todo_date,
-        created_at: item.created_at
-      }));
+      .map((item) => withTarget(toNotification(item),links));
   }
 
-  async countUnread(userId) {
+  async countUnread(userId, links) {
     return this.notifications.filter(
-      (item) => item.user_id === Number(userId) && !item.is_read
+      (item) => item.user_id === Number(userId) && !item.is_read && visible(item, links)
     ).length;
   }
 
@@ -218,13 +232,13 @@ export class MemoryNotificationStore {
     const record = this.notifications.find(
       (item) => item.user_id === Number(userId) && item.id === Number(id)
     );
-    if (!record) return false;
+    if (!record || (context.links && !visible(record, context.links))) return false;
     await this.markExistingRead([record], context);
     return true;
   }
 
   async markAllRead(userId, context = {}) {
-    return this.markExistingRead(this.notifications.filter(item => item.user_id === Number(userId)), context);
+    return this.markExistingRead(this.notifications.filter(item => item.user_id === Number(userId) && (!context.links || visible(item, context.links))), context);
   }
 
   async clearThrough(userId, throughId) {

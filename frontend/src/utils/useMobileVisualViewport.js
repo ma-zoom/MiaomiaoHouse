@@ -13,13 +13,14 @@ function editableFocused() {
 
 // 跟随真正可见的窗口；不把双指缩放误认为键盘，也不修改文档滚动位置。
 // 键盘收起时不使用 offsetTop：iOS 主屏幕旋转后这个值会残留，position:fixed 跟着偏移后，画面和点击会错位。
-export function useMobileVisualViewport(enabled = () => true) {
+export function useMobileVisualViewport(enabled = () => true, keepLayout = () => false) {
   const viewport = ref(null);
   let frame = 0;
   let orientationLock = false;
   let orientationTimers = [];
   let retryTimers = [];
   let badSampleRetries = 0;
+  let dismissingKeyboard = false;
 
   function clearTimerList(timers) {
     if (typeof window.clearTimeout !== "function") return;
@@ -45,6 +46,13 @@ export function useMobileVisualViewport(enabled = () => true) {
     const rawTop = Math.max(0, visible?.offsetTop || 0);
     const layout = Number.isFinite(layoutHeight) && layoutHeight > 0 ? layoutHeight : measured;
     const keyboardOpen = layout - measured > KEYBOARD_GAP && !settling;
+    // 弹窗自行跟随键盘。升起的前几帧可能未到阈值，关窗后还会收到收起动画的 resize。
+    // 背景保持原高度，直到键盘收起或页面上的另一个输入框接管焦点。
+    if (keepLayout() || (dismissingKeyboard && !settling && !editableFocused())) {
+      dismissingKeyboard = measured < layout - 1;
+      return { height: layout, top: 0 };
+    }
+    dismissingKeyboard = false;
     if (!keyboardOpen) {
       return {
         height: settling ? Math.max(measured, layout) : measured,
@@ -74,6 +82,7 @@ export function useMobileVisualViewport(enabled = () => true) {
       frame = 0;
       if (!enabled() || !window.matchMedia(MOBILE_MEDIA).matches) {
         viewport.value = null;
+        dismissingKeyboard = false;
         if (orientationLock && orientationTimers.length === 0) orientationLock = false;
         return;
       }

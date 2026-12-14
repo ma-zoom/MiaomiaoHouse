@@ -17,6 +17,8 @@ const fixture = vi.hoisted(() => ({
   getHomePreferences: vi.fn(async () => ({ preferences: { fluidBackgroundEnabled: true } })),
   saveHomePreferences: vi.fn(async (_, preferences) => ({ preferences })),
   forceRefreshCurrentPage: vi.fn(async () => {}),
+  getCalendarEvents: vi.fn(), getAgenda: vi.fn(), getAgendaEntry: vi.fn(), saveAgenda: vi.fn(),
+  getPersonalTodos: vi.fn(), getPersonalTodo: vi.fn(), updatePersonalTodo: vi.fn(),
   getDocScheduleBlocks: vi.fn(),
   getDocScheduleCalendar: vi.fn()
 }));
@@ -34,6 +36,12 @@ vi.mock("../src/api/client.js", () => ({
   getAccountingCalendar: vi.fn(async () => ({ days: [], summary: {} })),
   getAccountingTransactions: fixture.transactions,
   getHolidayOverrides: vi.fn(async () => ({ items: [] })),
+  getCalendarEvents: fixture.getCalendarEvents,
+  getAgenda: fixture.getAgenda, getAgendaEntry: fixture.getAgendaEntry, saveAgenda: fixture.saveAgenda,
+  getPersonalTodoWorkspace: vi.fn(async () => ({ workspace: { id: 7, name: "个人待办" } })),
+  getPersonalTodos: fixture.getPersonalTodos,
+  getPersonalTodo: fixture.getPersonalTodo,
+  updatePersonalTodo: fixture.updatePersonalTodo,
   getDocScheduleBlocks: fixture.getDocScheduleBlocks,
   createDocScheduleBlock: vi.fn(async (_token, item) => ({ item })),
   getDocScheduleCalendar: fixture.getDocScheduleCalendar,
@@ -86,8 +94,8 @@ const probes = new Map();
 const mounted = [];
 const removed = [];
 const pageProps = ["sessionToken", "storageScope", "currentUser", "sessionIdleMinutes", "canManageHolidays", "petSession",
-  "weatherSession", "petActive", "userId", "notificationTarget", "canSwitchToAccounting", "canSwitchToWeather",
-  "canSwitchToTodo", "focusRequest", "canViewLeaderboard"];
+  "weatherSession", "petActive", "userId", "notificationTarget", "calendarOrigin", "canOpenCalendar", "canSwitchToAccounting", "canSwitchToWeather",
+  "canSwitchToTodo", "focusRequest", "canViewLeaderboard", "agendaKey", "unifiedAgenda"];
 
 function probePage(key) {
   return defineComponent({
@@ -162,6 +170,13 @@ beforeEach(() => {
   fixture.getHomePreferences.mockReset().mockResolvedValue({ preferences: { fluidBackgroundEnabled: true } });
   fixture.saveHomePreferences.mockReset().mockImplementation(async (_, preferences) => ({ preferences }));
   fixture.forceRefreshCurrentPage.mockReset().mockResolvedValue();
+  fixture.getAgenda.mockReset();
+  fixture.getAgendaEntry.mockReset();
+  fixture.saveAgenda.mockReset();
+  fixture.getCalendarEvents.mockReset().mockResolvedValue({ items: [], days: [] });
+  fixture.getPersonalTodos.mockReset().mockResolvedValue({ workspaceId: 7, items: [] });
+  fixture.getPersonalTodo.mockReset();
+  fixture.updatePersonalTodo.mockReset();
   fixture.getDocScheduleBlocks.mockReset().mockResolvedValue({ items: [] });
   fixture.getDocScheduleCalendar.mockReset().mockImplementation(async (_token, month, pageSize) => ({ month, pageSize, days: [] }));
   probes.clear(); mounted.length = 0; removed.length = 0;
@@ -375,7 +390,7 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(document.activeElement).toBe(menuButton);
   });
 
-  it("全部 27 个 URL 可进入，普通页只挂载一次并共享原上下文", async () => {
+  it("所有已注册 URL 可进入，普通页只挂载一次并共享原上下文", async () => {
     const { router, container } = await mountShell();
     for (const [key, path] of Object.entries(PAGE_PATHS)) {
       await router.push(path);
@@ -408,6 +423,213 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     await router.push("/weather"); await flush();
     expect(fixture.pauses).toBe(1);
   });
+
+  it("统一月历只读取事项接口，完成与撤销使用同一重复实例，清单跳转保留定位", async () => {
+    const { default: CalendarView } = await import("../src/components/CalendarView.vue");
+    const date = "2028-02-29", occurrenceKey = "weekly/" + date;
+    const item = { itemId: "weekly", occurrenceKey, date, title: "整理票据", kind: "date", originalDate: date,
+      repeat: "weekly", status: "open", workspaceId: null, visibility: "private", version: 3, instanceVersion: 1 };
+    fixture.getAgenda.mockImplementation(async () => ({ workspaceId: null, items: [{ ...item }] }));
+    fixture.saveAgenda.mockImplementation(async (_token, action, id, body) => {
+      expect([action, id]).toEqual(["completion", item.itemId]);
+      item.status = body.status;
+      item.instanceVersion++;
+      return { version: 3 };
+    });
+    const { router, container } = await mountShell("/calendar?view=month&date=" + date,
+      user({ unifiedAgenda: true }), createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
+    expect(fixture.getCalendarEvents).not.toHaveBeenCalled();
+    expect(fixture.getPersonalTodos).not.toHaveBeenCalled();
+    expect(container.querySelectorAll(".ag-row")).toHaveLength(1);
+    for (const [status, instanceVersion] of [["done", 1], ["open", 2]]) {
+      container.querySelector(".ag-check").click();
+      await flush();
+      expect(fixture.saveAgenda.mock.lastCall[3]).toMatchObject({ view: "calendar", occurrenceKey, status, instanceVersion });
+      expect(container.querySelector(".ag-check").getAttribute("aria-pressed")).toBe(String(status === "done"));
+    }
+    container.querySelector(".ag-content").click();
+    await nextTick();
+    document.querySelector("body > dialog.ae .ae-top .ae-text").click();
+    await flush();
+    expect(router.currentRoute.value.query).toMatchObject({ date, agendaKey: occurrenceKey, fromCalendar: "month" });
+    expect(probes.get("personal-todo").props.agendaKey).toBe(occurrenceKey);
+    expect(probes.get("personal-todo").props.unifiedAgenda).toBe(true);
+  }, 15000);
+
+  it("新建事项浮层默认仅自己，失败保留草稿，重试使用原编号并清理草稿", async () => {
+    const { default: CalendarView } = await import("../src/components/CalendarView.vue");
+    localStorage.setItem("calendar:router-test:workspace", "7");
+    fixture.getAgenda.mockImplementation(async (_, query) => ({ workspaceId: query.calendarWorkspaceId ?? null, items: [] }));
+    fixture.saveAgenda.mockRejectedValueOnce(Object.assign(new Error("保存失败"), { status: 503 }))
+      .mockResolvedValueOnce({ version: 1 });
+    const { container } = await mountShell("/calendar?view=month&date=2028-02-29",
+      user({ unifiedAgenda: true }), createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
+    container.querySelector('[aria-label="添加当天事项"]').click();
+    await nextTick();
+    const dialog = document.querySelector("body > dialog.ae[open]");
+    expect(container.querySelector(".ae")).toBeNull();
+    expect(dialog.querySelector("select").value).toBe("private");
+    const title = dialog.querySelector(".ae-title input");
+    title.value = "设计复核";
+    title.dispatchEvent(new Event("input"));
+    await nextTick();
+    dialog.querySelector(".primary").click();
+    await flush();
+    expect(dialog.querySelector(".ae-feedback").textContent).toContain("保存失败");
+    expect(title.value).toBe("设计复核");
+    const draftKey = Object.keys(sessionStorage).find(k => k.startsWith("agenda:draft:"));
+    expect(JSON.parse(sessionStorage.getItem(draftKey)).form.title).toBe(title.value);
+    dialog.querySelector(".primary").click();
+    await flush();
+    const writes = fixture.saveAgenda.mock.calls.map(args => args[3]);
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toEqual(writes[1]);
+    expect(writes[1]).toMatchObject({ visibility: "private", changes: { date: "2028-02-29", title: "设计复核" } });
+    expect(sessionStorage.getItem(draftKey)).toBeNull();
+    expect(document.querySelector("dialog.ae")).toBeNull();
+  }, 15000);
+
+  it("修改重复事项先预览再提交，冲突后保留草稿并主动载入新版本", async () => {
+    const { default: CalendarView } = await import("../src/components/CalendarView.vue");
+    const date = "2028-02-29";
+    const item = { itemId: "team", occurrenceKey: "team/" + date, date, originalDate: date, title: "每周讨论",
+      kind: "date", repeat: "weekly", status: "open", workspaceId: null, visibility: "private", version: 5, instanceVersion: 1 };
+    fixture.getAgenda.mockResolvedValue({ workspaceId: null, items: [item] });
+    fixture.getAgendaEntry.mockResolvedValueOnce({ version: 5, fields: item, entry: item })
+      .mockResolvedValueOnce({ version: 6, entry: { ...item, title: "其他端的修改", version: 6 } });
+    fixture.saveAgenda.mockResolvedValueOnce({ previewToken: "checked", affected: [], conflicts: [], boundary: date })
+      .mockRejectedValueOnce(Object.assign(new Error("版本冲突"), { status: 409 }));
+    const { container } = await mountShell("/calendar?view=month&date=" + date,
+      user({ unifiedAgenda: true }), createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
+    container.querySelector(".ag-content").click();
+    await flush();
+    const dialog = document.querySelector("body > dialog.ae[open]");
+    dialog.querySelector(".ae-scope button:nth-child(2)").click();
+    await flush();
+    const title = dialog.querySelector(".ae-title input");
+    title.value = "新的议题";
+    title.dispatchEvent(new Event("input"));
+    await nextTick();
+    dialog.querySelector(".primary").click();
+    await flush();
+    expect(fixture.saveAgenda.mock.lastCall[3]).toMatchObject({ scope: "future", preview: true });
+    expect(dialog.querySelector("h2").textContent).toBe("确认修改范围");
+    dialog.querySelector(".primary").click();
+    await flush();
+    expect(fixture.saveAgenda.mock.lastCall[3]).toMatchObject({ scope: "future", previewToken: "checked" });
+    expect(dialog.querySelector(".ae-title input").value).toBe("新的议题");
+    expect(dialog.querySelector(".primary").disabled).toBe(true);
+    dialog.querySelector(".ae-feedback button").click();
+    await flush();
+    expect(document.querySelector(".ae-title input").value).toBe("其他端的修改");
+    expect(fixture.saveAgenda).toHaveBeenCalledTimes(2);
+  }, 15000);
+
+  it("桌面月历只汇总本月，跨日安排计一次，周视图可以打开相同日程的列表", async () => {
+    const { default: CalendarView } = await import("../src/components/CalendarView.vue");
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1100);
+    localStorage.setItem("calendar:router-test:workspace", "7");
+    const event = { id: 1, originalDate: "2026-10-09", title: "跨日活动", allDay: true,
+      start: "2026-10-09T00:00", end: "2026-10-11T00:00" };
+    fixture.getCalendarEvents.mockResolvedValueOnce({ items: [event, {
+      ...event, id: 2, originalDate: "2026-11-01", start: "2026-11-01T00:00", end: "2026-11-02T00:00"
+    }] }).mockResolvedValueOnce({ items: [event] });
+    const task = { id: 5, workspace_id: 7, content: "取票", todo_date: "2026-10-09", revision: 1 };
+    fixture.getPersonalTodos.mockResolvedValue({ workspaceId: 7, items: [
+      task, { ...task, id: 6, completed: true }, { ...task, id: 7, todo_date: "2026-11-01" }
+    ] });
+    const { container } = await mountShell("/calendar?view=month&date=2026-10-10", user(),
+      createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
+    expect(container.querySelectorAll(".desktop .month-board .dt")).toHaveLength(42);
+    expect([...container.querySelectorAll(".month-overview b")].map(e => e.textContent)).toEqual(["1", "1"]);
+    container.querySelectorAll(".segments button")[2].click();
+    await flush();
+    container.querySelector(".weekly .schedule-heading button").click();
+    await flush();
+    expect(container.querySelectorAll(".schedule-modal .event-choice")).toHaveLength(1);
+    expect(container.querySelector(".event-choice").textContent).toContain("跨日活动");
+  }, 15000);
+
+  it("移动日历快捷入口按选中日期打开个人待办，返回后仍可直接回主页", async () => {
+    vi.stubGlobal("innerWidth", 375);
+    const { default: CalendarView } = await import("../src/components/CalendarView.vue");
+    const { router, container, currentUser } = await mountShell("/calendar?view=day&date=2028-02-28",
+      user(), createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
+    const bar = container.querySelector(".mobile-app-bar");
+    const todos = () => bar.querySelector('[aria-label="切换到个人待办"]');
+    container.querySelector('.period [aria-label="下一日"]').click();
+    await flush();
+    todos().click();
+    await flush();
+    expect(router.currentRoute.value.name).toBe("personal-todo");
+    const target = probes.get("personal-todo").props;
+    expect(target.calendarOrigin).toEqual({ view: "day", date: "2028-02-29", targetDate: "2028-02-29" });
+    expect(target.notificationTarget).toBeNull();
+    router.back();
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("calendar"));
+    expect(router.currentRoute.value.query).toEqual({ view: "day", date: "2028-02-29" });
+    currentUser.value = user({ role: "user", permissions: { menuKeys: ["home", "calendar"] } });
+    await flush();
+    expect(todos()).toBeNull();
+    bar.querySelector('[aria-label="返回主页"]').click();
+    await flush();
+    expect(router.currentRoute.value.name).toBe("home");
+    expect(router.currentRoute.value.query).toEqual({});
+  }, 15000);
+
+  it("从周视图进入另一日期的整日待办，保留原选中日，日期入口不附带通知目标", async () => {
+    const { default: CalendarView } = await import("../src/components/CalendarView.vue");
+    localStorage.setItem("calendar:router-test:workspace", "7");
+    const { router, container } = await mountShell("/calendar?view=week&date=2028-02-27", user(),
+      createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
+    const day = container.querySelector('[aria-label="2028-02-26 管理待办"]');
+    expect(day).not.toBeNull();
+    day.click();
+    await nextTick();
+    container.querySelector(".cal-todo-dialog .ct-open-day").click();
+    await flush();
+    expect(router.currentRoute.value.name).toBe("personal-todo");
+    const target = probes.get("personal-todo").props;
+    expect(target.calendarOrigin).toEqual({ view: "week", date: "2028-02-27", targetDate: "2028-02-26" });
+    expect(target.notificationTarget).toBeNull();
+    expect(target.canOpenCalendar).toBe(true);
+  }, 15000);
+
+  it("从待办定位日历前先明确开启，冲突重试使用新版本并保留用户选择的跨日提醒", async () => {
+    const { default: CalendarView } = await import("../src/components/CalendarView.vue");
+    const item = { id: 5, workspace_id: 7, content: "核对账目", todo_date: "2096-02-28", revision: 3 };
+    fixture.getPersonalTodos.mockResolvedValue({ workspaceId: 7, items: [item] });
+    fixture.updatePersonalTodo.mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }))
+      .mockResolvedValueOnce({ item: { ...item, todo_date: "2096-02-29", revision: 5 } });
+    fixture.getPersonalTodo.mockResolvedValueOnce({ item: { ...item, revision: 4, content: "核对账目和发票" } });
+    const { router, container } = await mountShell("/calendar?view=day&date=2096-02-28&todoId=5&workspaceId=7",
+      user(), createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
+    expect(fixture.getPersonalTodos).not.toHaveBeenCalled();
+    const enable = [...container.querySelectorAll(".cal-switch")].find(button => button.textContent.includes("显示待办"));
+    enable.click();
+    await flush();
+    container.querySelector("dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
+    await flush();
+    expect(router.currentRoute.value.query).toEqual({ view: "day", date: "2096-02-28" });
+    container.querySelector(".ct-located .ct-move").click();
+    await nextTick();
+    const reminder = container.querySelector('[name="reminder"]');
+    reminder.value = "2096-02-28T16:30";
+    reminder.dispatchEvent(new Event("input"));
+    await nextTick();
+    container.querySelector(".ct-save").click();
+    await flush();
+    expect(container.querySelector(".ct-original .ct-link").parentElement.textContent).toContain("核对账目和发票");
+    container.querySelector(".ct-original .ct-link").click();
+    await nextTick();
+    container.querySelector(".ct-save").click();
+    await flush();
+    expect(fixture.updatePersonalTodo.mock.lastCall[2]).toEqual({
+      expectedWorkspaceId: 7, revision: 4, todo_date: "2096-02-29", remind_at: "2096-02-28 16:30:00"
+    });
+    expect(container.querySelector(".ct-row")).toBeNull();
+    expect(container.querySelector("dialog[open]")).toBeNull();
+  }, 15000);
 
   it("通知同页跳转更新定位目标，保留 workspaceId，页面不重建", async () => {
     const { router, container } = await mountShell("/personal-todo?todoId=1&todoId=999&date=2026-11-09");
