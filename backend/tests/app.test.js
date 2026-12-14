@@ -134,6 +134,9 @@ describe("auth api", () => {
     await request(app).put("/api/auth/me/launch-preferences").send({ mobileStartPage: "home" }).expect(401);
     const login = await request(app).post("/api/auth/login").send(mamaCredentials()).expect(200);
     const auth = `Bearer ${login.body.token}`;
+    await request(app).put("/api/auth/me/launch-preferences").set("Authorization", auth).send({ mobileStartPage: "accounting" }).expect(200);
+    const accountingMe = await request(app).get("/api/auth/me").set("Authorization", auth).expect(200);
+    expect(accountingMe.body.user.launchPreferences.mobileStartPage).toBe("accounting");
     await request(app).put("/api/auth/me/launch-preferences").set("Authorization", auth).send({ mobileStartPage: "weather", userId: 99 }).expect(200);
     const me = await request(app).get("/api/auth/me").set("Authorization", auth).expect(200);
     expect(me.body.user.launchPreferences.mobileStartPage).toBe("weather");
@@ -151,11 +154,13 @@ describe("auth api", () => {
     await request(app).post("/api/users").set("Authorization", auth).send({ username: "launch-test", displayName: "Launch test", password: hashSHA256("secret123"), role: "user" }).expect(201);
     const other = await request(app).post("/api/auth/login").send({ username: "launch-test", password: hashSHA256("secret123") }).expect(200);
     const otherAuth = `Bearer ${other.body.token}`;
+    await request(app).put("/api/auth/me/launch-preferences").set("Authorization", otherAuth).send({ mobileStartPage: "accounting" }).expect(200);
     await request(app).put("/api/auth/me/launch-preferences").set("Authorization", otherAuth).send({ mobileStartPage: "home" }).expect(200);
     const unchanged = await request(app).get("/api/auth/me/launch-preferences").set("Authorization", auth).expect(200);
     expect(unchanged.body.preferences.mobileStartPage).toBe("weather");
     await roleStore.setMenuKeys("user", ["home"]);
     await request(app).put("/api/auth/me/launch-preferences").set("Authorization", otherAuth).send({ mobileStartPage: "weather" }).expect(403);
+    await request(app).put("/api/auth/me/launch-preferences").set("Authorization", otherAuth).send({ mobileStartPage: "accounting" }).expect(403);
   });
   it("protects detailed address lookups and passes coordinate system and accuracy without HTTP caching", async () => {
     const weatherAddressService = { getAddress: vi.fn(async () => ({ status: "available", address: { name: "示例小区" } })) };

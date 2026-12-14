@@ -1,6 +1,6 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from "vue";
-import { Home, CloudSun, ListChecks, Smartphone, Check, X } from "@lucide/vue";
+import { Home, CloudSun, ListChecks, WalletCards, Smartphone, Check, X } from "@lucide/vue";
 import { MOBILE_START_PAGES } from "../../../shared/launchPreferences.mjs";
 import { getLaunchPreferences, saveLaunchPreferences } from "../api/client.js";
 import { showAppToast } from "../utils/appToast.js";
@@ -10,7 +10,8 @@ const emit = defineEmits(["saved"]);
 const pageDetails = {
   home: { icon: Home, description: "时钟、日历与工作倒计时" },
   weather: { icon: CloudSun, description: "先看看天气，安排今天的出行" },
-  "personal-todo": { icon: ListChecks, description: "从今天要处理的事项开始" }
+  "personal-todo": { icon: ListChecks, description: "从今天要处理的事项开始" },
+  accounting: { icon: WalletCards, description: "快捷记录收支，按日期查看账单" }
 };
 const dialog = ref(null), selected = ref("personal-todo"), loading = ref(false), saving = ref(false), error = ref("");
 let epoch = 0;

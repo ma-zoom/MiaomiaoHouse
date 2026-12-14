@@ -1,12 +1,17 @@
 <script setup>
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowDown, ArrowUp, Calendar, Check, Copy, FileText, Folder, ListTree, Loader2, RefreshCw, Search, X } from "@lucide/vue";
+import { ArrowDown, ArrowUp, Calendar, Check, Copy, FileText, Folder, FolderInput, ListTree, Loader2, RefreshCw, Search, X } from "@lucide/vue";
 import { getDocScheduleBlocks, getDocScheduleDateRange, getDocScheduleCategoryMeta } from "../api/client.js";
 import { attachCategoryMeta, categoryTitle } from "../../../shared/docScheduleCategory.mjs";
 import { showAppToast } from "../utils/appToast.js";
 import { copyMonthlyArchive, createMonthlyArchive, createReportCalendar, formatReportDate, getMonthRange, groupMonthlyDailyReports, splitReportSearch } from "../utils/monthlyDailyReport.js";
 
-const props = defineProps({ sessionToken: { type: String, required: true } });
+const props = defineProps({
+  sessionToken: { type: String, required: true },
+  today: { type: String, required: true },
+  importingCategory: Boolean
+});
+const emit = defineEmits(["importCategory"]);
 const now = new Date();
 const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 const month = ref(currentMonth);
@@ -340,7 +345,16 @@ onBeforeUnmount(() => {
               <h5><span class="monthly-category-index"><Folder :size="14" />{{ String(parentIndex + 1).padStart(2, '0') }}</span><ReportText :parts="parent.title" :current="matchIndex" /></h5>
               <div class="monthly-category-content">
                 <section v-for="category in parent.categories" :key="category.key" class="monthly-subcategory">
-                  <h6 v-if="category.name !== '常规' || category.meta?.stage"><ReportText :parts="category.title" :current="matchIndex" /></h6>
+                  <div v-if="category.name !== '常规' || category.meta?.stage" class="monthly-subcategory-heading">
+                    <h6><ReportText :parts="category.title" :current="matchIndex" /></h6>
+                    <button v-if="day.date !== today && category.name !== '常规'" type="button"
+                            class="monthly-import-category" :disabled="importingCategory"
+                            title="引入今日日报"
+                            :aria-label="`引入今日日报 · ${day.date} · ${parent.name} / ${category.name}`"
+                            @click="emit('importCategory', day.date, parent.name, category.name)">
+                      <FolderInput :size="13" aria-hidden="true" />引入今日
+                    </button>
+                  </div>
                   <div v-for="block in category.blocks" :key="block.id" class="monthly-entry" :class="{ 'todo-entry': block.block_type === 'todo', completed: block.block_type === 'todo' && block.completed, empty: !block.content }">
                     <span v-if="block.block_type === 'todo'" class="monthly-todo-state" :aria-label="block.completed ? '已完成' : '未完成'" :title="block.completed ? '已完成' : '未完成'"><Check v-if="block.completed" :size="12" /></span>
                     <span v-else class="monthly-text-dot" aria-hidden="true"></span>
@@ -442,7 +456,18 @@ html.dark .monthly-overview { --monthly-bg: var(--ma-dark-surface, #111827); --m
 .monthly-category-index { display: inline-flex; align-items: center; gap: 6px; color: var(--category-tone); font-size: 10px; font-weight: 600; letter-spacing: 1px; }
 .monthly-category-content { min-width: 0; padding: 10px 14px; }
 .monthly-subcategory + .monthly-subcategory { margin-top: 8px; }
-.monthly-subcategory h6 { display: flex; align-items: baseline; gap: 7px; font-size: 13px; font-weight: 700; padding: 3px 0 7px; overflow-wrap: anywhere; }
+.monthly-subcategory-heading { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-bottom: 4px; }
+.monthly-subcategory h6 { display: flex; flex: 1; min-width: 0; align-items: baseline; gap: 7px; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.monthly-overview .monthly-import-category {
+  flex-shrink: 0;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: color-mix(in srgb, var(--monthly-muted) 72%, var(--monthly-text));
+}
 .monthly-subcategory h6::before { content: ""; width: 5px; height: 5px; border-radius: 2px; background: var(--category-tone); flex-shrink: 0; align-self: center; }
 .monthly-entry { display: flex; align-items: flex-start; gap: 8px; padding: 4px 7px; border-radius: 7px; }
 .monthly-entry + .monthly-entry { margin-top: 4px; }
@@ -539,6 +564,7 @@ html.dark .archive-copy-error { color: #fecaca; background: #451a22; border-colo
   .monthly-category-index { flex-shrink: 0; }
   .monthly-category-index svg { display: none; }
   .monthly-category-content { padding: 8px; }
+  .monthly-overview .monthly-import-category { min-height: 44px; }
   .monthly-entry { gap: 6px; padding-inline: 2px; }
   .monthly-entry.todo-entry { padding: 5px 6px; }
   .monthly-entry p { font-size: 13px; }

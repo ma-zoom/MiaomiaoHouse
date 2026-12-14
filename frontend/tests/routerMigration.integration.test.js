@@ -20,7 +20,10 @@ const fixture = vi.hoisted(() => ({
   getCalendarEvents: vi.fn(), getAgenda: vi.fn(), getAgendaEntry: vi.fn(), saveAgenda: vi.fn(),
   getPersonalTodos: vi.fn(), getPersonalTodo: vi.fn(), updatePersonalTodo: vi.fn(),
   getDocScheduleBlocks: vi.fn(),
-  getDocScheduleCalendar: vi.fn()
+  getDocScheduleCalendar: vi.fn(),
+  getDocScheduleCategoryMeta: vi.fn(),
+  saveDocScheduleCategoryMeta: vi.fn(),
+  createDocScheduleBlock: vi.fn()
 }));
 
 vi.mock("../src/api/client.js", () => ({
@@ -43,9 +46,11 @@ vi.mock("../src/api/client.js", () => ({
   getPersonalTodo: fixture.getPersonalTodo,
   updatePersonalTodo: fixture.updatePersonalTodo,
   getDocScheduleBlocks: fixture.getDocScheduleBlocks,
-  createDocScheduleBlock: vi.fn(async (_token, item) => ({ item })),
+  createDocScheduleBlock: fixture.createDocScheduleBlock,
   getDocScheduleCalendar: fixture.getDocScheduleCalendar,
-  getDocScheduleCategoryMeta: vi.fn(async () => ({ items: [] })),
+  getDocScheduleCategoryMeta: fixture.getDocScheduleCategoryMeta,
+  saveDocScheduleCategoryMeta: fixture.saveDocScheduleCategoryMeta,
+  getDocScheduleDateRange: vi.fn(async () => ({})),
   getDocScheduleWeeklyReports: vi.fn(async () => ({ items: [] })),
   getDocScheduleDocumentLinks: vi.fn(async () => ({ links: [] }))
 }));
@@ -178,6 +183,9 @@ beforeEach(() => {
   fixture.getPersonalTodo.mockReset();
   fixture.updatePersonalTodo.mockReset();
   fixture.getDocScheduleBlocks.mockReset().mockResolvedValue({ items: [] });
+  fixture.getDocScheduleCategoryMeta.mockReset().mockResolvedValue({ items: [] });
+  fixture.saveDocScheduleCategoryMeta.mockReset();
+  fixture.createDocScheduleBlock.mockReset().mockImplementation(async (_token, item) => ({ item }));
   fixture.getDocScheduleCalendar.mockReset().mockImplementation(async (_token, month, pageSize) => ({ month, pageSize, days: [] }));
   probes.clear(); mounted.length = 0; removed.length = 0;
   localStorage.clear();
@@ -368,6 +376,13 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(router.currentRoute.value.name).toBe("weather");
     await router.push("/"); await flush();
     expect(router.currentRoute.value.name).toBe("home");
+    const accountingStart = await mountShell("/", user({ launchPreferences: { mobileStartPage: "accounting" } }));
+    expect(accountingStart.router.currentRoute.value.name).toBe("accounting");
+    const deniedAccountingStart = await mountShell("/", user({
+      permissions: { menuKeys: ["home"], canManageUsers: false, showSidebarPet: false },
+      launchPreferences: { mobileStartPage: "accounting" }
+    }));
+    expect(deniedAccountingStart.router.currentRoute.value.name).toBe("home");
     const linked = await mountShell("/personal-todo?todoId=3&date=2026-11-09", user({ launchPreferences: { mobileStartPage: "weather" } }));
     expect(linked.router.currentRoute.value.name).toBe("personal-todo");
     expect(linked.router.currentRoute.value.query.todoId).toBe("3");
@@ -795,6 +810,94 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     await flush();
     expect(restored.container.querySelector(".doc-fluid-background-toggle").getAttribute("aria-checked")).toBe("true");
     expect(localStorage.getItem("ma_doc_schedule_fluid_background:bob")).toBeNull();
+  });
+
+  it("将历史子分类复制到今日日报，重试补齐缺失的行和标签", async () => {
+    const dateKey = (date) => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+      .map((part) => String(part).padStart(2, "0")).join("-");
+    const today = dateKey(new Date());
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const historyDate = dateKey(yesterday);
+    const category = { parent_category: "项目", category: "需求" };
+    const historyRows = [
+      { id: "note", block_type: "text", content: "需求说明", completed: false, sequence: 1000 },
+      { id: "done", block_type: "todo", content: "复核需求", completed: true, todo_time: "09:15", sequence: 2000 },
+      { id: "later", block_type: "todo", content: "发布准备", completed: false, sequence: 3000 }
+    ].map((block) => ({ ...category, ...block, record_type: "daily", schedule_date: historyDate }));
+    const activeRow = { ...historyRows[0], id: "today-note", schedule_date: today };
+    const rows = [...historyRows, activeRow];
+    const metas = [{ ...category, schedule_date: historyDate, stage: "development", development_progress: 40, revision: 1 }];
+    fixture.getDocScheduleBlocks.mockImplementation(async (_token, start, end, { recordType }) => ({
+      items: recordType === "daily"
+        ? rows.filter((row) => (!start || row.schedule_date >= start) && (!end || row.schedule_date <= end))
+        : []
+    }));
+    fixture.getDocScheduleCategoryMeta.mockImplementation(async (_token, start, end) => ({
+      items: metas.filter((meta) => (!start || meta.schedule_date >= start) && (!end || meta.schedule_date <= end))
+    }));
+    fixture.saveDocScheduleCategoryMeta.mockImplementation(async (_token, value) => {
+      const item = { ...value, revision: 1 };
+      metas.push(item);
+      return { item };
+    });
+    let failOnce = true;
+    fixture.createDocScheduleBlock.mockImplementation(async (_token, item) => {
+      if (item.content === "发布准备" && failOnce) {
+        failOnce = false;
+        throw new Error("连接中断");
+      }
+      if (item.record_type === "daily") rows.push(item);
+      return { item };
+    });
+    const resolvePage = (name) => name === "doc-schedule" ? DocScheduleView : probePage(name);
+    const { container, router } = await mountShell("/doc-schedule", user(), createMemoryHistory(), resolvePage);
+    const tab = (title) => [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent.trim() === title);
+    await vi.waitFor(() => expect(tab("月度总览").disabled).toBe(false));
+    tab("月度总览").click();
+    if (historyDate.slice(0, 7) !== today.slice(0, 7)) {
+      const selector = () => container.querySelector('select[aria-label="查看月份"]');
+      await vi.waitFor(() => expect(selector()).not.toBeNull());
+      selector().value = historyDate.slice(0, 7);
+      selector().dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    const button = () => container.querySelector(".monthly-import-category");
+    const target = () => rows.filter((row) => row.schedule_date === today);
+    const notice = () => document.body.querySelector(".doc-schedule-toast");
+    await vi.waitFor(() => expect(button()).not.toBeNull());
+    const reader = container.querySelector(".monthly-reader");
+    reader.scrollTop = 120;
+    expect(container.querySelectorAll(".monthly-import-category")).toHaveLength(1);
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    button().click();
+    await vi.waitFor(() => expect(notice()?.getAttribute("role")).toBe("alert"));
+    expect(notice().textContent).toContain("已引入 1 条");
+    expect(reader.scrollTop).toBe(120);
+    expect(target()).toHaveLength(2);
+    notice().querySelector('[aria-label="关闭提示"]').click();
+    await vi.waitFor(() => expect(notice()).toBeNull());
+    expect(reader.scrollTop).toBe(120);
+
+    button().click();
+    await vi.waitFor(() => expect(notice()?.textContent).toContain("引入今日日报"));
+    expect(reader.scrollTop).toBe(120);
+    expect(target().map((row) => row.content)).toEqual(["需求说明", "复核需求", "发布准备"]);
+    expect(target()[1]).toMatchObject({ ...category, block_type: "todo", completed: true, todo_time: "09:15", sequence: 2000 });
+    expect(metas.find((meta) => meta.schedule_date === today)).toMatchObject({ ...category, stage: "development", development_progress: 40 });
+
+    button().click();
+    await vi.waitFor(() => expect(notice()?.textContent).toContain("已在今日日报中"));
+    expect(target()).toHaveLength(3);
+    expect(rows.filter((row) => row.schedule_date === historyDate)).toEqual(historyRows);
+    expect(fixture.saveDocScheduleCategoryMeta).toHaveBeenCalledTimes(1);
+
+    tab("日报记录").click();
+    const readToday = () => [...container.querySelectorAll(`#date-section-${today} textarea`)].map((field) => field.value);
+    await vi.waitFor(() => expect(readToday()).toContain("发布准备"));
+    await router.push("/");
+    await router.push("/doc-schedule");
+    await vi.waitFor(() => expect(readToday()).toContain("发布准备"));
   });
 
   it("快速日期导航记住每页天数并按相同页大小翻页和跳转日历", async () => {

@@ -62,7 +62,7 @@ import DocCategoryStagePicker from "./DocCategoryStagePicker.vue";
 import DocCategoryRecoveryDialog from "./DocCategoryRecoveryDialog.vue";
 import { createCategoryMetaController } from "../utils/docScheduleCategoryMeta.js";
 import { attachCategoryMeta, categoryMetaKey, categoryTitle } from "../../../shared/docScheduleCategory.mjs";
-import { escapeReportHtml } from "../utils/monthlyDailyReport.js";
+import { escapeReportHtml, planMonthlyCategoryImport } from "../utils/monthlyDailyReport.js";
 import WeeklyTodoDayPicker from "./WeeklyTodoDayPicker.vue";
 import DocMiniCalendar from "./DocMiniCalendar.vue";
 import FluidBackgroundToggle from "./FluidBackgroundToggle.vue";
@@ -356,7 +356,8 @@ const mobileTabOrder = ["records", "monthly", "reports", "private", "links"];
 const tabSwipe = useSwipeNavigation({
   horizontalRatio: 1.5,
   enabled: () => !loading.value && !openingMonthlyOverview.value && !refreshingRecords.value &&
-    !loadingSchedulePage.value && !loadingSelectedWeeklyReport.value && !importingPreviousWeeklyTodos.value && !savingDocumentLinks.value &&
+    !loadingSchedulePage.value && !loadingSelectedWeeklyReport.value && !importingPreviousWeeklyTodos.value &&
+    !importingMonthlyCategory.value && !savingDocumentLinks.value &&
     !transferringBlockId.value && movingBlockEdgeId.value === null &&
     !recoveryOpen.value && !categoryRecoveryOpen.value && !confirmModal.value.visible && openRowActionsId.value === null &&
     !importCategoryModalVisible.value && !importTodoModalVisible.value &&
@@ -368,6 +369,8 @@ const tabSwipe = useSwipeNavigation({
   onStep: step => switchDocScheduleTab(mobileTabOrder[mobileTabOrder.indexOf(activeDocScheduleTab.value) + step])
 });
 const openingMonthlyOverview = ref(false);
+const importingMonthlyCategory = ref(false);
+let refreshRecordsAfterMonthlyImport = false;
 let tabSwitchRevision = 0;
 const weeklyReportHistory = ref([]);
 const loadingWeeklyReportHistory = ref(false);
@@ -1312,10 +1315,12 @@ async function loadBlocks(page = schedulePage.value, pageSize = schedulePageSize
     selectedWeeklyPeriodStart.value = periodStart;
     applyDefaultCollapsedDates();
     await loadWeeklyReportHistory();
+    return true;
   } catch (error) {
     console.error("加载日程失败", error);
     syncStatus.value = "error";
     showToastNotification(error.message || "加载失败，当前编辑已保留，请重试", "error");
+    return false;
   } finally {
     loading.value = false;
     nextTick(() => {
@@ -1421,7 +1426,7 @@ async function selectWeeklyReport() {
 }
 
 async function switchDocScheduleTab(tab) {
-  if (importingPreviousWeeklyTodos.value || loadingSelectedWeeklyReport.value) return;
+  if (importingPreviousWeeklyTodos.value || loadingSelectedWeeklyReport.value || importingMonthlyCategory.value) return;
   const revision = ++tabSwitchRevision;
   if (tab === "monthly") {
     openingMonthlyOverview.value = true;
@@ -1444,6 +1449,51 @@ async function switchDocScheduleTab(tab) {
     if (revision !== tabSwitchRevision) return;
   }
   activeDocScheduleTab.value = tab;
+  if (tab === "records" && refreshRecordsAfterMonthlyImport) {
+    const loaded = await loadBlocks();
+    refreshRecordsAfterMonthlyImport = !loaded;
+  }
+}
+
+async function importMonthlyCategory(date, parent, category) {
+  const today = todayStr.value;
+  if (date === today || category === "常规" || importingMonthlyCategory.value) return;
+
+  importingMonthlyCategory.value = true;
+  let createdCount = 0;
+  try {
+    await flushPendingBlockWrites();
+    const [origin, destination] = await Promise.all([
+      getDocScheduleBlocks(props.sessionToken, date, date, { recordType: "daily" }),
+      getDocScheduleBlocks(props.sessionToken, today, today, { recordType: "daily" })
+    ]);
+    const source = (origin.items || []).filter((row) => row.schedule_date === date
+      && (row.parent_category || "默认") === parent && row.category === category);
+    if (!source.length) {
+      showToastNotification("原子分类已更新，请刷新月度总览后重试", "warning");
+      return;
+    }
+
+    const rows = planMonthlyCategoryImport(source, destination.items || [], today, generateUUID);
+    syncStatus.value = "saving";
+    for (const row of rows) {
+      // A failed response may follow a successful write, so reload the records even on failure.
+      refreshRecordsAfterMonthlyImport = true;
+      await createDocScheduleBlock(props.sessionToken, row);
+      createdCount++;
+    }
+    await inheritCategoryStages(date, source, [], today);
+    syncStatus.value = "synced";
+    showToastNotification(createdCount
+      ? `已将「${category}」的 ${createdCount} 条记录引入今日日报`
+      : `「${category}」的记录已在今日日报中`, createdCount ? "success" : "info");
+  } catch (error) {
+    syncStatus.value = "error";
+    console.error("引入月度总览子分类失败", error);
+    showToastNotification(createdCount ? `已引入 ${createdCount} 条，其余内容未确认，重试将跳过已有记录` : "引入未完成，请重试", "error");
+  } finally {
+    importingMonthlyCategory.value = false;
+  }
 }
 
 async function changeSchedulePage(page) {
@@ -4236,7 +4286,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <MonthlyDailyOverview v-if="activeDocScheduleTab === 'monthly'" :session-token="sessionToken" />
+    <MonthlyDailyOverview v-if="activeDocScheduleTab === 'monthly'" :session-token="sessionToken"
+                          :today="todayStr" :importing-category="importingMonthlyCategory"
+                          @import-category="importMonthlyCategory" />
     <WorkReportView v-if="activeDocScheduleTab === 'reports'"
                     :session-token="sessionToken" :storage-scope="storageScope" :before-read="flushPendingBlockWrites"
                     :active="activeDocScheduleTab === 'reports'" :today="todayStr" />

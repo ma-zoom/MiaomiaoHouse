@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { shouldOpenTodoOnLaunch, resolveLaunchPage } from "../src/utils/homeScreenStart.js";
 
 test("account preference opens each selected mobile page in a regular browser too", () => {
-  for (const mobileStartPage of ["home", "weather", "personal-todo"]) {
+  for (const mobileStartPage of ["home", "weather", "personal-todo", "accounting"]) {
     assert.equal(resolveLaunchPage({ location: { pathname: "/" }, navigator: { userAgent: "iPhone" }, mobileStartPage, canAccess: () => true }), mobileStartPage);
   }
 });
 test("launch preference preserves deep links and desktops, and respects revoked permissions", () => {
   const base = { location: { pathname: "/" }, navigator: { userAgent: "Android" }, mobileStartPage: "weather", canAccess: key => key === "home" };
   assert.equal(resolveLaunchPage(base), "home");
+  assert.equal(resolveLaunchPage({ ...base, mobileStartPage: "accounting" }), "home");
   assert.equal(resolveLaunchPage({ ...base, location: { pathname: "/personal-todo", search: "?todoId=5" } }), null);
   assert.equal(resolveLaunchPage({ ...base, location: { pathname: "/", hash: "#target" } }), null);
   assert.equal(resolveLaunchPage({ ...base, navigator: { userAgent: "Windows" } }), null);

@@ -1,4 +1,5 @@
 import { categoryTitle } from "../../../shared/docScheduleCategory.mjs";
+import { getDocScheduleBlockPayload } from "./docScheduleTransfer.js";
 
 export function getMonthRange(month) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("月份格式不正确");
@@ -55,6 +56,39 @@ export function groupMonthlyDailyReports(items, month) {
       return { name, categories };
     })
   }));
+}
+
+export function planMonthlyCategoryImport(source, target, today, uuid) {
+  if (!source.length) return [];
+  const { parent_category: parent, category } = getDocScheduleBlockPayload(source[0]);
+  // Match occurrences in the destination so repeated source rows keep their multiplicity.
+  const rowKey = (row) => JSON.stringify([row.block_type, row.content || "", row.todo_time || null]);
+  const existing = new Map();
+  for (const row of target) {
+    if ((row.parent_category || "默认") !== parent || (row.category || "常规") !== category) continue;
+    const key = rowKey(row);
+    existing.set(key, (existing.get(key) || 0) + 1);
+  }
+  let sequence = target.reduce((max, row) => Math.max(max, Number(row.sequence) || 0), 0);
+  const rows = [];
+  for (const row of [...source].sort((a, b) => a.sequence - b.sequence)) {
+    const key = rowKey(row);
+    const count = existing.get(key) || 0;
+    if (count) {
+      existing.set(key, count - 1);
+      continue;
+    }
+    sequence += 1000;
+    rows.push({
+      ...getDocScheduleBlockPayload(row),
+      id: uuid(),
+      schedule_date: today,
+      record_type: "daily",
+      period_start: null,
+      sequence
+    });
+  }
+  return rows;
 }
 
 export function formatReportDate(date) {
