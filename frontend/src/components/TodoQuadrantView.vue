@@ -14,6 +14,7 @@ import {
   Check,
   Clock,
   Flame,
+  Funnel,
   Target,
   Feather,
   Repeat,
@@ -46,18 +47,20 @@ import {
   getHolidayOverrides
 } from "../api/client.js";
 import {
-  getChinaStatutoryHoliday,
   getChineseLunarInfo
 } from "../utils/chinaHolidays.js";
 import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
 import { dismissAppToast, showAppToast } from "../utils/appToast.js";
 import { forceRefreshCurrentPage } from "../utils/forceRefreshPage.js";
+import { annualRule, HOLIDAY_CHANGE_KEY } from "../utils/calendarHolidays.js";
+import { filterNames, planningRange, backlogTasks, needsIndividualEdit, isPendingTask, taskProgress } from "../utils/todoPlanning.js";
+import TodoPlanner from "./TodoPlanner.vue";
 import { calendarViews, isDateKey } from "../utils/calendarDates.js";
-import { listenForTodos, pastReminder, recentTodoRange, recentTodos, shiftedReminder, todoRequestId, todoTarget } from "../utils/todoBridge.js";
+import { listenForTodos, pastReminder, recentTodos, shiftedReminder, todoRequestId, todoTarget } from "../utils/todoBridge.js";
 import AgendaEditor from "./agenda/AgendaEditor.vue";
 import { useAgendaActions } from "./agenda/useAgendaActions.js";
 import { getAgenda, getLegacyAgendaEntry, saveAgenda } from "../api/client.js";
-import { asTask, carryoverItems, readAgendaList, recentAgenda, taskDays, taskInfo } from "../utils/agendaItems.js";
+import { asTask, agendaTarget, carryoverItems, readAgendaList, recentAgenda, taskDays, taskInfo } from "../utils/agendaItems.js";
 import TodoTaskList from "./TodoTaskList.vue";
 import TodoMobileMoreMenu from "./TodoMobileMoreMenu.vue";
 import { TODO_SWIPE, useTodoSwipe } from "../utils/useTodoSwipe.js";
@@ -233,7 +236,6 @@ function locateCalendarEntry(entry) {
   openCalendar({ entry });
 }
 function editAgenda(entry) { agenda.open({ entry }); }
-function isPendingTask(task) { return task.entry ? task.entry.status === "open" : !task.completed; }
 async function agendaMutation(todo, action, changes) {
   if (agenda.busy.value) return;
   setTodoMutating(todo.id, true);
@@ -245,6 +247,8 @@ async function agendaMutation(todo, action, changes) {
   }
 }
 const holidayOverrides = ref([]);
+const rulesReady = ref(false);
+const shiftRules = computed(() => new Map(holidayOverrides.value.map(item => [item.date, item])));
 const loading = ref(true);
 const hasLoadedTodos = ref(false);
 const todosLoadError = ref("");
@@ -543,7 +547,7 @@ function closeUnclassified() {
 }
 
 function handleDialogKeydown(event) {
-  if (agendaEditor.value) return;
+  if (plannerOpen.value || agendaEditor.value) return;
   const activeDialog = confirmModal.value.visible
     ? confirmDialogRef.value
     : editing.value.visible
@@ -948,14 +952,11 @@ const monthGrid = computed(() => {
     const key = formatDateKey(dayDate);
     const week = getChineseWeekNumber(dayDate);
     const lunarInfo = getChineseLunarInfo(dayDate);
-    const statutoryHoliday = getChinaStatutoryHoliday(dayDate, lunarInfo);
-    const override = getHolidayOverride(dayDate);
+    const override = getHolidayOverride(dayDate) ?? annualRule(key);
     const isWorkdayOverride = override?.type === "workday";
     const holiday = override?.type === "holiday"
       ? { name: override.name || "公司放假" }
-      : isWorkdayOverride
-        ? null
-        : statutoryHoliday;
+      : null;
 
     cells.push({
       key,
@@ -993,20 +994,60 @@ const todosByDate = computed(() => {
   return map;
 });
 
-const recent = ref(false);
-const recentRange = computed(() => recentTodoRange(today.value));
+const plannerOpen = ref(false);
+const filter = ref("day");
+const recent = computed(() => filter.value === "recent" || filter.value === "backlog");
+const filterTitle = computed(() => filterNames[filter.value]);
+const recentRange = computed(() => planningRange(filter.value, selectedDate.value, today.value));
 const recentLabel = computed(() => recentRange.value.map(d => d.slice(5).replace("-", "/")).join(" – "));
+const plannerLabel = computed(() => recent.value ? recentLabel.value : selectedDate.value === today.value ? "今天" : selectedDate.value);
+function applyFilter(scope, date) {
+  plannerOpen.value = false;
+  if (!isDateKey(date)) return;
+  selectDate(date);
+  filter.value = scope;
+}
+function togglePending() {
+  if (modeSwitchDisabled.value) return;
+  if (recent.value) return goToday();
+  filter.value = filter.value === "open" ? "day" : "open";
+}
+const pendingButtonLabel = computed(() => recent.value ? "回到今天" : filter.value === "open" ? "显示全部" : "只看未完成");
 function toggleRecent() {
   if (modeSwitchDisabled.value) return;
-  if (recent.value) recent.value = false;
-  else {
-    selectDate(today.value);
-    recent.value = true;
-  }
+  applyFilter(recent.value ? "day" : "recent", today.value);
 }
-const selectedTodos = computed(() => recent.value
-  ? props.unifiedAgenda ? recentAgenda(todos.value, recentRange.value) : recentTodos(todos.value, recentRange.value)
-  : todosByDate.value.get(selectedDate.value) || []);
+async function editPlanned(row) {
+  plannerOpen.value = false;
+  await nextTick();
+  await openEdit(row);
+}
+async function movePlanned(row, target, signal) {
+  if (signal.aborted || !isDateKey(target) || !isPendingTask(row) || needsIndividualEdit(row)
+    || !todos.value.includes(row) || (row.workspace_id && Number(row.workspace_id) !== loadedTodosWorkspaceId)) {
+    throw new Error("清单或事项已更新，请重新选择。");
+  }
+  if (row.entry) {
+    return saveAgenda(props.sessionToken, "update", row.entry.itemId, {
+      ...agendaTarget("list", row.entry), requestId: todoRequestId(), scope: "single", changes: {date:target}
+    }, signal);
+  }
+  return updatePersonalTodo(props.sessionToken, row.id, {
+    expectedWorkspaceId: row.workspace_id, todo_date: target, revision: row.revision
+  }, signal);
+}
+const scopeTodos = computed(() => {
+  if (filter.value === "backlog") return backlogTasks(todos.value, recentRange.value, today.value);
+  if (filter.value === "recent") return props.unifiedAgenda
+    ? recentAgenda(todos.value, recentRange.value) : recentTodos(todos.value, recentRange.value);
+  return todosByDate.value.get(selectedDate.value) || [];
+});
+const selectedTodos = computed(() => {
+  const rows = scopeTodos.value;
+  if (filter.value === "open") return rows.filter(isPendingTask);
+  if (filter.value === "done") return rows.filter(row => row.completed);
+  return rows;
+});
 const sortedTodos = computed(() => [...selectedTodos.value].sort(compareTodos));
 const unclassifiedTodos = computed(() => sortedTodos.value.filter(todo => todo.quadrant === null));
 watch(unclassifiedTodos, () => {
@@ -1031,17 +1072,11 @@ function quadrantTodos(quadrantKey) {
     .sort(compareTodos);
 }
 
-function quadrantStats(quadrantKey) {
-  const items = quadrantTodos(quadrantKey);
-  const done = items.filter((t) => t.completed).length;
-  return { total: items.length, done };
+function quadrantCount(key) {
+  const stats = taskProgress(scopeTodos.value.filter(todo => todo.quadrant === key));
+  return filter.value === "done" ? stats.done : stats.pending;
 }
-
-const dayStats = computed(() => {
-  const total = selectedTodos.value.filter(t => t.completed || isPendingTask(t)).length;
-  const done = selectedTodos.value.filter((t) => t.completed).length;
-  return { total, done };
-});
+const dayStats = computed(() => taskProgress(scopeTodos.value));
 
 const dayCompletionRate = computed(() => (
   dayStats.value.total
@@ -1076,7 +1111,7 @@ const selectedDateLabel = computed(() => {
 });
 
 const mobileDateHeading = computed(() => {
-  if (recent.value) return "近期未完成";
+  if (recent.value) return filterTitle.value;
   const date = parseDateKey(selectedDate.value);
   const weekLabel = ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
   return `${date.getMonth() + 1}/${date.getDate()} 周${weekLabel}`;
@@ -1084,7 +1119,7 @@ const mobileDateHeading = computed(() => {
 
 const mobileDateHint = computed(() => {
   if (recent.value) return recentLabel.value;
-  const parts = [];
+  const parts = filter.value === "day" || workMode.value === "quadrant" ? [] : [filterTitle.value];
   if (selectedDate.value === today.value) parts.push("今天");
   if (workspaceLoadStatus.value === "loading") parts.push("状态加载中");
   else if (workspaceLoadStatus.value === "error") parts.push("共享状态未知");
@@ -1130,6 +1165,7 @@ function setSyncStatus(status) {
 }
 
 function clearWorkspaceTasks() {
+  plannerOpen.value = false;
   workspace.value = emptyWorkspace();
   workspaceLoadStatus.value = "loading";
   todos.value = [];
@@ -1151,7 +1187,7 @@ async function fetchTodos(options = {}) {
     const [year, month] = visibleMonth.value.split("-").map(Number);
     const calendarStart = formatDateKey(new Date(year, month - 1, 1 - 7));
     const calendarEnd = formatDateKey(new Date(year, month, 7));
-    const selectedStart = addDays(selectedDate.value, -7);
+    const selectedStart = filter.value === "backlog" ? recentRange.value[0] : addDays(selectedDate.value, -7);
     const selectedEnd = addDays(selectedDate.value, 7);
     const start = calendarStart < selectedStart ? calendarStart : selectedStart;
     const end = calendarEnd > selectedEnd ? calendarEnd : selectedEnd;
@@ -1277,7 +1313,7 @@ async function handleTodoMutationError(error) {
 }
 
 function selectDate(key) {
-  recent.value = false;
+  filter.value = "day";
   selectedDate.value = key;
   visibleMonth.value = key.slice(0, 7);
   if (monthExpanded.value) {
@@ -1319,12 +1355,14 @@ async function openQuickAdd(quadrantKey, returnFocus = document.activeElement) {
     showCollaborationMessage("待办工作区尚未载入，请刷新后再试。", "info");
     return;
   }
+  // 遗留列表的选中日是分段终点，不应把新待办默认写到过去。
+  const defaultDate = filter.value === "backlog" ? todayKey() : selectedDate.value;
   if (props.unifiedAgenda) {
     if (String(loadedTodosWorkspaceId) !== String(workspace.value?.id)) {
       showCollaborationMessage("待办清单已变化，请刷新后再试。", "info");
       return;
     }
-    return agenda.create(selectedDate.value, "", workMode.value === "simple" ? null : (quadrantKey ?? 2));
+    return agenda.create(defaultDate, "", workMode.value === "simple" ? null : (quadrantKey ?? 2));
   }
   if (quickAdd.value.visible) {
     quickAddInputRef.value?.focus({ preventScroll: true });
@@ -1333,7 +1371,7 @@ async function openQuickAdd(quadrantKey, returnFocus = document.activeElement) {
   }
   quickAddReturnFocusElement = returnFocus;
   const quadrant = workMode.value === "simple" ? null : (quadrantKey ?? quickAdd.value.quadrant ?? 2);
-  quickAdd.value = { ...createQuickAddDraft(quadrant), visible: true, todoDate: selectedDate.value,
+  quickAdd.value = { ...createQuickAddDraft(quadrant), visible: true, todoDate: defaultDate,
     expectedWorkspaceId: loadedTodosWorkspaceId, requestId: todoRequestId() };
   await nextTick();
   quickAddInputRef.value?.focus({ preventScroll: true });
@@ -1386,7 +1424,9 @@ async function saveQuickTodo() {
     quickAdd.value = createQuickAddDraft(draft.quadrant);
     setSyncStatus("synced");
     restoreFocus(quickAddReturnFocusElement);
-    if (result.item && result.item.todo_date !== selectedDate.value) selectDate(result.item.todo_date);
+    if (result.item && (result.item.todo_date !== selectedDate.value || filter.value === "done")) {
+      selectDate(result.item.todo_date);
+    }
   } catch (error) {
     if (quickAdd.value !== draft) return;
     if (handleLostWorkspace(error)) return;
@@ -1749,15 +1789,25 @@ function switchViewMode(mode) {
   todoPreferences.update({ quadrantLayout: mode });
 }
 
+let holidayRequest;
 async function loadHolidayOverrides() {
+  holidayRequest?.abort();
+  const request = new AbortController();
+  holidayRequest = request;
   try {
-    const result = await getHolidayOverrides(props.sessionToken);
+    const result = await getHolidayOverrides(props.sessionToken, request.signal);
+    if (request.signal.aborted) return false;
     holidayOverrides.value = Array.isArray(result.items) ? result.items : [];
-    return true;
-  } catch (error) {
-    holidayOverrides.value = [];
+    rulesReady.value = Array.isArray(result.items);
+    return rulesReady.value;
+  } catch {
+    if (!request.signal.aborted) rulesReady.value = false;
     return false;
   }
+}
+
+function handleHolidayStorage(event) {
+  if (event.key === HOLIDAY_CHANGE_KEY) void loadHolidayOverrides();
 }
 
 function refreshTodayState() {
@@ -1765,7 +1815,10 @@ function refreshTodayState() {
   if (nextToday === today.value) return false;
   const previousToday = today.value;
   today.value = nextToday;
-  if (selectedDate.value === previousToday) {
+  if (filter.value === "backlog" && selectedDate.value === addDays(previousToday, -1)) {
+    selectedDate.value = addDays(nextToday, -1);
+    visibleMonth.value = selectedDate.value.slice(0, 7);
+  } else if (selectedDate.value === previousToday) {
     selectedDate.value = nextToday;
     const nextMonth = nextToday.slice(0, 7);
     if (visibleMonth.value === nextMonth) void fetchTodos({ showLoading: false });
@@ -1786,7 +1839,7 @@ function scheduleTodayRefresh() {
 
 let notificationNavigation = 0;
 let notificationNavigationPending = false;
-watch(visibleMonth, () => {
+watch([visibleMonth, () => filter.value === "backlog" ? selectedDate.value : ""], () => {
   if (!notificationNavigationPending) void fetchTodos({ showLoading: false });
 });
 async function revealNotificationTodo(target) {
@@ -1853,6 +1906,7 @@ watch(() => [props.notificationTarget, todoPreferences.ready.value], ([target, r
 function handleVisibilityChange() {
   if (document.visibilityState === "visible") {
     refreshTodayState();
+    void loadHolidayOverrides();
     void Promise.all([fetchWorkspace(), todoPreferences.refresh(), notificationNavigationPending ? Promise.resolve() : fetchTodos({ showLoading: false })]);
   }
 }
@@ -2021,6 +2075,7 @@ onMounted(() => {
   });
   void loadHolidayOverrides();
   scheduleTodayRefresh();
+  window.addEventListener("storage", handleHolidayStorage);
   document.addEventListener("visibilitychange", handleVisibilityChange);
   document.addEventListener("keydown", handleDialogKeydown);
   window.addEventListener("resize", syncMobileInputViewport);
@@ -2048,6 +2103,8 @@ onUnmounted(() => {
   if (fisheyeRafId) cancelAnimationFrame(fisheyeRafId);
   window.removeEventListener("mousemove", onWeekMouseMove);
   window.removeEventListener("mouseup", onWeekMouseUp);
+  holidayRequest?.abort();
+  window.removeEventListener("storage", handleHolidayStorage);
   document.removeEventListener("visibilitychange", handleVisibilityChange);
   document.removeEventListener("keydown", handleDialogKeydown);
   window.visualViewport?.removeEventListener("resize", syncMobileInputViewport);
@@ -2057,6 +2114,10 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <TodoPlanner v-if="plannerOpen" :rows="sortedTodos" :filter="filter" :today="today" :date="selectedDate"
+    :label="plannerLabel" :quadrants="QUADRANTS" :overrides="shiftRules" :ready="rulesReady"
+    :move="movePlanned" :reload="() => fetchTodos({ showLoading: false })"
+    @edit="editPlanned" @filter="applyFilter" @close="plannerOpen=false" />
   <AgendaEditor v-if="agendaEditor" :key="agendaEditor.serial" :context="agendaEditor" :token="sessionToken" :can-locate="canOpenCalendar"
     @choose="editAgenda" @saved="agenda.changed" @refresh="fetchTodos({showLoading:false})" @close="agenda.close" @locate="locateCalendarEntry" />
   <div ref="todoPageRef" class="todo-page todo-modern relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-50/70 dark:bg-slate-950/30"
@@ -2202,8 +2263,8 @@ onUnmounted(() => {
       </div>
       <div class="mobile-header-tools">
         <nav class="todo-mobile-mode-switch todo-mode-options" aria-label="待办模式">
-          <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')">普通清单</button>
           <button type="button" :aria-pressed="workMode === 'quadrant'" :disabled="modeSwitchDisabled" @click="switchWorkMode('quadrant')">四象限</button>
+          <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')">普通清单</button>
         </nav>
         <button type="button" class="mobile-header-action" :disabled="!todoPreferences.ready.value"
           aria-label="回到今天" title="回到今天" @click="goToday">
@@ -2215,8 +2276,12 @@ onUnmounted(() => {
         </button>
         <TodoMobileMoreMenu :disabled="!todoPreferences.ready.value" :has-preference-error="todoPreferences.status.value === 'error'">
           <template #default="{ close }">
+            <button type="button" role="menuitem" class="todo-more-action tp-open" :disabled="modeSwitchDisabled"
+              @click="close(); plannerOpen=true"><CalendarDays class="h-4 w-4"/>筛选与改期</button>
+            <button v-if="filter !== 'backlog'" type="button" role="menuitem" class="todo-more-action" :disabled="modeSwitchDisabled"
+              @click="close(); applyFilter('backlog', addDays(today,-1))"><ListIcon class="h-4 w-4"/>遗留待办</button>
             <button type="button" role="menuitem" class="todo-more-action todo-recent" :disabled="modeSwitchDisabled"
-              @click="close(); toggleRecent()"><ListIcon class="h-4 w-4" />{{ recent ? '返回当天待办' : '近期未完成' }}</button>
+              @click="close(); toggleRecent()"><ListIcon class="h-4 w-4" />{{ recent ? '回到今天' : '近期未完成' }}</button>
             <button v-if="origin" type="button" role="menuitem" class="todo-more-action" @click="close(); returnCalendar()">
               <ChevronLeft class="h-4 w-4" />返回原日历
             </button>
@@ -2227,7 +2292,7 @@ onUnmounted(() => {
               <button type="button" role="menuitem" class="todo-more-action" @click="close(); shiftWeek(-7)"><ChevronLeft class="h-4 w-4" aria-hidden="true" />上一周</button>
               <button type="button" role="menuitem" class="todo-more-action" @click="close(); shiftWeek(7)">下一周<ChevronRight class="h-4 w-4" aria-hidden="true" /></button>
             </div>
-            <button type="button" role="menuitem" class="todo-more-action" :disabled="carryoverAction.loading"
+            <button v-if="!recent" type="button" role="menuitem" class="todo-more-action" :disabled="carryoverAction.loading"
               :aria-label="`顺延${previousDateLabel}未完成待办到当前日期`" @click="close(); carryoverPreviousTodos()">
               <Loader2 v-if="carryoverAction.loading" class="h-4 w-4 animate-spin" /><Repeat v-else class="h-4 w-4" />顺延昨日未完成
             </button>
@@ -2248,12 +2313,21 @@ onUnmounted(() => {
 
     <nav class="todo-mode-toolbar todo-desktop-only" aria-label="待办模式">
       <div class="todo-mode-options">
-        <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')"><ListIcon class="h-4 w-4" />普通清单</button>
         <button type="button" :aria-pressed="workMode === 'quadrant'" :disabled="modeSwitchDisabled" @click="switchWorkMode('quadrant')"><LayoutGrid class="h-4 w-4" />四象限</button>
+        <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')"><ListIcon class="h-4 w-4" />普通清单</button>
       </div>
       <div class="todo-bridge">
-        <button type="button" class="todo-recent" :disabled="modeSwitchDisabled" :aria-pressed="recent" @click="toggleRecent">
-          <ListIcon :size="15" />近期未完成
+        <button v-if="!recent" type="button" class="todo-focus-open" :aria-pressed="filter === 'open'"
+          :disabled="modeSwitchDisabled" @click="togglePending">
+          <Funnel :size="15" />{{ pendingButtonLabel }}
+        </button>
+        <button type="button" class="tp-open" :disabled="modeSwitchDisabled" aria-haspopup="dialog"
+          aria-label="筛选与改期" @click="plannerOpen=true">
+          <ListIcon :size="15" />{{ filter === "day" ? "筛选与改期" : filterTitle + " · 改期" }}
+        </button>
+        <button type="button" class="todo-recent" :disabled="modeSwitchDisabled"
+          @click="recent ? goToday() : applyFilter('backlog', addDays(today,-1))">
+          {{ recent ? "回今天" : "遗留待办" }}
         </button>
         <button v-if="origin" type="button" @click="returnCalendar"><ChevronLeft :size="15" />返回原日历</button>
         <button v-if="canOpenCalendar" type="button" @click="openCalendar()"><CalendarDays :size="15" />在日历查看这天</button>
@@ -2319,13 +2393,17 @@ onUnmounted(() => {
                 <span v-if="dayStats.total > 0 && dayStats.done === dayStats.total" class="absolute text-[8px] font-bold text-emerald-500">✓</span>
               </div>
               <span class="todo-mobile-board-ribbon">
-                <template v-if="recent">近期未完成</template>
+                <template v-if="filter !== 'day'">{{ filterTitle }}</template>
                 <template v-else-if="selectedDate === today">{{ viewMode === 'grid' ? '今日四象限' : '今日待办清单' }}</template>
                 <template v-else><span>{{ selectedDateCompact.date }}</span><wbr><span>{{ viewMode === 'grid' ? '四象限' : '清单' }}</span></template>
               </span>
-              <span class="todo-mobile-board-progress">{{ dayStats.done }}/{{ dayStats.total }}</span>
+              <span class="todo-mobile-board-progress">{{ recent ? dayStats.pending + " 项" : "已完成 " + dayStats.done + "/" + dayStats.total }}</span>
             </div>
             <div class="todo-mobile-board-actions flex shrink-0 items-center gap-2">
+              <button type="button" class="todo-toolbar-action todo-focus-open" :disabled="modeSwitchDisabled"
+                :aria-pressed="recent ? undefined : filter === 'open'" @click="togglePending">
+                <Funnel v-if="!recent" class="h-4 w-4" aria-hidden="true" />{{ pendingButtonLabel }}
+              </button>
               <button type="button" class="todo-toolbar-action todo-unclassified-trigger" aria-haspopup="dialog"
                 :aria-label="unclassifiedTodos.length ? `待分类，${unclassifiedTodos.length} 项` : '待分类'" @click="openUnclassified($event.currentTarget)">
                 <Inbox class="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -2366,7 +2444,7 @@ onUnmounted(() => {
                   </span>
                   <div class="min-w-0">
                     <h3 class="truncate text-[13px] font-bold">{{ quadrant.title }}</h3>
-                    <p class="text-[10px] font-medium opacity-65">{{ quadrantStats(quadrant.key).done }}/{{ quadrantStats(quadrant.key).total }}</p>
+                    <p class="text-[10px] font-medium opacity-65">{{ quadrantCount(quadrant.key) }} 项</p>
                   </div>
                 </div>
               </header>
@@ -2480,7 +2558,7 @@ onUnmounted(() => {
                     <component :is="quadrant.icon" class="h-3.5 w-3.5" />
                   </span>
                   <h3 class="text-xs font-bold">{{ quadrant.title }}</h3>
-                  <span class="todo-q-count">{{ quadrantStats(quadrant.key).total - quadrantStats(quadrant.key).done }}</span>
+                  <span class="todo-q-count">{{ quadrantCount(quadrant.key) }}</span>
                 </div>
               </div>
 
@@ -2660,7 +2738,12 @@ onUnmounted(() => {
           </div>
         </div>
         <div class="todo-calendar-tools">
+          <button v-if="recent" type="button" class="todo-calendar-action"
+            :disabled="modeSwitchDisabled" @click="plannerOpen = true">
+            <CalendarDays class="h-3.5 w-3.5" />改期
+          </button>
           <button
+            v-else
             type="button"
             class="todo-calendar-action"
             :disabled="carryoverAction.loading"
@@ -2734,7 +2817,7 @@ onUnmounted(() => {
       <section class="todo-side-insight" aria-label="当天概览">
         <article class="todo-side-card">
           <header class="todo-side-card-head">
-            <h3>{{ recent ? '近期未完成' : '当天概览' }}</h3>
+            <h3>{{ recent ? filterTitle : "当天概览" }}</h3>
             <span>{{ recent ? recentLabel : selectedDateCompact.date }}</span>
           </header>
           <p v-if="recent" class="todo-side-stat">共 {{ dayStats.total }} 项</p>
@@ -2806,7 +2889,7 @@ onUnmounted(() => {
           </div>
           <div class="flex items-center gap-1">
             <span class="todo-q-count tabular-nums">
-              {{ quadrantStats(quadrant.key).total - quadrantStats(quadrant.key).done }}
+              {{ quadrantCount(quadrant.key) }}
             </span>
             <button
               type="button"
@@ -2911,7 +2994,7 @@ onUnmounted(() => {
           <div class="flex items-center gap-1.5" :class="quadrant.titleText">
             <span class="todo-q-icon"><component :is="quadrant.icon" class="h-3.5 w-3.5" /></span>
             <h3 class="text-xs font-medium">{{ quadrant.title }}</h3>
-            <span class="todo-q-count">{{ quadrantStats(quadrant.key).total - quadrantStats(quadrant.key).done }}</span>
+            <span class="todo-q-count">{{ quadrantCount(quadrant.key) }}</span>
           </div>
           <button
             type="button"

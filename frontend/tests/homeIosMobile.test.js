@@ -3,7 +3,7 @@ import { createApp, nextTick, ref } from "vue";
 import IosBottomSheet from "../src/components/IosBottomSheet.vue";
 import ClockHome from "../src/components/ClockHome.vue";
 import CalendarHolidays from "../src/components/calendar/CalendarHolidays.vue";
-import { shanghaiToday } from "../src/utils/calendarDates.js";
+import { dayOffset, shanghaiToday } from "../src/utils/calendarDates.js";
 import { getAgenda } from "../src/api/client.js";
 
 const apiMocks = vi.hoisted(() => ({
@@ -280,12 +280,49 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
     expect(again.querySelector("article")).toBeNull();
   });
 
+  it("主页在跨年后跟随本月，保留手动浏览的其他月份", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-31T23:58:00+08:00"));
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const app = createApp(ClockHome, { sessionToken: "test-token", storageScope: "year-change" });
+      app.mount(host);
+      mountedApps.push({ app, host });
+      await flushUi();
+      const today = () => host.querySelector(".calendar-day-motion.is-today")?.dataset.date;
+      expect(today()).toBe("2026-12-31");
+      vi.setSystemTime(new Date("2027-01-01T00:01:00+08:00"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flushUi();
+      expect(today()).toBe("2027-01-01");
+
+      host.querySelector('.calendar-nav-button[aria-label="上个月"]').click();
+      await nextTick();
+      vi.setSystemTime(new Date("2027-02-01T00:01:00+08:00"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flushUi();
+      expect(host.querySelector('[data-date="2026-12-01"]')).not.toBeNull();
+      host.querySelector('.calendar-nav-button[aria-label="回到今天"]').click();
+      await nextTick();
+      expect(today()).toBe("2027-02-01");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("主页使用日历数据和选中日期，移除假期设置，工时设置仍支持保存和恢复", async () => {
     window.visualViewport = createMockVisualViewport(844, 0);
 
     const navigate = vi.fn();
     const today = shanghaiToday();
-    apiMocks.holidayItems = [{ date: today, type: "holiday", name: "公司休假" }];
+    const returnDate = dayOffset(today, 2);
+    apiMocks.holidayItems = [
+      { date: dayOffset(today, -1), type: "workday", name: "上班" },
+      { date: today, type: "holiday", name: "公司休假" },
+      { date: dayOffset(today, 1), type: "holiday", name: "公司休假" },
+      { date: returnDate, type: "workday", name: "返工" }
+    ];
     getAgenda.mockResolvedValueOnce({ workspaceId: null, items: [
       { title: "会议资料", occurrenceKey: "a/once", itemId: "a", date: today, kind: "date", status: "open", visibility: "private" }
     ]});
@@ -314,8 +351,26 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
     expect(first.host.querySelector(".holiday-schedule-button")).toBeNull();
     const day = first.host.querySelector(`[data-date="${today}"] button`);
     expect(day.textContent).toContain("公司休假");
-    expect(day.title).toContain("会议资料");
-    day.click();
+    expect(day.title).not.toContain("会议资料");
+    expect(first.host.querySelector(".home-day-marks")).toBeNull();
+    expect(first.host.querySelector(".home-break").textContent).toContain("放假中");
+    expect(first.host.querySelector(".home-return").textContent).toContain("还可休 2 天");
+    first.host.querySelector(".home-return").click();
+    await flushUi();
+    expect(first.host.querySelector(`[data-date="${returnDate}"].is-targeted`)).not.toBeNull();
+    first.host.querySelector(".home-break").click();
+    await flushUi();
+    expect(first.host.querySelector(`[data-date="${today}"].is-targeted`)).not.toBeNull();
+    expect(first.host.querySelector(".calendar-day-motion:last-child").dataset.date).toBeTruthy();
+    expect(first.host.querySelector(".home-month-stats").textContent).toContain("工作");
+    expect(getAgenda).not.toHaveBeenCalled();
+    localStorage.setItem("calendar:alice:homeItems", "on");
+    window.dispatchEvent(new StorageEvent("storage", { key: "calendar:alice:homeItems" }));
+    await flushUi();
+    const activeDay = first.host.querySelector(`[data-date="${today}"] button`);
+    expect(activeDay.title).toContain("会议资料");
+    localStorage.removeItem("calendar:alice:homeItems");
+    activeDay.click();
     expect(navigate).toHaveBeenCalledWith("calendar", { query: {view:"month",date:today} });
 
     first.host.querySelector(".work-config-btn").click();

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { CalendarCheck2, ChevronRight, Pencil, Trash2, X } from "@lucide/vue";
 import { deleteHolidayOverride, saveHolidayOverride } from "../../api/client.js";
+import { yearStats } from "../../utils/calendarWorkdays.js";
 import { annualGroups, annualNotices } from "../../utils/calendarHolidays.js";
 import { dateName, isDateKey } from "../../utils/calendarDates.js";
 import { useMobileVisualViewport } from "../../utils/useMobileVisualViewport.js";
@@ -19,6 +20,7 @@ const dialog = ref(null),
   confirm = ref(null),
   panel = ref(null);
 const year = computed(() => props.date.slice(0, 4));
+const totals = computed(() => yearStats(year.value, props.rules));
 const holidays = computed(() => annualGroups(year.value));
 const overrides = computed(() =>
   [...(props.rules?.values() ?? [])].sort((a, b) => a.date.localeCompare(b.date)),
@@ -168,6 +170,9 @@ async function submit(deleting = false) {
           >
             法定节假日
           </button>
+          <button type="button" :aria-pressed="section === 'stats'" :disabled="busy" @click="switchSection('stats')">
+            班休统计
+          </button>
           <button
             type="button"
             :aria-pressed="section === 'company'"
@@ -213,6 +218,22 @@ async function submit(deleting = false) {
               </div>
             </article>
           </template>
+          <section v-else-if="section === 'stats'" class="ch-stats">
+            <h3>{{ year }} 年 · {{ totals.estimated || state !== 'ready' ? "预计" : "" }}工作 {{ totals.work }} 天，休息 {{ totals.rest }} 天</h3>
+            <p>最长连续上班 {{ totals.longestWork }} 天 · 最长连休 {{ totals.longestRest }} 天</p>
+            <p v-if="totals.estimated || state !== 'ready'">排班不完整，按已知安排及周末估算</p>
+            <p>公司排班优先，补班计入工作日。点击月份查看。</p>
+            <table>
+              <thead><tr><th>月份</th><th>工作</th><th>休息</th><th>补班日期</th></tr></thead>
+              <tbody>
+                <tr v-for="(row, i) in totals.months" :key="row.month">
+                  <td><button type="button" @click="emit('select',row.month + '-01')">{{ i+1 }} 月</button></td>
+                  <td>{{ row.work }} 天</td><td>{{ row.rest }} 天</td>
+                  <td>{{ row.shifts.map(d => Number(d.slice(8)) + '日').join("、") || "—" }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
           <template v-else>
             <form v-if="canManage" class="ch-form" @input="message = error = ''" @submit.prevent="submit()">
               <strong>{{ editing ? "编辑排班" : "新增放假或调休" }}</strong>
@@ -613,4 +634,11 @@ footer {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.ch-stats h3 { font-size:16px; font-weight:650; margin:8px 0 }
+.ch-stats p { color:var(--muted); font-size:13px; margin:5px 0 }
+.ch-stats table { width:100%; margin-top:12px; font-size:14px; text-align:center; border-collapse:collapse }
+.ch-stats th { background:var(--soft); padding:8px 2px }
+.ch-stats td { border-bottom:1px solid var(--line); padding:2px; min-width:50px }
+.ch-stats td button { color:var(--accent); margin:auto; min-height:40px; padding-inline:5px }
+@media(max-width:420px) { .ch-sheet nav { gap:0 } .ch-sheet nav button { font-size:12px; padding-inline:3px } }
 </style>

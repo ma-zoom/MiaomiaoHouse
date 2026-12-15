@@ -712,17 +712,35 @@ html.dark .todo-mobile-more-menu {
 }
 
 .todo-page.todo-modern .todo-unclassified {
-  flex: 0 0 auto !important;
-  max-height: 180px;
+  /* 固定待分类区域，最后一条改期或完成后四个象限仍留在原位。 */
+  flex: 0 0 clamp(76px, 11dvh, 98px) !important;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
   border: 0 !important;
   border-radius: 12px !important;
   background: var(--td-surface) !important;
   box-shadow: var(--td-shadow);
 }
 
-.todo-page.todo-modern .todo-unclassified.is-empty {
+.todo-page.todo-modern .todo-desktop-board .todo-unclassified:not(.is-empty) .task-list-heading {
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 4px;
+}
+.todo-page.todo-modern .todo-unclassified .task-list-scroll {
   min-height: 0;
-  max-height: none;
+  padding: 6px;
+  overflow-y: auto;
+}
+.todo-page.todo-modern .todo-unclassified.is-empty .task-list-heading {
+  grid-column: 1 / -1;
+}
+.todo-page.todo-modern .todo-desktop-board .todo-unclassified .task-list-heading h3 span {
+  display: inline;
+  color: var(--td-text-3);
 }
 
 .todo-page.todo-modern .todo-unclassified .task-list-heading {
@@ -2082,6 +2100,74 @@ html.dark .todo-page.todo-modern .task-carryover {
 
 @media (max-width: 360px) {
   .todo-page.todo-modern .todo-mobile-quadrant-icon {
+    display: none;
+  }
+}
+
+/* 四象限的快捷筛选留在原工具栏，窄屏用图标切换网格和清单。 */
+.todo-page.todo-modern .todo-bridge .todo-focus-open {
+  min-width: 102px;
+}
+.todo-page.todo-modern .todo-bridge .tp-open {
+  min-width: 122px;
+}
+@media (min-width: 821px) and (max-width: 1150px) {
+  .todo-page.todo-modern .todo-mode-toolbar,
+  .todo-page.todo-modern .todo-toolbar-secondary {
+    gap: 5px;
+  }
+  .todo-page.todo-modern :is(.todo-mode-options, .todo-view-options) button {
+    padding-inline: 8px;
+  }
+  .todo-page.todo-modern .todo-bridge {
+    gap: 2px;
+  }
+  .todo-page.todo-modern .todo-bridge button {
+    padding-inline: 5px;
+  }
+  .todo-page.todo-modern .todo-bridge .todo-focus-open {
+    min-width: 76px;
+  }
+  .todo-page.todo-modern .todo-bridge .tp-open {
+    min-width: 96px;
+  }
+  .todo-page.todo-modern .todo-bridge button svg {
+    display: none;
+  }
+}
+.todo-page.todo-modern .todo-focus-open[aria-pressed="true"] {
+  color: var(--td-accent) !important;
+  border-color: var(--td-accent) !important;
+  background: var(--td-accent-soft) !important;
+}
+.todo-page.todo-modern .todo-mobile-board-actions .todo-focus-open {
+  min-width: 102px;
+  justify-content: center;
+}
+@media (max-width: 540px) {
+  .todo-page.todo-modern .todo-mobile-board-actions {
+    gap: 5px;
+  }
+  .todo-page.todo-modern .todo-mobile-board-actions .todo-focus-open {
+    min-width: 76px;
+    padding-inline: 7px;
+  }
+  .todo-page.todo-modern .todo-mobile-board-actions .todo-focus-open svg,
+  .todo-page.todo-modern .todo-mobile-board-actions .todo-view-mode-toggle span {
+    display: none;
+  }
+  .todo-page.todo-modern .todo-mobile-board-actions .todo-view-mode-toggle {
+    width: 44px;
+    justify-content: center;
+  }
+}
+@media (max-width: 370px) {
+  .todo-page.todo-modern .todo-mobile-board-actions .todo-unclassified-trigger {
+    min-width: 44px;
+    justify-content: center;
+    padding-inline: 6px;
+  }
+  .todo-page.todo-modern .todo-unclassified-trigger span:not(.todo-toolbar-count) {
     display: none;
   }
 }

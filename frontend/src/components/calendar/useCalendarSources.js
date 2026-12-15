@@ -2,6 +2,7 @@ import { computed, ref, shallowRef, watch, onScopeDispose } from "vue";
 import { getHolidayOverrides, getPersonalTodoWorkspace, getPersonalTodos } from "../../api/client.js";
 import { showAppToast, dismissAppToast } from "../../utils/appToast.js";
 import { listenForTodos } from "../../utils/todoBridge.js";
+import { HOLIDAY_CHANGE_KEY } from "../../utils/calendarHolidays.js";
 import { groupCalendarTodos } from "../../utils/calendarTodos.js";
 
 // 每个来源只接受最新一次请求。撤权、切换日期或卸载都使先前的响应失效。
@@ -49,7 +50,7 @@ function useSource(key, request, message, onForbidden) {
   return { value, status, retry };
 }
 
-export function useCalendarSources(props, range, settingsOpen) {
+export function useCalendarSources(props, range, settingsOpen, showItems) {
   // AppShell 在会话或账号变化时重新挂载页面。
   const prefix = "calendar:" + props.storageScope + ":";
   function read(name) {
@@ -68,6 +69,8 @@ export function useCalendarSources(props, range, settingsOpen) {
     }
   }
   const lunar = ref(read("lunar") !== "off");
+  const homeItems = ref(read("homeItems") === "on");
+  const active = computed(() => showItems ? showItems.value : homeItems.value && !!props.canOpenCalendar);
   const optedId = ref(props.canReadTodos ? read("workspace") : "");
   const overrides = useSource(
     () => props.canReadOverrides && props.sessionToken,
@@ -87,20 +90,21 @@ export function useCalendarSources(props, range, settingsOpen) {
     overrides.value.value = rules;
     if (overrides.status.value !== "ready") overrides.retry();
     try {
-      localStorage.setItem("calendar-holidays:changed", Date.now() + "-" + Math.random());
+      localStorage.setItem(HOLIDAY_CHANGE_KEY, Date.now() + "-" + Math.random());
     } catch {
       // 当前页已更新，其他页面下次激活时会重新读取。
     }
   }
   function onStorage(event) {
-    if (event.key === "calendar-holidays:changed") overrides.retry();
+    if (event.key === HOLIDAY_CHANGE_KEY) overrides.retry();
+    if (event.key === prefix + "homeItems") homeItems.value = read("homeItems") === "on";
     if (event.key === prefix + "lunar") lunar.value = read("lunar") !== "off";
     if (event.key === prefix + "workspace" && props.canReadTodos) optedId.value = read("workspace");
   }
   window.addEventListener("storage", onStorage);
   onScopeDispose(() => window.removeEventListener("storage", onStorage));
   const workspace = useSource(
-    () => props.canReadTodos && (settingsOpen.value || !!optedId.value) && props.sessionToken,
+    () => props.canReadTodos && (settingsOpen.value || (active.value && !!optedId.value)) && props.sessionToken,
     async (token, signal) => {
       const result = await getPersonalTodoWorkspace(token, signal);
       if (!result?.workspace?.id) throw new Error("Invalid workspace");
@@ -130,7 +134,7 @@ export function useCalendarSources(props, range, settingsOpen) {
     { flush: "sync" },
   );
   const todos = useSource(
-    () => !props.unifiedAgenda && enabled.value && String(source.value?.id) === optedId.value && range.value,
+    () => active.value && !props.unifiedAgenda && enabled.value && String(source.value?.id) === optedId.value && range.value,
     async (interval, signal) => {
       const [start, end] = interval.split("/");
       const id = optedId.value;
@@ -182,7 +186,10 @@ export function useCalendarSources(props, range, settingsOpen) {
           : workspace.status.value,
   );
   function update(name, checked) {
-    if (name === "lunar") {
+    if (name === "homeItems") {
+      if (!save(name, checked ? "on" : "off")) return false;
+      homeItems.value = checked;
+    } else if (name === "lunar") {
       if (!save(name, checked ? "on" : "off")) return false;
       lunar.value = checked;
     } else {
@@ -199,6 +206,8 @@ export function useCalendarSources(props, range, settingsOpen) {
   }
   return {
     lunar,
+    homeItems,
+    active,
     source,
     enabled,
     state,

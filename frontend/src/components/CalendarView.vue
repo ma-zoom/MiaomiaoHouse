@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch } from "vue";
 import {
   Calculator,
+  CalendarDays,
+  CalendarClock,
   CalendarCheck2,
   ChevronDown,
   ChevronLeft,
@@ -22,6 +24,10 @@ import { useCalendarData } from "./calendar/useCalendarData.js";
 import CalendarYear from "./calendar/CalendarYear.vue";
 import CalendarMonth from "./calendar/CalendarMonth.vue";
 import CalendarWeek from "./calendar/CalendarWeek.vue";
+import CalendarAlmanac from "./calendar/CalendarAlmanac.vue";
+import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
+import { solarTerms } from "../utils/calendarAlmanac.js";
+import { monthStats as countMonth, workday, nextBreak } from "../utils/calendarWorkdays.js";
 import CalendarDay from "./calendar/CalendarDay.vue";
 import CalendarDialog from "./calendar/CalendarDialog.vue";
 import { useCalendarNavigation } from "./calendar/useCalendarNavigation.js";
@@ -42,6 +48,17 @@ const root = ref(null),
   pane = ref(null),
   modal = ref(""),
   compact = ref(window.innerWidth <= 820);
+const route = useRoute(), router = useRouter();
+const showItems = ref(getScopedStorageItem("calendar:mode", props.storageScope) === "schedule");
+// 通知、具体事项定位优先打开日程，但保留平时看日期的偏好。
+watch(() => [route.query.agendaKey, route.query.agendaNotice, route.query.todoId, route.query.schedule === "1"], targets => {
+  if (targets.some(Boolean)) showItems.value = true;
+}, { immediate: true, flush: "sync" });
+function toggleMode() {
+  showItems.value = !showItems.value;
+  setScopedStorageItem("calendar:mode", props.storageScope, showItems.value ? "schedule" : "almanac");
+  if (pane.value) pane.value.scrollTop = 0;
+}
 const navigation = useCalendarNavigation(props.storageScope, pane, modal);
 const { date, view, grid, week, range, today, step, goToday, go, tick, reveal, restoreList } = navigation;
 const { sources, groups, tasks, marked, state, eventState, refreshEvents, refresh } = useCalendarData(
@@ -49,9 +66,11 @@ const { sources, groups, tasks, marked, state, eventState, refreshEvents, refres
   date,
   range,
   computed(() => modal.value === "settings"),
+  showItems,
 );
 const {
   lunar,
+  homeItems,
   source,
   enabled,
   update,
@@ -65,8 +84,12 @@ const {
 } = sources;
 const { todoEditor, submitTodo, todoBusy, openDay } = useCalendarTodos(props, sources, navigation, modal, emit);
 defineExpose({ openTodos: () => openDay(date.value) });
-const route = useRoute(),
-  router = useRouter();
+const monthInfo = computed(() => countMonth(date.value.slice(0, 7), rules.value));
+const nextHoliday = computed(() => nextBreak(date.value, rules.value));
+const almanac = computed(() => showItems.value ? null : {
+  month: monthInfo.value, nextHoliday: nextHoliday.value,
+  estimated: monthInfo.value.estimated || ruleState.value !== "ready", today: today.value, lunar: lunar.value,
+});
 const activeWorkspace = computed(() =>
   enabled.value && source.value && workspaceState.value !== "error" ? source.value : null,
 );
@@ -226,7 +249,7 @@ async function select(nextDate) {
   await go(view.value, nextDate);
   await nextTick();
   if (date.value !== nextDate || !pane.value) return;
-  if (view.value === "week" && compact.value) {
+  if (showItems.value && view.value === "week" && compact.value) {
     pendingWeekDate.value = nextDate;
     locateWeek();
   } else if (view.value === "year") reveal(".mini.target");
@@ -255,7 +278,7 @@ function describe(key, annualOnly = false) {
     selected,
     today: isToday,
     style: {
-      "has-event": marked.value.has(key),
+      "has-event": showItems.value && marked.value.has(key),
       picked: selected,
       today: isToday,
       weekend: index >= 5,
@@ -265,11 +288,15 @@ function describe(key, annualOnly = false) {
   };
   if (annualOnly) return base;
   const { festival: name, lunar: fullLunar, label } = calendarDayLabels(key, custom, lunar.value);
-  const rows = tasks.value?.get(key) || [];
-  const events = groups.value.get(key) || [];
+  const solar = !showItems.value && solarTerms(key.slice(0, 4)).find(t => t.date === key);
+  const rows = showItems.value ? tasks.value?.get(key) || [] : [];
+  const events = showItems.value ? groups.value.get(key) || [] : [];
   const arrangements = calendarRows(events, rows, completed.value.get(key) || [], props.unifiedAgenda);
   const notice = annualNotices[key.slice(0, 4)];
-  const policy = policyName(rule) || (notice ? "无特殊班休安排" : "暂无该年班休安排");
+  const regular = workday(key, rules.value) ? "工作日" : "周末休息";
+  const policy = policyName(rule) || (showItems.value
+    ? (notice ? "无特殊班休安排" : "暂无该年班休安排")
+    : regular + (notice ? "" : " · 暂无年度排班"));
   const shortPolicy = custom
     ? policy
     : flag === "on"
@@ -291,7 +318,8 @@ function describe(key, annualOnly = false) {
     longWeekday: "星期" + weekdays[index],
     lunar: fullLunar,
     festival: name,
-    label,
+    solar,
+    label: solar && !custom && !name ? solar.name : label,
     unified: props.unifiedAgenda,
     arrangements,
     tasks: rows,
@@ -302,10 +330,11 @@ function describe(key, annualOnly = false) {
     shortEmpty: status || "暂无待办",
     aria: [
       dateName(key),
-      props.unifiedAgenda ? arrangements.length + " 项安排" : events.length ? events.length + " 项日程" : "",
+      !showItems.value ? "" : props.unifiedAgenda ? arrangements.length + " 项安排" : events.length ? events.length + " 项日程" : "",
       "星期" + weekdays[index],
       fullLunar,
       name,
+      solar?.name,
       policyName(rule),
       isToday ? "今天" : "",
       !props.unifiedAgenda && state.value === "ready" ? rows.length + " 项待办" : "",
@@ -317,7 +346,12 @@ function describe(key, annualOnly = false) {
 // 跨年周用短日期保留两端的年份，给工具栏操作留出空间。
 const heading = computed(() => {
   const crossYear = view.value === "week" && week.value[0].slice(0, 4) !== week.value[6].slice(0, 4);
-  return rangeLabel(date.value, view.value, compact.value || crossYear);
+  const label = rangeLabel(date.value, view.value, compact.value || crossYear);
+  if (!compact.value) return label;
+  // 窄屏只在年份后或周区间的两端之间换行，避免数字和单位拆开。
+  const tight = label.replaceAll(" ", "");
+  if (view.value === "week") return tight.replace("–", " –\u00a0");
+  return view.value === "day" ? tight.replace("年", "年 ") : tight;
 });
 const day = computed(() => describe(date.value));
 const days = computed(() => week.value.map((key) => describe(key)));
@@ -330,7 +364,7 @@ const cells = computed(() =>
         if (value.previews.length) value.aria += "，" + value.previews.map((item) => item.title).join("，");
       }
       value.style.adj = !c.inMonth;
-      value.style.festival = !!value.festival;
+      value.style.festival = !!value.festival || !!value.solar;
     }
     return value;
   }),
@@ -403,7 +437,7 @@ function swipeEnd(event) {
 }
 </script>
 <template>
-  <section ref="root" aria-label="日历" class="calendar-page" :class="[compact ? 'phone' : 'desktop', view]">
+  <section ref="root" aria-label="日历" class="calendar-page" :class="[compact ? 'phone' : 'desktop', view, { almanac: !showItems }]">
     <div class="tool">
       <div class="period">
         <button
@@ -458,8 +492,13 @@ function swipeEnd(event) {
           <CalendarCheck2 :size="17" /><span>{{ compact ? "假期" : "假期安排" }}</span>
         </button>
         <div class="schedule-main">
+          <button class="setting cal-mode" type="button" :aria-label="showItems ? '切换至万年历' : '切换至日程模式'"
+            :title="showItems ? '切换至万年历' : '切换至日程模式'" @click="toggleMode">
+            <component :is="showItems ? CalendarDays : CalendarClock" :size="17" />
+            <span>{{ showItems ? '万年历' : '日程' }}</span>
+          </button>
           <button
-            v-if="view !== 'year'"
+            v-if="showItems && view !== 'year'"
             class="schedule-add"
             :aria-label="unifiedAgenda ? '新建事项' : '新建日程'"
             @click="createEvent()"
@@ -485,11 +524,14 @@ function swipeEnd(event) {
         :today="today"
         :date="date"
         :describe="describe"
+        :almanac="!showItems"
         @go="go"
       />
       <CalendarMonth
         v-else-if="view === 'month'"
         :cells="cells"
+        :almanac="almanac"
+        @holidays="modal = 'holidays'"
         :day="day"
         :compact="compact"
         :status="state"
@@ -498,6 +540,11 @@ function swipeEnd(event) {
         @policy="modal = 'policy'"
         @event="showEvent"
         @list="eventList"
+      />
+      <CalendarAlmanac
+        v-else-if="almanac"
+        :view="view" :day="day" :days="days" :info="almanac"
+        @go="go" @policy="modal = 'policy'" @holidays="modal = 'holidays'"
       />
       <CalendarWeek
         v-else-if="view === 'week'"
@@ -578,6 +625,8 @@ function swipeEnd(event) {
       :day="day"
       :lunar="lunar"
       :enabled="enabled"
+      :rules="rules"
+      :home-items="homeItems"
       :allowed="canReadTodos"
       :workspace="source"
       :workspace-state="workspaceState"
@@ -594,3 +643,4 @@ function swipeEnd(event) {
 <style src="./calendar/events.css"></style>
 <style src="./calendar/todos.css"></style>
 <style src="./calendar/desktop.css"></style>
+<style src="./calendar/almanac.css"></style>

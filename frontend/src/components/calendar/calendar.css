@@ -814,8 +814,45 @@ html.dark .calendar-page {
   padding-top: 4px;
   text-align: center;
 }
+/* 周末用暖色标识，补班、假期、选中日与跨月日期保留各自的语义。 */
+.calendar-page.phone.month {
+  --rest-day: #b73542;
+  --rest-lunar: #a14852;
+  --outside-day: #586981;
+  --outside-bg: #e8edf4;
+}
+html.dark .calendar-page.phone.month {
+  --rest-day: #ff969d;
+  --rest-lunar: #eca2a9;
+  --outside-day: #94a4ba;
+  --outside-bg: #0c1626;
+}
+.calendar-page.phone .weekdays span:nth-last-child(-n + 2),
+.calendar-page.phone .dt.weekend:not(.adj, .on, .off, .picked) strong {
+  color: var(--rest-day);
+  font-weight: 650;
+}
+.calendar-page.phone .dt.weekend:not(.adj, .on, .off, .picked, .festival) small {
+  color: var(--rest-lunar);
+}
 .calendar-page.phone .dt.adj {
-  background: none;
+  background: var(--outside-bg);
+}
+.calendar-page.phone .dt.adj:first-child,
+.calendar-page.phone .dt:not(.adj) + .dt.adj {
+  border-top-left-radius: 8px;
+  border-bottom-left-radius: 8px;
+}
+.calendar-page.phone .dt.adj:last-child,
+.calendar-page.phone .dt.adj:has(+ .dt:not(.adj)) {
+  border-top-right-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+.calendar-page.phone .dt.adj .dateid :is(strong, small) {
+  color: var(--outside-day);
+}
+.calendar-page.phone .dt.picked .dateid strong {
+  color: white;
 }
 .calendar-page.phone .dateid {
   display: grid;
@@ -842,6 +879,18 @@ html.dark .calendar-page {
   right: 0;
   top: 2px;
   border-radius: 4px;
+}
+/* 跨月日期带月份前缀，给右上角的休、班标记留出空间。 */
+@container (max-width: 460px) {
+  .calendar-page.phone .dt.adj .flag {
+    top: 0;
+    height: 11px;
+    width: 11px;
+    line-height: 1;
+  }
+  .calendar-page.phone .dt.adj:is(.off, .on) strong {
+    transform: translateY(5px);
+  }
 }
 .calendar-page.phone .dt .point {
   width: 4px;
@@ -2117,6 +2166,7 @@ html.dark .calendar-page .print p {
   transform: translateX(17px);
 }
 .calendar-page .cal-detail {
+  overflow-wrap: anywhere;
   margin-top: 14px;
   padding: 9px 15px 15px;
   background: var(--soft);

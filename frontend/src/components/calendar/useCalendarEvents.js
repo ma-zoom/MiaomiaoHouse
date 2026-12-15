@@ -7,7 +7,7 @@ import { dailyEvents } from "../../utils/calendarEventLayout.js";
 
 export function useCalendarEvents(props, date, range, sources) {
   const interval = computed(() => {
-    if (props.canOpenCalendar === false) return "";
+    if (!sources.active.value || props.canOpenCalendar === false) return "";
     return range.value || date.value.slice(0, 4) + "-01-01/" + date.value.slice(0, 4) + "-12-31";
   });
   const groups = shallowRef(new Map()),

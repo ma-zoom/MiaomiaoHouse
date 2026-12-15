@@ -1,6 +1,8 @@
 import { getChineseLunarInfo, getQingmingDay } from "./chinaHolidays.js";
 import { dayOffset, dateName } from "./calendarDates.js";
 
+export const HOLIDAY_CHANGE_KEY = "calendar-holidays:changed";
+
 // 按年度通知逐组维护 [节名, 放假首日, 放假末日, 调休上班日期]。不按相邻周末推算。
 export const annualNotices = {
   2025: {

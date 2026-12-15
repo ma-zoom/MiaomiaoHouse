@@ -41,7 +41,8 @@ vi.mock("../src/api/client.js", () => ({
   getHolidayOverrides: vi.fn(async () => ({ items: [] })),
   getCalendarEvents: fixture.getCalendarEvents,
   getAgenda: fixture.getAgenda, getAgendaEntry: fixture.getAgendaEntry, saveAgenda: fixture.saveAgenda,
-  getPersonalTodoWorkspace: vi.fn(async () => ({ workspace: { id: 7, name: "个人待办" } })),
+  getPersonalTodoWorkspace: vi.fn(async () => ({ workspace: { id: 7, name: "个人待办", members: [] } })),
+  getTodoPreferences: vi.fn(async () => ({ preferences: { mode: "quadrant", quadrantLayout: "grid" } })),
   getPersonalTodos: fixture.getPersonalTodos,
   getPersonalTodo: fixture.getPersonalTodo,
   updatePersonalTodo: fixture.updatePersonalTodo,
@@ -439,6 +440,174 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(fixture.pauses).toBe(1);
   });
 
+  it("改期快捷日期跟随跨年和排班变化，已提交的批次与手动日期保持不变", async () => {
+    const { default: TodoPlanner } = await import("../src/components/TodoPlanner.vue");
+    const today = ref("2026-12-31");
+    const overrides = ref(new Map());
+    const rows = [1, 2].map(id => ({ id, content: "待办" + id, todo_date: "2026-12-28", quadrant: 2 }));
+    const move = vi.fn(async () => {
+      // 第一项保存时收到别处更新的排班，余下事项仍使用提交时确认的日期。
+      overrides.value.set("2027-01-05", { type: "holiday" });
+      await nextTick();
+    });
+    const app = createApp({
+      render: () => h(TodoPlanner, {
+        rows, filter: "backlog", today: today.value, date: "2026-12-30", label: "遗留待办",
+        overrides: overrides.value, ready: true, quadrants: [{ key: 2, title: "重要且紧急" }],
+        move, reload: async () => true,
+      }),
+    });
+    apps.push(app);
+    const host = document.createElement("div");
+    document.body.append(host);
+    app.mount(host);
+    await flush();
+    const box = document.querySelector("body > dialog.tp[open]");
+    const field = box.querySelector('input[type="date"]');
+    expect(field.value).toBe("2026-12-31");
+    today.value = "2027-01-01";
+    await nextTick();
+    expect(field.value).toBe("2027-01-01");
+    const workday = [...box.querySelectorAll(".tp-dates button")].find(b => b.textContent.trim() === "下一工作日");
+    workday.click();
+    await nextTick();
+    expect(field.value).toBe("2027-01-04");
+    overrides.value.set("2027-01-04", { type: "holiday" });
+    await nextTick();
+    expect(field.value).toBe("2027-01-05");
+    box.querySelector(".tp-title button").click();
+    await nextTick();
+    box.querySelector(".tp-apply").click();
+    await flush();
+    expect(move.mock.calls.map(call => call[1])).toEqual(["2027-01-05", "2027-01-05"]);
+    expect(box.querySelector('[role="status"]').textContent).toContain("2027-01-05");
+    expect(field.value).toBe("2027-01-06");
+    field.value = "2027-02-08";
+    field.dispatchEvent(new Event("input"));
+    today.value = "2027-01-02";
+    overrides.value.clear();
+    await nextTick();
+    expect(field.value).toBe("2027-02-08");
+    expect(workday.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("四象限改期在独立浮层逐项保存，部分失败时保留反馈，重复和提醒不被批量改写", async () => {
+    const { default: TodoPlanner } = await import("../src/components/TodoPlanner.vue");
+    const rows = ref([{ id: 1, content:"买花", quadrant:2 }, { id:2, content:"买菜", quadrant:2 },
+      { id:3, content:"还款", quadrant:2, remind_at:"2026-12-16 08:30" }]);
+    const move = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("保存失败"));
+    const reload = vi.fn(async () => { rows.value=rows.value.slice(1); return true; });
+    const app = createApp({ render: () => h(TodoPlanner, { rows:rows.value, today:"2026-12-15", date:"2026-12-15",
+      label:"今天", quadrants:[{key:2,title:"重要且紧急"}], filter:"day", move, reload }) });
+    apps.push(app);
+    const host = document.createElement("div");
+    document.body.append(host);
+    app.mount(host);
+    await flush();
+    const box = document.querySelector("body > dialog.tp[open]");
+    expect(host.querySelector("dialog")).toBeNull();
+    expect(box.querySelectorAll("input[type=checkbox]")).toHaveLength(2);
+    box.querySelector(".tp-title button").click();
+    await nextTick();
+    box.querySelector(".tp-apply").click();
+    await flush();
+    expect(move).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(box.querySelector('[role="status"]').textContent).toContain("已改期 1 项。保存失败");
+    expect(box.querySelectorAll("input[type=checkbox]")).toHaveLength(1);
+    box.querySelector("input[type=checkbox]").click();
+    await nextTick();
+    box.querySelector(".tp-apply").click();
+    await flush();
+    expect(move.mock.lastCall[0].id).toBe(2);
+    expect(box.querySelector('[role="status"]').textContent).toContain("2026-12-16");
+  });
+
+  it("电脑与手机四象限共享未完成筛选，切换时保留整天进度和日期", async () => {
+    const { default: TodoQuadrantView } = await import("../src/components/TodoQuadrantView.vue");
+    const date = "2026-10-09";
+    const item = { workspace_id: 7, todo_date: date, quadrant: 2, revision: 1, sort_order: 1 };
+    fixture.getPersonalTodos.mockResolvedValue({ workspaceId: 7, items: [
+      { ...item, id: 1, content: "归还书籍", completed: true },
+      { ...item, id: 2, content: "整理书桌", completed: false }
+    ] });
+    const { container } = await mountShell("/personal-todo?fromCalendar=month&date=" + date + "&originDate=" + date,
+      user(), createMemoryHistory(), key => key === "personal-todo" ? TodoQuadrantView : probePage(key));
+    const get = selector => container.querySelector(selector);
+    await vi.waitFor(() => expect(get(".todo-desktop-board")?.textContent).toContain("归还书籍"));
+    const desktop = get(".todo-bridge .todo-focus-open");
+    const mobile = get(".todo-mobile-board-actions .todo-focus-open");
+    desktop.click();
+    await flush();
+    for (const selector of [".todo-desktop-board", ".todo-mobile-quadrants"]) {
+      expect(get(selector).textContent).toContain("整理书桌");
+      expect(get(selector).textContent).not.toContain("归还书籍");
+    }
+    expect(mobile.getAttribute("aria-pressed")).toBe("true");
+    expect(get(".todo-mobile-board-progress").textContent).toContain("1/2");
+    expect(get(".todo-side-progress").getAttribute("aria-valuenow")).toBe("50");
+    mobile.click();
+    await flush();
+    expect(get(".todo-desktop-board").textContent).toContain("归还书籍");
+    expect(get(".todo-desktop-summary").textContent).toContain("2026年10月9日");
+    expect(desktop.getAttribute("aria-pressed")).toBe("false");
+  }, 15000);
+
+  it("默认万年历不读日程，日期推算和班休统计共用排班，模式切换按账号保存", async () => {
+    const { default: CalendarView } = await import("../src/components/CalendarView.vue");
+    localStorage.setItem("calendar:router-test:workspace", "7");
+    const { router, container } = await mountShell("/calendar?view=month&date=2026-10-09", user(),
+      createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
+    const get = selector => container.querySelector(selector);
+    expect(get(".alm-detail").textContent).toContain("丙午马年");
+    expect(get(".alm-next").textContent).toContain("01/01 – 01/03");
+    get(".alm-next").click();
+    await flush();
+    expect(router.currentRoute.value.query.date).toBe("2027-01-01");
+    expect(get(".alm-return").textContent).toContain("01/04 周一");
+    get(".alm-return").click();
+    await flush();
+    expect(router.currentRoute.value.query.date).toBe("2027-01-04");
+    await router.push({ name: "calendar", query: { view: "month", date: "2026-10-09" } });
+    await flush();
+    expect(fixture.getCalendarEvents).not.toHaveBeenCalled();
+    expect(fixture.getPersonalTodos).not.toHaveBeenCalled();
+    get(".date-calc").click();
+    await flush();
+    const unit = get('[aria-label="推算单位"]');
+    unit.value = "workday";
+    unit.dispatchEvent(new Event("change"));
+    const amount = get("#cal-date-amount");
+    amount.value = "1";
+    amount.dispatchEvent(new Event("input"));
+    await nextTick();
+    get(".date-tools .primary").click();
+    await flush();
+    expect(router.currentRoute.value.query.date).toBe("2026-10-10");
+    get(".holiday-open").click();
+    await nextTick();
+    const sheet = document.querySelector(".ch-sheet[open]");
+    sheet.querySelector("nav button:nth-child(2)").click();
+    await nextTick();
+    expect(sheet.querySelectorAll(".ch-stats tbody tr")).toHaveLength(12);
+    sheet.querySelector("header button").click();
+    await nextTick();
+    get(".cal-mode").click();
+    await flush();
+    expect(get(".summary-content")).not.toBeNull();
+    expect(localStorage.getItem("calendar:mode:router-test")).toBe("schedule");
+    expect(fixture.getCalendarEvents).toHaveBeenCalled();
+    get(".cal-mode").click();
+    await flush();
+    expect(get(".alm-detail")).not.toBeNull();
+    expect(localStorage.getItem("calendar:mode:router-test")).toBe("almanac");
+    await router.push({ name:"calendar", query:{view:"day", date:"2026-10-10", schedule:"1"} });
+    await flush();
+    expect(get(".schedule-add")).not.toBeNull();
+    expect(router.currentRoute.value.query).toEqual({view:"day",date:"2026-10-10"});
+    expect(localStorage.getItem("calendar:mode:router-test")).toBe("almanac");
+  }, 15000);
+
   it("统一月历只读取事项接口，完成与撤销使用同一重复实例，清单跳转保留定位", async () => {
     const { default: CalendarView } = await import("../src/components/CalendarView.vue");
     const date = "2028-02-29", occurrenceKey = "weekly/" + date;
@@ -451,6 +620,7 @@ describe("真实 AppShell 与 RouterView 集成", () => {
       item.instanceVersion++;
       return { version: 3 };
     });
+    localStorage.setItem("calendar:mode:router-test", "schedule");
     const { router, container } = await mountShell("/calendar?view=month&date=" + date,
       user({ unifiedAgenda: true }), createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
     expect(fixture.getCalendarEvents).not.toHaveBeenCalled();
@@ -477,6 +647,7 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     fixture.getAgenda.mockImplementation(async (_, query) => ({ workspaceId: query.calendarWorkspaceId ?? null, items: [] }));
     fixture.saveAgenda.mockRejectedValueOnce(Object.assign(new Error("保存失败"), { status: 503 }))
       .mockResolvedValueOnce({ version: 1 });
+    localStorage.setItem("calendar:mode:router-test", "schedule");
     const { container } = await mountShell("/calendar?view=month&date=2028-02-29",
       user({ unifiedAgenda: true }), createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
     container.querySelector('[aria-label="添加当天事项"]').click();
@@ -514,6 +685,7 @@ describe("真实 AppShell 与 RouterView 集成", () => {
       .mockResolvedValueOnce({ version: 6, entry: { ...item, title: "其他端的修改", version: 6 } });
     fixture.saveAgenda.mockResolvedValueOnce({ previewToken: "checked", affected: [], conflicts: [], boundary: date })
       .mockRejectedValueOnce(Object.assign(new Error("版本冲突"), { status: 409 }));
+    localStorage.setItem("calendar:mode:router-test", "schedule");
     const { container } = await mountShell("/calendar?view=month&date=" + date,
       user({ unifiedAgenda: true }), createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
     container.querySelector(".ag-content").click();
@@ -553,6 +725,7 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     fixture.getPersonalTodos.mockResolvedValue({ workspaceId: 7, items: [
       task, { ...task, id: 6, completed: true }, { ...task, id: 7, todo_date: "2026-11-01" }
     ] });
+    localStorage.setItem("calendar:mode:router-test", "schedule");
     const { container } = await mountShell("/calendar?view=month&date=2026-10-10", user(),
       createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
     expect(container.querySelectorAll(".desktop .month-board .dt")).toHaveLength(42);
@@ -595,6 +768,7 @@ describe("真实 AppShell 与 RouterView 集成", () => {
   it("从周视图进入另一日期的整日待办，保留原选中日，日期入口不附带通知目标", async () => {
     const { default: CalendarView } = await import("../src/components/CalendarView.vue");
     localStorage.setItem("calendar:router-test:workspace", "7");
+    localStorage.setItem("calendar:mode:router-test", "schedule");
     const { router, container } = await mountShell("/calendar?view=week&date=2028-02-27", user(),
       createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
     const day = container.querySelector('[aria-label="2028-02-26 管理待办"]');

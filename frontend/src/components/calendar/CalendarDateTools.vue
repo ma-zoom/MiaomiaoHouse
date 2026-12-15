@@ -5,30 +5,46 @@ import {
   calendarOffset,
   dateName,
   daysBetween,
+  dayOffset,
   isDateKey,
   weekday,
   weekdays,
 } from "../../utils/calendarDates.js";
+import { lunarMonths, lunarYear } from "../../utils/calendarAlmanac.js";
+import { shiftWorkday, workInterval } from "../../utils/calendarWorkdays.js";
 import { lunarFor } from "../../utils/calendarHolidays.js";
 
-const props = defineProps({ initialMode: String, date: String, today: String, lunar: Boolean });
+const props = defineProps({ initialMode: String, date: String, today: String, lunar: Boolean, rules: Map, ruleState: String });
 const emit = defineEmits(["select", "close"]);
-const modes = { date: "日期跳转", calculate: "日期推算", interval: "日期间隔" };
+const modes = { date: "日期跳转", calculate: "日期推算", interval: "日期间隔", lunar: "农历查询" };
 const mode = ref(props.initialMode);
 const start = ref(props.date);
 const end = ref(props.today);
+const lunarInput = ref(lunarYear(props.date)?.year ?? +props.date.slice(0, 4));
+const lunarMonth = ref(lunarFor(props.date).month);
+const lunarDay = ref(lunarFor(props.date).dayNumber);
+const months = computed(() => lunarMonths(lunarInput.value));
+const selectedMonth = computed(() => months.value.find(m => m.name === lunarMonth.value));
 const amount = ref("7");
 const unit = ref("day");
 const direction = ref(1);
 const validAmount = computed(() => /^\d+$/.test(amount.value) && Number.isSafeInteger(Number(amount.value)));
 const target = computed(() => {
+  if (mode.value === "lunar") return selectedMonth.value && lunarDay.value > 0 && lunarDay.value <= selectedMonth.value.length
+    ? dayOffset(selectedMonth.value.start, lunarDay.value - 1) : "";
   if (mode.value === "interval") return end.value;
   if (mode.value === "date") return start.value;
+  if (unit.value === "workday") return validAmount.value ? shiftWorkday(start.value, direction.value * Number(amount.value), props.rules) : "";
   return validAmount.value
     ? calendarOffset(start.value, unit.value, direction.value * Number(amount.value))
     : "";
 });
 const error = computed(() => {
+  if (mode.value === "lunar") {
+    if (!months.value.length) return "请输入农历年份 1000 至 9998，或检查浏览器是否支持农历";
+    if (!selectedMonth.value) return "该年没有这个月份，请重新选择农历月份";
+    return target.value ? "" : "这个月没有该日，请重新选择日期";
+  }
   if (!isDateKey(start.value) || (mode.value === "interval" && !isDateKey(end.value)))
     return "请输入有效的公历日期（1000 至 9999 年）";
   if (mode.value === "calculate" && !validAmount.value) return "请输入零或正整数";
@@ -37,7 +53,10 @@ const error = computed(() => {
 const result = computed(() => {
   if (error.value) return null;
   const date = target.value;
-  const diff = daysBetween(mode.value === "date" ? props.today : start.value, date);
+  const diff = daysBetween(["date","lunar"].includes(mode.value) ? props.today : start.value, date);
+  const stats = mode.value === "interval" || (mode.value === "calculate" && unit.value === "workday")
+    ? workInterval(start.value, date, props.rules) : null;
+  const estimate = stats && (stats.estimated || props.ruleState !== "ready") ? "按已知班休估算" : "";
   const days = Math.abs(diff);
   const week = "星期" + weekdays[weekday(date)];
   if (mode.value === "interval") {
@@ -46,14 +65,14 @@ const result = computed(() => {
     const span = weeks ? weeks + " 周" + (extra ? " " + extra + " 天" : "") : "";
     return {
       title: "相差 " + days + " 天",
-      info: [span, "含首尾共 " + (days + 1) + " 天"].filter(Boolean).join(" · "),
+      info: [span, "含首尾共 " + (days + 1) + " 天", "工作 " + stats.work + " 天，休息 " + stats.rest + " 天", estimate].filter(Boolean).join(" · "),
     };
   }
   const adjusted =
     mode.value === "calculate" &&
     ["month", "year"].includes(unit.value) &&
     start.value.slice(-2) !== date.slice(-2);
-  const lunar = props.lunar && lunarFor(date);
+  const lunar = (props.lunar || mode.value === "lunar") && lunarFor(date);
   const distance =
     mode.value === "calculate"
       ? "相差 " + days + " 天"
@@ -61,7 +80,7 @@ const result = computed(() => {
         ? "今天"
         : days + " 天" + (diff < 0 ? "前" : "后");
   const note = adjusted ? "已取目标月末" : lunar?.month ? "农历" + lunar.month + lunar.dayLabel : "";
-  return { title: dateName(date), week, info: [distance, note].filter(Boolean).join(" · ") };
+  return { title: dateName(date), week, info: [distance, note, stats ? "不含起始日" : "", estimate].filter(Boolean).join(" · ") };
 });
 function submit() {
   if (!error.value) emit("select", target.value);
@@ -82,7 +101,19 @@ function submit() {
           {{ label }}
         </button>
       </div>
-      <div class="date-field">
+      <div v-if="mode === 'lunar'" class="date-field">
+        <label class="date-caption" for="alm-year">农历年月日</label>
+        <div class="lunar-fields">
+          <input id="alm-year" v-model="lunarInput" type="number" min="1000" max="9998" inputmode="numeric" aria-label="农历年"/>
+          <select v-model="lunarMonth" aria-label="农历月">
+            <option v-for="month in months" :key="month.start" :value="month.name">{{ month.name }}</option>
+          </select>
+          <select v-model="lunarDay" aria-label="农历日">
+            <option v-for="n in selectedMonth?.length || 0" :key="n" :value="n">{{ lunarFor(dayOffset(selectedMonth.start, n - 1)).dayLabel }}</option>
+          </select>
+        </div>
+      </div>
+      <div v-else class="date-field">
         <div class="date-caption">
           <label for="cal-date-from">{{ mode === "date" ? "公历日期" : "起始日期" }}</label>
           <button v-if="mode !== 'date'" type="button" @click="start = today">用今天</button>
@@ -124,6 +155,7 @@ function submit() {
           />
           <select v-model="unit" aria-label="推算单位">
             <option value="day">天</option>
+            <option value="workday">工作日</option>
             <option value="week">周</option>
             <option value="month">个月</option>
             <option value="year">年</option>
@@ -134,7 +166,7 @@ function submit() {
           </div>
         </div>
       </div>
-      <div v-else class="date-field">
+      <div v-else-if="mode === 'interval'" class="date-field">
         <div class="date-caption">
           <label for="cal-date-to">结束日期</label>
           <button type="button" @click="end = today">用今天</button>
@@ -357,5 +389,14 @@ function submit() {
     min-height: 64px;
     padding-block: 7px;
   }
+}
+.calendar-page .lunar-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+.calendar-page .date-modal .date-delta { grid-template-columns:minmax(0,1fr) 90px minmax(90px,1.3fr); gap:6px }
+.calendar-page .date-modal .date-field select { padding-inline:5px }
+.calendar-page .date-tools output small { display:block }
+@media (max-width:380px) {
+  .calendar-page .date-options[aria-label="日期工具"] { display:grid; grid-template-columns:1fr 1fr }
+  .calendar-page .date-modal .date-delta { grid-template-columns:minmax(0,1fr) 78px minmax(86px,1.3fr) }
+  .calendar-page .date-modal .date-field select { padding-inline:1px }
 }
 </style>

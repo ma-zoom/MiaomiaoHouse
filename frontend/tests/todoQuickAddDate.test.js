@@ -18,7 +18,7 @@ function setup(create) {
   const restoredFocus = [];
   const messages = [];
   const selectedDate = ref('2026-09-11');
-  const context = { ref, computed, nextTick, selectedDate, recent: ref(false), loadedTodosWorkspaceId: 7,
+  const context = { ref, computed, nextTick, selectedDate, filter: ref("day"), loadedTodosWorkspaceId: 7,
     handleLostWorkspace: () => false, pastReminder: value => !!value && value.slice(0, 16) < '2026-09-11 09:00', todoRequestId: () => "a".repeat(32), props: { sessionToken: 'test' }, todos: ref([]),
     workMode: ref('quadrant'), document: { activeElement: null }, quickAddReturnFocusElement: null,
     restoreFocus(element) { restoredFocus.push(element); },
@@ -175,4 +175,30 @@ test('the ordinary list dialog rejects empty and duplicate saves, retains failed
   assert.equal(s.calls[1].remind_at, null);
   assert.equal(s.api.quickAdd.value.visible, false);
   assert.equal(s.todos.value.length, 1);
+});
+
+test('在往期遗留待办中新增时默认写入今天，取消不改变原筛选', async () => {
+  const s = setup();
+  s.filter.value = 'backlog';
+  s.selectedDate.value = '2026-08-12';
+  await s.api.openQuickAdd(2);
+  assert.equal(s.api.quickAdd.value.todoDate, '2026-09-11');
+  s.api.closeQuickAdd();
+  assert.equal(s.filter.value, 'backlog');
+  assert.equal(s.selectedDate.value, '2026-08-12');
+  await s.api.openQuickAdd(2);
+  s.api.quickAdd.value.content = '检查收件箱';
+  await s.api.saveQuickTodo();
+  assert.equal(s.calls[0].todo_date, '2026-09-11');
+  assert.equal(s.selectedDate.value, '2026-09-11');
+  assert.equal(s.filter.value, 'day');
+});
+
+test('在已完成筛选中新建后显示当天全部，避免新待办不可见', async () => {
+  const s = setup();
+  s.filter.value = 'done';
+  await s.api.openQuickAdd(2);
+  s.api.quickAdd.value.content = '预订门票';
+  await s.api.saveQuickTodo();
+  assert.equal(s.filter.value, 'day');
 });

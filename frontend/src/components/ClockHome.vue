@@ -41,7 +41,8 @@ import {
   Newspaper
 } from "@lucide/vue";
 import { annualRule, calendarDayLabels, monthHolidays, policyName } from "../utils/calendarHolidays.js";
-import { calendarMonthDays, dayOffset, shanghaiToday, shiftCalendarMonth as shiftedMonth } from "../utils/calendarDates.js";
+import { monthStats, nextBreak, nextShift } from "../utils/calendarWorkdays.js";
+import { calendarMonthDays, shanghaiToday, shiftCalendarMonth as shiftedMonth } from "../utils/calendarDates.js";
 import { monthPreviews } from "../utils/agendaItems.js";
 import { useCalendarData } from "./calendar/useCalendarData.js";
 import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
@@ -158,12 +159,18 @@ const calendarRange = computed(() => {
 const { sources, groups, tasks, refresh: refreshCalendar, refreshEvents } = useCalendarData(
   props, calendarToday, calendarRange
 );
-const { lunar, rules, refreshTodos } = sources;
+const { lunar, rules, refreshTodos, active: showHomeItems, ruleState } = sources;
+const monthInfo = computed(() => monthStats(monthKey.value, rules.value));
+const approximate = computed(() => ruleState.value !== "ready" || monthInfo.value.estimated);
+const upcomingShift = computed(() => nextShift(calendarToday.value, rules.value));
 const targetedCalendarDate = ref("");
 let targetedTimer = 0;
 function resumeCalendar(event) {
   if (event.type === "pageshow" && !event.persisted) return;
-  if (document.visibilityState === "visible") refreshCalendar();
+  if (document.visibilityState === "visible") {
+    currentTime.value = new Date();
+    refreshCalendar();
+  }
 }
 const desktopApps = ref([]);
 const desktopAppsLoading = ref(true);
@@ -293,6 +300,13 @@ const monthTitle = computed(() => {
 const monthHolidaysSummary = computed(() => monthHolidays(monthKey.value, rules.value));
 const isViewingCurrentMonth = computed(() => calendarToday.value.startsWith(monthKey.value));
 
+// 主页停留在本月时随上海日期跨月，保留用户主动翻到的其他月份。
+watch(calendarToday, (date, previous) => {
+  if (previous.startsWith(monthKey.value) && !date.startsWith(monthKey.value)) {
+    displayedMonth.value = new Date(date + "T12:00:00");
+  }
+});
+
 function focusDate(targetDateStr) {
   if (!targetDateStr) return;
   const parts = targetDateStr.split("-").map(Number);
@@ -405,13 +419,15 @@ watch(
   { flush: "post" }
 );
 
-const calendarDays = computed(() => grid.value.map(({ date: dateKey, day, inMonth }, index) => {
+// 保留月初的星期占位，末周之后的整行空格不占用主页高度。
+const homeCells = computed(() => grid.value.slice(0, grid.value.findLastIndex(cell => cell.inMonth) + 1));
+const calendarDays = computed(() => homeCells.value.map(({ date: dateKey, day, inMonth }, index) => {
   if (!inMonth) return { key: "blank-" + index, day: "", isBlank: true };
   const custom = rules.value?.get(dateKey);
   const rule = custom ?? annualRule(dateKey);
   const labels = calendarDayLabels(dateKey, custom, lunar.value);
-  const events = groups.value.get(dateKey) || [];
-  const todos = tasks.value.get(dateKey) || [];
+  const events = showHomeItems.value ? groups.value.get(dateKey) || [] : [];
+  const todos = showHomeItems.value ? tasks.value.get(dateKey) || [] : [];
   const count = events.length + todos.length;
   const preview = monthPreviews(events, todos);
   const titles = preview.map((row) => [row.time, row.title].filter(Boolean).join(" "));
@@ -942,32 +958,7 @@ function persistDesktopAppsOpenPreference(isOpen) {
   }
 }
 
-const nextHolidayCountdown = computed(() => {
-  for (let index = 0; index <= 365; index += 1) {
-    const dateKey = dayOffset(calendarToday.value, index);
-    const rule = rules.value?.get(dateKey) ?? annualRule(dateKey);
-    if (rule?.type === "holiday") {
-      const holidayName = rule.name || "公司放假";
-      if (index === 0) {
-        return {
-          name: holidayName,
-          daysLeft: 0,
-          date: dateKey,
-          label: `今天放假中（${holidayName}）🎉`
-        };
-      } else {
-        return {
-          name: holidayName,
-          daysLeft: index,
-          date: dateKey,
-          label: `距离【${holidayName}】放假还有 ${index} 天`
-        };
-      }
-    }
-  }
-  
-  return null;
-});
+const nextHolidayCountdown = computed(() => nextBreak(calendarToday.value, rules.value));
 
 onMounted(() => {
   window.addEventListener("keydown", handleEscape);
@@ -1902,7 +1893,7 @@ async function handleQuickTodoSubmit() {
   try {
     await createPersonalTodo(token, { todo_date, quadrant, expectedWorkspaceId, requestId, content }, quickTodoRequest.signal);
     if (token !== props.sessionToken || quickTodoRequest.signal.aborted) return;
-    if (sources.enabled.value) {
+    if (showHomeItems.value && sources.enabled.value) {
       refreshTodos();
       if (props.unifiedAgenda) refreshEvents();
     }
@@ -2334,24 +2325,37 @@ async function handleQuickTodoSubmit() {
           </div>
         </div>
 
-        <!-- 放假倒计时温馨提醒（全员可点击直达对应日期） -->
-        <div
-          v-if="nextHolidayCountdown"
-          class="holiday-countdown-strip is-clickable"
-          role="button"
-          tabindex="0"
-          :title="`轻触直达【${nextHolidayCountdown.name}】休假日期`"
-          @click="focusDate(nextHolidayCountdown.date)"
-        >
-          <div class="countdown-strip-main">
-            <CalendarDays class="countdown-icon" :size="16" stroke-width="2.1" aria-hidden="true" />
-            <span class="countdown-text">{{ nextHolidayCountdown.label }}</span>
-          </div>
-          <span class="countdown-hint">
-            <span>直达</span>
-            <ChevronRight :size="13" stroke-width="2.4" />
-          </span>
+        <div v-if="nextHolidayCountdown" class="holiday-countdown-strip">
+          <button
+            type="button"
+            class="home-break"
+            :title="`${nextHolidayCountdown.name} · ${nextHolidayCountdown.start} 至 ${nextHolidayCountdown.end}`"
+            @click="focusDate(nextHolidayCountdown.start)"
+          >
+            <span class="countdown-strip-main">
+              <CalendarDays class="countdown-icon" :size="15" aria-hidden="true" />
+              <span class="countdown-text">{{ nextHolidayCountdown.label }}</span>
+            </span>
+            <span class="countdown-hint">
+              {{ nextHolidayCountdown.rangeText }} · 连休 {{ nextHolidayCountdown.rest }} 天
+            </span>
+          </button>
+          <button
+            v-if="nextHolidayCountdown.returnDate"
+            type="button"
+            class="home-return"
+            :title="`${nextHolidayCountdown.returnDate} 返工 · 剩余天数含今天`"
+            @click="focusDate(nextHolidayCountdown.returnDate)"
+          >
+            <span>{{ nextHolidayCountdown.estimated || ruleState !== "ready" ? '预计' : '' }}<template v-if="nextHolidayCountdown.daysLeft">还需上班 {{ nextHolidayCountdown.work }} 天</template><template v-else>还可休 {{ nextHolidayCountdown.remaining }} 天</template></span>
+            <span class="countdown-hint">{{ nextHolidayCountdown.returnText }} 返工<ChevronRight :size="13" /></span>
+          </button>
         </div>
+
+        <button v-if="upcomingShift" class="home-shift" type="button" @click="focusDate(upcomingShift)">
+          <span>班</span>{{ upcomingShift === calendarToday ? "今天" : upcomingShift.slice(5).replace("-", "/") }} 调休上班
+          <ChevronRight :size="13" />
+        </button>
 
         <!-- 本月假期快速一览标签 (对所有用户开放，支持横向手势、滚轮与箭头切换) -->
         <div v-if="monthHolidaysSummary.length" class="month-holidays-wrapper">
@@ -2479,13 +2483,18 @@ async function handleQuickTodoSubmit() {
         </div>
 
         <div class="calendar-holiday-legend">
+          <div class="home-month-stats" :title="approximate ? '排班不完整，按已知安排及周末估算' : '补班计入工作日'">
+            <span>{{ approximate ? '预计' : '' }}工作 <b>{{ monthInfo.work }}</b> 天</span>
+            <span>休息 <b>{{ monthInfo.rest }}</b> 天</span>
+            <span v-if="monthInfo.shifts.length">补班 <b>{{ monthInfo.shifts.length }}</b> 天</span>
+          </div>
           <div class="legend-badges-group">
             <span class="calendar-holiday-badge legend-badge">休</span>
             <span>放假</span>
             <span class="calendar-workday-badge legend-badge">班</span>
             <span>调休上班</span>
           </div>
-          <div v-if="canOpenCalendar" class="home-mark-legend">
+          <div v-if="showHomeItems" class="home-mark-legend">
             <span><i class="home-event-mark"></i>日程</span>
             <span v-if="sources.enabled.value"><i class="home-task-mark"></i>待办</span>
           </div>
@@ -5929,23 +5938,6 @@ html.dark .holidays-scroll-nav-btn:hover {
 }
 
 /* 倒计时条点击直达 */
-.holiday-countdown-strip.is-clickable {
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.holiday-countdown-strip.is-clickable:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.15);
-}
-
-.holiday-countdown-strip.is-clickable:active {
-  transform: scale(0.99);
-}
-
 .countdown-strip-main {
   display: flex;
   align-items: center;
@@ -6664,13 +6656,6 @@ html.dark .countdown-hint {
     white-space: nowrap;
   }
 
-  .calendar-day > .calendar-holiday-badge,
-  .calendar-day > .calendar-workday-badge {
-    top: 3px;
-    right: 3px;
-    transform: none;
-  }
-
   .calendar-holiday-legend {
     min-height: 30px;
     display: flex;
@@ -6966,8 +6951,57 @@ html.dark .countdown-hint {
   .app-shell:not(.is-home-standby) .calendar-panel { gap: 10px; }
 }
 
-@media (min-width: 961px) and (max-width: 1180px) {
-  .app-shell:not(.is-home-standby) .clock-card { align-content: start; overflow-y: auto; }
+/* 桌面窄屏仍将月历放在右侧，两个区域各自滚动，避免内容被卡片截断。 */
+@media (min-width: 821px) and (max-width: 1180px) and (min-height: 501px),
+       (min-width: 821px) and (max-width: 1180px) and (pointer: fine),
+       (min-width: 961px) and (max-width: 1180px) {
+  .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-card {
+    grid-template-columns: minmax(0,1fr) clamp(268px,32vw,366px);
+    grid-template-rows: minmax(0,1fr);
+    align-items: stretch;
+    gap: 12px;
+    padding: 12px 12px 20px;
+    overflow: hidden;
+  }
+  .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-card :is(.time-panel,.calendar-panel) {
+    min-height: 0;
+    overflow: hidden auto;
+    align-content: start;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+    gap: 10px;
+  }
+  .app-shell.is-home-shell:not(.is-home-standby) .clock-home .time-panel {
+    grid-template-columns: minmax(0,1fr);
+    grid-auto-rows: max-content;
+  }
+  .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-readout { display: contents }
+  .app-shell:not(.is-home-standby) .clock-hero-surface { display:block; order:-2 }
+  .app-shell:not(.is-home-standby) .clock-home .quick-actions-dock { order:-1; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 }
+  .app-shell:not(.is-home-standby) .clock-home .digital-time { font-size:42px }
+  .app-shell:not(.is-home-standby) .clock-home .home-widgets-row { grid-template-columns:minmax(0,1fr); margin-top:0 }
+  .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-card .calendar-panel {
+    gap: 7px;
+    padding: 10px;
+  }
+  .app-shell:not(.is-home-standby) .clock-home .calendar-header h2 { font-size:20px }
+  .app-shell:not(.is-home-standby) .clock-home .calendar-nav-button { width:32px; height:32px }
+  .app-shell:not(.is-home-standby) .clock-home .calendar-day { min-height:36px }
+}
+@media (min-width: 1181px) {
+  .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-card {
+    grid-template-rows: minmax(0, max-content);
+    overflow: hidden;
+  }
+  .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-card :is(.time-panel,.calendar-panel) {
+    min-height: 0;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+  }
+  .app-shell:not(.is-home-standby) .clock-home .time-panel {
+    grid-template-rows: max-content;
+    align-content: safe center;
+  }
 }
 
 /* 工时与收入：手机卡片和可独立滚动的设置面板。 */
@@ -7519,14 +7553,19 @@ html.dark .countdown-hint {
 
   .calendar-day > .calendar-holiday-badge,
   .calendar-day > .calendar-workday-badge {
-    top: 2px;
-    right: 2px;
-    min-width: 14px;
-    height: 14px;
-    padding: 0 3px;
+    top: 0;
+    right: 0;
+    width: 12px;
+    height: 12px;
+    padding: 0;
     font-size: 9px;
-    line-height: 14px;
-    border-radius: 5px;
+    line-height: 1;
+    border-radius: 4px;
+    transform: translate(1px, -3px);
+  }
+
+  .calendar-day:is(.is-holiday, .is-workday-override) .calendar-solar-row {
+    padding-right: 4px;
   }
 
   .calendar-holiday-legend {
@@ -7852,4 +7891,37 @@ html.dark .countdown-hint {
   .todo-add { width: 30px; }
 }
 .quick-todo-dialog .quick-dialog-header p { overflow-wrap: anywhere; }
+</style>
+
+<style scoped>
+.calendar-panel .home-month-stats, .calendar-panel .home-shift {
+  display:flex; align-items:center; gap:10px; font-size:12px; font-weight:500; flex-wrap:wrap;
+}
+.home-month-stats b { font-size:14px; color: #087e73 }
+.calendar-panel .home-shift { gap:6px; color:#ac500e; width:fit-content; min-height:28px; padding:0 5px }
+.home-shift span { border-radius:5px; padding:1px 4px; background:#fff0dc }
+:global(html.dark .clock-home .home-month-stats b) { color:#5eead4 }
+:global(html.dark .clock-home .home-shift) { color:#fdba74 }
+:global(html.dark .clock-home .home-shift span) { background:#493023 }
+.calendar-panel .calendar-holiday-legend { flex-wrap:wrap; column-gap:10px; row-gap:5px }
+.calendar-panel .holiday-countdown-strip {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px; padding:3px 6px;
+  animation:none; color:#08776c; font-variant-numeric:tabular-nums;
+}
+:global(html.dark .clock-home .calendar-panel .holiday-countdown-strip) { color:#5eead4 }
+.calendar-panel .holiday-countdown-strip button {
+  display:flex; flex-direction:column; align-items:flex-start; min-width:0;
+  justify-content:center; gap:2px; padding:4px; min-height:44px;
+  font-size:13px; line-height:1.4; font-weight:650; color:inherit; border-radius:6px;
+}
+.calendar-panel .holiday-countdown-strip button:is(:hover,:focus-visible) { background:rgba(13,148,136,.11) }
+.calendar-panel .holiday-countdown-strip .home-return { align-items:flex-end }
+.calendar-panel .countdown-strip-main { max-width:100%; gap:4px }
+.calendar-panel .countdown-text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.calendar-panel .countdown-hint { color:inherit; font-weight:500; font-size:12px; flex-wrap:wrap }
+@media (max-width:360px), (min-width:821px) and (max-width:930px) {
+  .calendar-panel .holiday-countdown-strip { padding-inline:2px; gap:1px }
+  .calendar-panel .holiday-countdown-strip button, .calendar-panel .countdown-hint { font-size:11px }
+}
+:global(html.dark .clock-home .calendar-panel .calendar-day.is-weekend:not(.is-workday-override):not(.is-today) .calendar-lunar) { color:#93c5fd }
 </style>

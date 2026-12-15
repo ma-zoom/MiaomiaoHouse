@@ -567,6 +567,9 @@ function updateNoticeRoute(date) {
   }
   void router.replace({ name: activeKey.value, query, hash: route.hash });
 }
+function openCalendarReminder(date) {
+  return setActiveRoute("calendar", { query: { view: "day", date, schedule: "1" } });
+}
 async function openTodoNotification(item) {
   const target = agendaDestination(item);
   if (target) return setActiveRoute(target.name, { query: target.query });
@@ -981,7 +984,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         :session-token="sessionToken"
         variant="topbar"
         @open-todo="openTodoNotification"
-        @open-calendar="date => setActiveRoute('calendar', { query: { view: 'day', date } })"
+        @open-calendar="openCalendarReminder"
       />
     </header>
 
@@ -1048,7 +1051,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         :session-token="sessionToken"
         variant="sidebar"
         @open-todo="openTodoNotification"
-        @open-calendar="date => setActiveRoute('calendar', { query: { view: 'day', date } })"
+        @open-calendar="openCalendarReminder"
       />
 
       <div v-if="currentUser" class="sidebar-user-card">

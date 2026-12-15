@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { ChevronRight } from "@lucide/vue";
 import { calendarMonthDays, weekdays, monthTarget } from "../../utils/calendarDates.js";
 import CalendarLegend from "./CalendarLegend.vue";
-const props = defineProps({ unified: Boolean, date: String, today: String, describe: Function });
+const props = defineProps({ almanac: Boolean, unified: Boolean, date: String, today: String, describe: Function });
 defineEmits(["go"]);
 const months = computed(() =>
   Array.from({ length: 12 }, (_, i) => {
@@ -17,7 +17,7 @@ const months = computed(() =>
 </script>
 <template>
   <div class="surface yr">
-    <CalendarLegend :unified="unified" annual class="pinned" />
+    <CalendarLegend :almanac="almanac" :unified="unified" annual class="pinned" />
     <div class="miniwrap">
       <button
         v-for="(m, i) in months"

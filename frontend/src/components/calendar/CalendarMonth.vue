@@ -1,12 +1,13 @@
 <script setup>
 import { computed, ref, watch, nextTick } from "vue";
 import { ArrowRight, CalendarDays, ListChecks, ChevronRight } from "@lucide/vue";
+import CalendarAlmanac from "./CalendarAlmanac.vue";
 import AgendaRows from "../agenda/AgendaRows.vue";
 import { monthStats } from "../../utils/agendaItems.js";
 import { dateName, weekdays, dayOffset } from "../../utils/calendarDates.js";
 import CalendarLegend from "./CalendarLegend.vue";
 import landscape from "../../assets/calendar-landscape.png";
-const props = defineProps({ cells: Array, day: Object, compact: Boolean, status: String, source: String });
+const props = defineProps({ almanac: Object, cells: Array, day: Object, compact: Boolean, status: String, source: String });
 // 同一跨天日程只计一次，忽略月历补齐的上月和下月日期。
 const totals = computed(() => {
   const days = props.cells.filter((cell) => cell && !cell.style.adj);
@@ -16,7 +17,7 @@ const totals = computed(() => {
     tasks: days.reduce((count, cell) => count + cell.tasks.length, 0),
   };
 });
-const emit = defineEmits(["go", "policy", "event", "list"]);
+const emit = defineEmits(["go", "policy", "event", "list", "holidays"]);
 let focusAfterMove = "";
 const focusDate = ref(props.day.date),
   table = ref(null);
@@ -50,6 +51,13 @@ function focus(date) {
     <div class="surface monthgrid" ref="table">
       <div v-if="!compact" class="month-overview">
         <img class="landscape" :src="landscape" alt="" />
+        <template v-if="almanac">
+          <strong>本月班休{{ almanac.estimated ? "（预计）" : "" }}</strong>
+          <span>工作 <b>{{ almanac.month.work }}</b> 天</span>
+          <span>休息 <b>{{ almanac.month.rest }}</b> 天</span>
+          <span>补班 <b>{{ almanac.month.shifts.length }}</b> 天</span>
+        </template>
+        <template v-else>
         <strong>本月安排</strong>
         <span v-if="day.unified"
           ><CalendarDays :size="16" />总数 <b>{{ day.eventState === "ready" ? totals.total : "—" }}</b></span
@@ -63,6 +71,7 @@ function focus(date) {
         <span v-if="!day.unified && status !== 'hidden'"
           ><ListChecks :size="16" />未完成待办 <b>{{ status === "ready" ? totals.tasks : "—" }}</b></span
         >
+        </template>
       </div>
       <div class="month-board" role="grid" aria-label="月历">
         <div class="weekdays" role="row">
@@ -121,9 +130,11 @@ function focus(date) {
           </div>
         </div>
       </div>
-      <CalendarLegend v-if="!compact" :unified="day.unified" :enabled="status !== 'hidden'" />
+      <CalendarLegend v-if="!compact" :almanac="!!almanac" :unified="day.unified" :enabled="status !== 'hidden'" />
     </div>
-    <div class="surface summary" aria-live="polite" :aria-busy="status === 'pending'">
+    <CalendarAlmanac v-if="almanac" view="month" :day="day" :info="almanac"
+      @go="(mode, date) => emit('go', mode, date)" @policy="emit('policy')" @holidays="emit('holidays')" />
+    <div v-else class="surface summary" aria-live="polite" :aria-busy="status === 'pending'">
       <template v-if="compact">
         <div class="selectedTitle">
           <b

@@ -9,6 +9,8 @@ const props = defineProps({
   today: String,
   day: Object,
   lunar: Boolean,
+  rules: Map,
+  homeItems: Boolean,
   enabled: Boolean,
   allowed: Boolean,
   unifiedAgenda: Boolean,
@@ -60,12 +62,17 @@ function backdrop(event) {
       :date="day.date"
       :today="today"
       :lunar="lunar"
+      :rules="rules"
+      :rule-state="ruleState"
       @select="$emit('select', $event)"
       @close="$emit('close')"
     />
     <template v-else-if="kind === 'settings'">
       <button role="switch" :aria-checked="lunar" class="cal-switch" @click="change('lunar', lunar)">
         <span>显示农历</span><i></i>
+      </button>
+      <button role="switch" :aria-checked="homeItems" class="cal-switch" @click="change('homeItems', homeItems)">
+        <span>主页月历显示事项<small>开启后显示日期标记及悬停预览</small></span><i></i>
       </button>
       <template v-if="allowed">
         <button
