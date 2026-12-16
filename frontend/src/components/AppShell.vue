@@ -431,25 +431,28 @@ let mobileStockShortcutHandledAt = 0;
 const activeItem = computed(() => {
   return allRoutes.value.find((item) => item.key === activeKey.value) ?? defaultMenuItem.value;
 });
-const mobileQuickSwitchItem = computed(() => {
-  if (activeKey.value === "personal-todo" && allowedMenuKeySet.value.has("notes")) {
-    return {
-      key: "notes",
-      label: "记事本",
-      accessibleLabel: "切换到记事本",
-      icon: AllLucideIcons.NotebookPen
-    };
-  }
-  if (["home", "accounting", "weather", "notes", "calendar"].includes(activeKey.value) && canAccessRoute("personal-todo")) {
-    return {
-      key: "personal-todo",
-      label: activeKey.value === "calendar" ? "个人待办" : "待办",
-      accessibleLabel: "切换到个人待办",
-      icon: ListChecks
-    };
-  }
-  return null;
-});
+const homeShortcut = { key: "home", label: "主页", accessibleLabel: "返回主页", icon: Home };
+const calendarShortcut = { key: "calendar", label: "日历", accessibleLabel: "打开日历", icon: CalendarDays };
+const todoShortcut = { key: "personal-todo", label: "待办", accessibleLabel: "切换到个人待办", icon: ListChecks };
+const weatherShortcut = { key: "weather", label: "天气", accessibleLabel: "查看天气预报", icon: CloudSun };
+
+// 待办和日历互跳时，由当前页面带上所选日期。
+const mobileShortcutsByPage = {
+  home: [calendarShortcut, todoShortcut, weatherShortcut],
+  "personal-todo": [homeShortcut, { ...calendarShortcut, pageAction: "openCalendar", title: "在日历查看所选日期" }, weatherShortcut],
+  notes: [homeShortcut, todoShortcut],
+  accounting: [homeShortcut, todoShortcut],
+  weather: [homeShortcut, todoShortcut],
+  calendar: [homeShortcut, { ...todoShortcut, pageAction: "openTodos" }]
+};
+const mobileShortcuts = computed(() =>
+  (mobileShortcutsByPage[activeKey.value] ?? []).filter((item) => canAccessRoute(item.key))
+);
+
+function openMobileShortcut(item) {
+  if (item.pageAction) return routedPageRef.value?.[item.pageAction]?.();
+  return setActiveRoute(item.key);
+}
 
 async function openMobileSidebar() {
   if (isMobileSidebarOpen.value) return;
@@ -904,7 +907,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
     />
     <header
       class="mobile-app-bar"
-      :class="{ 'has-page-shortcuts': ['home', 'personal-todo', 'weather', 'calendar'].includes(activeKey) }"
+      :class="{ 'has-page-shortcuts': mobileShortcuts.length > 0 }"
       :inert="isMobileSidebarOpen ? '' : null"
     >
       <button
@@ -933,50 +936,17 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         </span>
       </div>
       <button
-        v-if="['personal-todo', 'weather', 'calendar'].includes(activeKey) && canAccessRoute('home')"
+        v-for="item in mobileShortcuts"
+        :key="item.key"
         type="button"
         class="mobile-page-quick-switch"
-        aria-label="返回主页"
-        title="返回主页"
-        @click="setActiveRoute('home')"
+        :aria-label="item.accessibleLabel"
+        :title="item.title || item.accessibleLabel"
+        :disabled="!!item.pageAction && !routedPageRef?.[item.pageAction]"
+        @click="openMobileShortcut(item)"
       >
-        <Home :size="17" stroke-width="2" aria-hidden="true" />
-        <span class="mobile-quick-switch-text">主页</span>
-      </button>
-      <button
-        v-if="mobileQuickSwitchItem"
-        type="button"
-        class="mobile-page-quick-switch"
-        :aria-label="mobileQuickSwitchItem.accessibleLabel"
-        :title="mobileQuickSwitchItem.accessibleLabel"
-        :disabled="activeKey === 'calendar' && !routedPageRef?.openTodos"
-        @click="activeKey === 'calendar' ? routedPageRef.openTodos() : setActiveRoute(mobileQuickSwitchItem.key)"
-      >
-        <component :is="mobileQuickSwitchItem.icon" :size="17" stroke-width="2" aria-hidden="true" />
-        <span class="mobile-quick-switch-text">{{ mobileQuickSwitchItem.label }}</span>
-      </button>
-      <button
-        v-if="['home', 'personal-todo'].includes(activeKey) && allowedMenuKeySet.has('weather')"
-        type="button"
-        class="mobile-page-quick-switch mobile-weather-shortcut"
-        aria-label="查看天气预报"
-        title="天气预报"
-        @click="setActiveRoute('weather')"
-      >
-        <CloudSun :size="17" stroke-width="2" aria-hidden="true" />
-        <span class="mobile-quick-switch-text">天气</span>
-      </button>
-      <button
-        v-if="activeKey === 'personal-todo' && canAccessRoute('calendar')"
-        type="button"
-        class="mobile-page-quick-switch mobile-calendar-shortcut"
-        aria-label="打开日历"
-        title="在日历查看所选日期"
-        :disabled="!routedPageRef?.openCalendar"
-        @click="routedPageRef.openCalendar()"
-      >
-        <CalendarDays :size="17" aria-hidden="true" />
-        <span class="mobile-quick-switch-text">日历</span>
+        <component :is="item.icon" :size="17" stroke-width="2" aria-hidden="true" />
+        <span class="mobile-quick-switch-text">{{ item.label }}</span>
       </button>
       <NotificationCenter
         class="mobile-topbar-notification"
@@ -1248,55 +1218,6 @@ html.dark .doc-schedule-mesh {
     radial-gradient(ellipse at 79% 23%, #2d1d54, transparent 62%),
     radial-gradient(ellipse at 55% 84%, #13356b, transparent 64%),
     #050c18;
-}
-
-@media (max-width: 480px) {
-  .mobile-app-bar.has-page-shortcuts {
-    gap: 6px;
-  }
-
-  .has-page-shortcuts .mobile-page-quick-switch {
-    min-width: 44px;
-    flex-direction: column;
-    gap: 2px;
-    padding: 2px 4px;
-  }
-
-  .has-page-shortcuts .mobile-quick-switch-text {
-    font-size: 12px;
-    line-height: 1.2;
-  }
-}
-
-@media (max-width: 520px) {
-  .mobile-app-bar:has(.mobile-calendar-shortcut) {
-    gap: 4px;
-  }
-  .mobile-app-bar:has(.mobile-calendar-shortcut) .mobile-page-quick-switch {
-    min-width: 44px;
-    padding: 2px 4px;
-    flex-direction: column;
-    gap: 2px;
-  }
-}
-@media (max-width: 425px) {
-  .mobile-app-bar:has(.mobile-calendar-shortcut) .mobile-app-brand-text {
-    display: none;
-  }
-}
-@media (max-width: 345px) {
-  .mobile-app-bar:has(.mobile-calendar-shortcut) .mobile-app-brand {
-    display: none;
-  }
-  .mobile-app-bar:has(.mobile-calendar-shortcut) {
-    justify-content: space-between;
-  }
-}
-
-@media (max-width: 360px) {
-  .has-page-shortcuts .mobile-app-brand-text {
-    display: none;
-  }
 }
 
 .workspace.is-text-diff-workspace { display:flex; flex-direction:column; min-height:0; padding:20px 24px; }

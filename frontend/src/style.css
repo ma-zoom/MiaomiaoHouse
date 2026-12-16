@@ -3760,19 +3760,37 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
     display: none;
   }
 
-  @media (max-width: 420px) {
-    .mobile-app-brand-text {
-      flex: 1 1 auto;
+  @media (max-width: 520px) {
+    .mobile-app-bar.has-page-shortcuts {
+      gap: 6px;
     }
+
+    .has-page-shortcuts .mobile-app-brand {
+      container: mobile-brand / inline-size;
+    }
+
+    /* 品牌区变窄时优先显示页名，再窄则只保留 Ma 标识。 */
+    @container mobile-brand (max-width: 115px) {
+      .mobile-app-brand-text strong:not(:only-child) {
+        display: none;
+      }
+
+      .mobile-app-brand-text small {
+        margin-top: 0;
+      }
+    }
+
+    @container mobile-brand (max-width: 100px) {
+      .mobile-app-brand-text {
+        display: none;
+      }
+    }
+
     .mobile-page-quick-switch {
       min-width: 44px;
       flex-direction: column;
       gap: 2px;
       padding: 2px 4px;
-    }
-    .mobile-page-quick-switch .mobile-quick-switch-text {
-      display: block;
-      font-size: 12px;
       line-height: 1.2;
     }
   }

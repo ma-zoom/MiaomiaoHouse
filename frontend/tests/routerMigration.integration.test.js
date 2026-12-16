@@ -738,6 +738,43 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(container.querySelector(".event-choice").textContent).toContain("跨日活动");
   }, 15000);
 
+  it("移动顶栏按当前页面排列快捷按钮，并随目标页面权限更新", async () => {
+    const { router, container, currentUser } = await mountShell();
+    const buttons = () => [...container.querySelectorAll(".mobile-app-bar .mobile-page-quick-switch")];
+    const labels = () => buttons().map((button) => button.textContent.trim());
+
+    expect(labels()).toEqual(["日历", "待办", "天气"]);
+    buttons()[0].click();
+    await flush();
+    expect(router.currentRoute.value.fullPath).toBe("/calendar");
+    for (const key of ["calendar", "notes", "accounting", "weather"]) {
+      await router.push({ name: key });
+      expect(labels(), key).toEqual(["主页", "待办"]);
+    }
+    await router.push("/personal-todo");
+    expect(labels()).toEqual(["主页", "日历", "天气"]);
+    currentUser.value.permissions.menuKeys = ["home", "personal-todo", "weather"];
+    await flush();
+    expect(labels()).toEqual(["主页", "天气"]);
+    buttons()[0].click();
+    await flush();
+    expect(labels()).toEqual(["待办", "天气"]);
+    currentUser.value.permissions.menuKeys = ["home"];
+    await flush();
+    expect(labels()).toEqual([]);
+  });
+
+  it("个人待办顶栏的日历按钮在月视图中打开所选日期", async () => {
+    const { default: TodoQuadrantView } = await import("../src/components/TodoQuadrantView.vue");
+    const date = "2028-02-29";
+    const { router, container } = await mountShell(`/personal-todo?fromCalendar=day&date=${date}&originDate=${date}`,
+      user(), createMemoryHistory(), key => key === "personal-todo" ? TodoQuadrantView : probePage(key));
+    container.querySelector('.mobile-app-bar [aria-label="打开日历"]').click();
+    await flush();
+    expect(router.currentRoute.value.name).toBe("calendar");
+    expect(router.currentRoute.value.query).toEqual({ view: "month", date });
+  });
+
   it("移动日历快捷入口按选中日期打开个人待办，返回后仍可直接回主页", async () => {
     vi.stubGlobal("innerWidth", 375);
     const { default: CalendarView } = await import("../src/components/CalendarView.vue");

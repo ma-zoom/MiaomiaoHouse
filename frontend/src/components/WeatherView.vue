@@ -1790,17 +1790,17 @@ onUnmounted(() => {
                     <span v-if="weatherSourceLabel" class="weather-source-label" :title="weatherSourceLabel">{{ weatherSourceLabel }}</span>
                   </div>
                   <button
+                    v-if="activeAlerts.length"
                     ref="alertTrigger"
                     type="button"
                     class="weather-control weather-alert-pill"
                     :data-severity="primaryAlertMeta?.tone"
                     aria-haspopup="dialog"
-                    :title="activeAlerts.length ? activeAlerts[0].headline : '查看气象预警状态'"
+                    :title="activeAlerts[0].headline"
                     @click="openAlertDialog"
                   >
-                    <ShieldAlert v-if="activeAlerts.length" :size="13" aria-hidden="true" />
-                    <ShieldCheck v-else :size="13" aria-hidden="true" />
-                    <span>{{ activeAlerts.length ? `${activeAlerts[0].eventName || '气象预警'}${activeAlerts.length > 1 ? ` (${activeAlerts.length})` : ''}` : '无预警' }}</span>
+                    <ShieldAlert :size="13" aria-hidden="true" />
+                    <span>{{ activeAlerts[0].eventName || '气象预警' }}<template v-if="activeAlerts.length > 1"> ({{ activeAlerts.length }})</template></span>
                   </button>
                   <!-- 重新获取最新天气按钮 -->
                   <button
@@ -2464,6 +2464,7 @@ onUnmounted(() => {
   gap: 1px 6px;
   min-width: 0;
 }
+.weather-live-heading:has(+ .weather-refresh-button) { grid-column: span 2; }
 .weather-live-heading h3 { white-space: nowrap; }
 .weather-source-label {
   min-width: 0;
@@ -3290,7 +3291,7 @@ onUnmounted(() => {
 
 @container weather-conditions (max-width: 238px) {
   .is-desktop-layout .weather-live-badges { grid-template-columns: minmax(56px, 1fr) minmax(63px, max-content) 32px; }
-  .is-desktop-layout .weather-alert-pill { padding-inline: 3px; }
+  .is-desktop-layout .weather-alert-pill { padding: 1px 3px; }
   .is-desktop-layout .weather-refresh-button > span:last-child { display: none; }
 }
 @container weather-conditions (max-height: 290px) {
@@ -4210,8 +4211,8 @@ onUnmounted(() => {
   .weather-hourly-card { order: 3; }
   .weather-trend-card { order: 4; }
   .weather-aq-card { order: 5; }
-  .weather-life-card { order: 6; }
-  .weather-stage-card--metrics { order: 7; }
+  .weather-stage-card--metrics { order: 6; }
+  .weather-life-card { order: 7; }
   .weather-live-card { min-height: 0; }
   .weather-live-content {
     display: grid;
