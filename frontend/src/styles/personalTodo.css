@@ -106,6 +106,39 @@ html.dark .todo-mobile-more-menu {
   color-scheme: dark;
 }
 
+/* 普通清单独立配色，四象限和其他页面继续使用原主题。 */
+:root .todo-page.todo-modern.is-simple {
+  --td-canvas: #f6f8fa;
+  --td-surface: #fff;
+  --td-line: #e2e8ea;
+  --td-line-strong: #cfd7dc;
+  --td-text: #182932;
+  --td-text-2: #42535d;
+  --td-text-3: #596975;
+  --td-muted: var(--td-text-3);
+  --td-accent: #076b63;
+  --td-accent-soft: #e3f5f1;
+  --td-check: #778891;
+  --td-carried: #8c511d;
+  --td-carried-bg: #fbf1e3;
+}
+
+html.dark .todo-page.todo-modern.is-simple {
+  --td-canvas: #10171f;
+  --td-surface: #19232e;
+  --td-line: #30404c;
+  --td-line-strong: #435160;
+  --td-text: #edf2f7;
+  --td-text-2: #c1cdd7;
+  --td-text-3: #a5b5c2;
+  --td-accent: #78e5cf;
+  --td-accent-soft: #183e3c;
+  --td-on-accent: #073b37;
+  --td-check: #9aacbd;
+  --td-carried: #ffcf96;
+  --td-carried-bg: #473629;
+}
+
 .todo-page.todo-modern,
 .workspace.is-personal-todo-workspace,
 .todo-mobile-more-menu {
@@ -201,7 +234,7 @@ html.dark .todo-mobile-more-menu {
   font-weight: 600;
 }
 
-.todo-page.todo-modern .todo-desktop-summary > p:last-child {
+.todo-page.todo-modern .todo-desktop-summary > p + p {
   color: var(--td-text-2);
   font-size: 12px;
 }
@@ -304,6 +337,28 @@ html.dark .todo-mobile-more-menu {
   color: var(--td-danger);
 }
 
+/* 普通清单顶栏 */
+.todo-page.todo-modern.is-simple .todo-desktop-header {
+  padding: 16px 22px 8px !important;
+}
+
+.todo-page.todo-modern.is-simple .todo-desktop-header-actions {
+  gap: 8px;
+}
+
+.todo-page.todo-modern.is-simple .todo-mode-toolbar {
+  padding: 2px 20px 14px !important;
+  gap: 8px;
+}
+
+.todo-page.todo-modern.is-simple .todo-toolbar-secondary {
+  margin-inline-start: auto;
+}
+
+.todo-page.todo-modern.is-simple .todo-bridge button:not([aria-pressed="true"]) {
+  color: var(--td-text-2);
+}
+
 /* PC 月历卡片 */
 .todo-page.todo-modern .todo-desktop-layout {
   gap: 0;
@@ -312,10 +367,11 @@ html.dark .todo-mobile-more-menu {
 
 .todo-page.todo-modern .todo-desktop-side {
   display: flex;
-  flex: 0 0 var(--todo-left-width);
+  flex: none;
   flex-direction: column;
   align-self: stretch;
-  width: var(--todo-left-width);
+  width: var(--todo-left-width, 296px);
+  min-width: 260px;
   min-height: 0;
   margin-left: 16px;
   gap: 12px;
@@ -539,6 +595,7 @@ html.dark .todo-mobile-more-menu {
 }
 
 .todo-page.todo-modern .todo-desktop-splitter {
+  touch-action: none;
   width: 10px;
 }
 
@@ -605,12 +662,12 @@ html.dark .todo-mobile-more-menu {
 
 .todo-page.todo-modern .calendar-day.is-selected:not(.is-blank) {
   background: var(--td-accent) !important;
-  color: #fff !important;
+  color: var(--td-on-accent) !important;
   box-shadow: none !important;
 }
 
 .todo-page.todo-modern .calendar-day.is-selected:not(.is-blank) :is(.calendar-solar, .calendar-lunar) {
-  color: #fff !important;
+  color: var(--td-on-accent) !important;
   font-weight: 600;
 }
 
@@ -754,8 +811,7 @@ html.dark .todo-mobile-more-menu {
 }
 
 .todo-page.todo-modern .todo-unclassified .task-list-heading h3 span,
-.todo-page.todo-modern .is-continuous .task-list-heading h3 span,
-.todo-page.todo-modern .is-continuous .task-group-heading h3 span {
+.todo-page.todo-modern .is-continuous .task-list-heading h3 span {
   display: none;
 }
 
@@ -963,17 +1019,32 @@ html.dark .todo-page.todo-modern .task-carryover {
   outline-offset: -2px;
 }
 
-/* 普通清单 */
+/* 普通清单：月历、概览和提醒在同一栏内，任务按状态分组。 */
+.todo-page.todo-modern.is-simple .todo-desktop-side,
 .todo-page.todo-modern .todo-desktop-board > .todo-task-list.is-continuous {
-  border: 0 !important;
-  border-radius: 16px !important;
-  background: var(--td-surface) !important;
-  box-shadow: var(--td-shadow);
+  gap: 0;
+  border: 1px solid var(--td-line);
+  border-radius: 8px;
+  background: var(--td-surface);
+  box-shadow: none;
+}
+
+.todo-page.todo-modern.is-simple .todo-side-insight {
+  gap: 0;
+}
+
+.todo-page.todo-modern.is-simple :is(.todo-desktop-calendar, .todo-side-card) {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.todo-page.todo-modern.is-simple .todo-side-card {
+  border-top: 1px solid var(--td-line);
 }
 
 .todo-page.todo-modern .is-continuous .task-list-heading {
   min-height: 0;
-  padding: 16px 18px 8px;
+  padding: 10px 18px;
 }
 
 .todo-page.todo-modern .is-continuous .task-list-heading h3 {
@@ -992,16 +1063,36 @@ html.dark .todo-page.todo-modern .task-carryover {
 }
 
 .todo-page.todo-modern .is-continuous .task-group-heading {
-  min-height: 0;
-  padding: 12px 18px 6px;
-  background: transparent !important;
+  min-height: 32px;
+  padding: 6px 18px;
+  color: var(--td-accent);
+  background: var(--td-accent-soft);
+}
+
+.todo-page.todo-modern .is-continuous [data-task-group="carried"] {
+  color: var(--td-carried);
+  background: var(--td-carried-bg);
+}
+
+.todo-page.todo-modern .is-continuous [data-task-group="completed"] {
+  color: var(--td-text-2);
+  background: var(--td-canvas);
 }
 
 .todo-page.todo-modern .is-continuous .task-group-heading h3 {
-  color: var(--td-text-3);
-  font-size: 12px;
+  width: 100%;
+  justify-content: space-between;
+  color: inherit;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+}
+
+.todo-page.todo-modern .is-continuous .task-group-heading h3 span {
+  flex: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
 }
 
 .todo-page.todo-modern .is-continuous .task-list-row {
@@ -1017,8 +1108,59 @@ html.dark .todo-page.todo-modern .task-carryover {
 }
 
 .todo-page.todo-modern .is-continuous .task-list-row-content {
-  min-height: 52px;
+  min-height: 44px;
+  padding-block: 0;
   background: transparent !important;
+}
+
+.todo-page.todo-modern .is-continuous .task-list-row-content:has(.task-list-metadata) {
+  padding-block: 2px;
+}
+
+.todo-page.todo-modern .is-continuous .task-list-content {
+  gap: 1px;
+}
+
+.todo-page.todo-modern .is-continuous .task-list-metadata {
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-page.todo-modern .is-continuous .task-carryover {
+  background: var(--td-carried-bg);
+  color: var(--td-carried);
+}
+
+.todo-page.todo-modern .is-continuous .task-check {
+  color: var(--td-check);
+}
+
+.todo-page.todo-modern .is-continuous .task-check[aria-pressed="true"] > svg {
+  background: var(--td-accent);
+  color: var(--td-on-accent);
+}
+
+@media (hover: hover) {
+  .todo-page.todo-modern .is-continuous .task-list-row:hover {
+    background: var(--td-hover) !important;
+  }
+}
+
+@media (min-width: 1100px) {
+  .todo-page.todo-modern .is-continuous .task-list-content {
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+  }
+  .todo-page.todo-modern .is-continuous .task-list-title {
+    min-width: 0;
+    flex: 1;
+  }
+  .todo-page.todo-modern .is-continuous .task-list-metadata {
+    width: auto;
+    max-width: 46%;
+    justify-content: flex-end;
+    margin-right: 10px;
+  }
 }
 
 .todo-page.todo-modern .is-continuous .task-list-title {
@@ -1028,6 +1170,11 @@ html.dark .todo-page.todo-modern .task-carryover {
 
 .todo-page.todo-modern .is-mobile-row .task-list-title {
   font-size: 16px;
+}
+
+.todo-page.todo-modern .is-continuous .is-mobile-row .task-list-title {
+  font-size: 15px;
+  line-height: 1.5;
 }
 
 .todo-page.todo-modern .task-list-title.is-completed {
@@ -1073,8 +1220,16 @@ html.dark .todo-page.todo-modern .task-carryover {
   cursor: pointer;
 }
 
-.todo-page.todo-modern .task-composer-trigger svg {
-  display: none;
+.todo-page.todo-modern .is-continuous .task-list-composer {
+  padding-bottom: 10px;
+}
+
+.todo-page.todo-modern .is-continuous .task-composer-trigger {
+  gap: 8px;
+  border-radius: 8px !important;
+  background: var(--td-accent-soft) !important;
+  color: var(--td-accent) !important;
+  font-weight: 600;
 }
 
 .todo-page.todo-modern .task-list-create-row input {
@@ -1842,7 +1997,7 @@ html.dark .todo-page.todo-modern .task-carryover {
     color: #08332e !important;
   }
 
-  .todo-page.todo-modern .todo-mobile .task-check[aria-pressed="true"] > svg {
+  .todo-page.todo-modern .todo-mobile .todo-unclassified .task-check[aria-pressed="true"] > svg {
     background: #2ee6c8;
     color: #08332e;
   }
@@ -1894,16 +2049,27 @@ html.dark .todo-page.todo-modern .task-carryover {
   }
 
   .todo-page.todo-modern .todo-mobile > .todo-task-list.is-continuous .task-list-scroll {
-    margin: 0 12px;
-    border-radius: 16px;
     background: var(--td-surface);
-    box-shadow: var(--td-shadow);
   }
 
-  .todo-page.todo-modern .todo-mobile .is-continuous .task-group-heading,
+  .todo-page.todo-modern .todo-mobile .is-continuous .task-group-heading {
+    padding-inline: 16px 14px;
+  }
+
   .todo-page.todo-modern .todo-mobile .is-continuous .task-list-row-content {
-    padding-left: 14px;
-    padding-right: 14px;
+    padding-inline: 4px 12px;
+  }
+
+  .todo-page.todo-modern .todo-mobile .is-continuous :is(.task-reminder, .task-carryover) {
+    font-size: 12px;
+  }
+
+  .todo-page.todo-modern .todo-mobile .is-continuous .task-reminder:not(.is-sent) {
+    color: var(--td-accent);
+  }
+
+  .todo-page.todo-modern .todo-mobile .is-continuous .task-carryover {
+    color: var(--td-carried);
   }
 
   .todo-page.todo-modern .todo-quick-fab {
@@ -2135,6 +2301,72 @@ html.dark .todo-page.todo-modern .task-carryover {
     display: none;
   }
 }
+
+/* 小窗口保留可拖动分栏。矮横屏触控设备沿用移动端导航，不占用侧栏宽度。 */
+@media (min-width: 821px) and (max-width: 1050px) and (not ((max-width: 960px) and (max-height: 500px) and (hover: none) and (pointer: coarse))) {
+  .app-shell.is-personal-todo-shell:has(.todo-page.is-simple) {
+    grid-template-columns: 186px minmax(0, 1fr);
+    & .sidebar { padding-inline: 9px; }
+    & .sidebar-user-card { padding: 9px 5px; gap: 2px; }
+    & .sidebar-user-info-wrapper { gap: 5px; }
+    & .sidebar-user-card .user-avatar { width: 32px; height: 32px; flex: 0 0 32px; }
+    & .sidebar-user-actions { gap: 0; }
+    & .sidebar-user-card .user-role { font-size: 11px; }
+  }
+
+  .todo-page.todo-modern.is-simple {
+    & .todo-desktop-header { padding-inline: 12px !important; }
+    & .todo-mode-toolbar { padding-inline: 10px !important; gap: 4px; }
+    & .todo-bridge { gap: 0; }
+    & .todo-desktop-layout { padding-right: 10px !important; }
+    & .todo-desktop-side {
+      flex-shrink: 1;
+      width: var(--todo-left-width, 244px);
+      min-width: 244px;
+      margin-left: 10px;
+    }
+    & .todo-desktop-board { min-width: 310px; }
+    & .todo-desktop-calendar { padding: 10px 8px !important; }
+    & .is-continuous .task-list-row-content { padding-inline: 1px; gap: 0; }
+    & .is-continuous .task-list-actions button { width: 28px; min-width: 28px; }
+  }
+}
+
+/* 普通清单在手机上将日期与模式分行，矮横屏沿用单行工具栏。 */
+@media (max-width: 820px) and (min-height: 501px) {
+  .todo-page.todo-modern.is-simple {
+    & > .todo-mobile-header {
+      display: grid !important;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 44px 44px;
+      padding: 4px 12px 8px !important;
+      gap: 4px;
+      --todo-header-action-width: 44px;
+    }
+    & .mobile-date-stepper {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--td-surface);
+      border-radius: 8px;
+    }
+    & .mobile-date-nav { width: 44px; color: var(--td-accent); }
+    & .mobile-date-label { flex: 1; flex-direction: row; gap: 8px; }
+    & .mobile-date-main { font-size: 16px; }
+    & .mobile-date-hint { font-size: 12px; }
+    & .mobile-header-tools { gap: 4px; }
+    & .todo-mobile-mode-switch { height: 44px; }
+    & .todo-mobile-mode-switch button { height: 38px; font-size: 14px; }
+    & :is(.mobile-header-action, .todo-more-trigger) {
+      height: 44px;
+      border-radius: 10px !important;
+      background: var(--td-surface) !important;
+      border-color: var(--td-line) !important;
+    }
+  }
+}
+
 .todo-page.todo-modern .todo-focus-open[aria-pressed="true"] {
   color: var(--td-accent) !important;
   border-color: var(--td-accent) !important;

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import {
   ArrowUpToLine,
   Calendar,
@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ExternalLink,
   FileText,
-  Image as ImageIcon,
   Loader2,
   Play,
   RefreshCw,
@@ -16,6 +15,9 @@ import {
   X
 } from "@lucide/vue";
 import { getAiNewsRss, refreshAiNewsRss } from "../api/client.js";
+import { showAppToast, useAppToastSource } from "../utils/appToast.js";
+import { countNews, groupNewsResults, newsAnchor } from "../utils/aiNewsNavigation.js";
+import AiNewsOutline from "./AiNewsOutline.vue";
 
 const props = defineProps({
   sessionToken: {
@@ -32,15 +34,18 @@ const newsScrollRef = ref(null);
 const showBackToTop = ref(false);
 const isLoading = ref(true);
 const errorMessage = ref("");
-const rawXml = ref("");
+useAppToastSource(errorMessage, { type: "error", key: "ai-news-load", actionLabel: "重新加载", onAction: fetchAndParseRss });
 const parsedIssues = ref([]); // 结构化早报列表：{ date, coverImage, videoLinks, categories: [{ name, items: [...] }] }
 const selectedDate = ref(""); // 当前选中的日期
 const searchQuery = ref("");
 const tocSearchQuery = ref(""); // 右侧导读大纲搜索关键词
 const activeImage = ref(""); // 用于灯箱大图预览的图片URL
 const activeNewsId = ref(""); // 当前正滚动在视窗中的新闻ID
-const showOverviewTOC = ref(false); // 控制顶部手风琴大纲折叠状态
-const isDateDropdownOpen = ref(false); // 控制顶部日期下拉菜单展示状态
+const dateMenu = ref(null);
+const outlineDialog = ref(null);
+const isDateDropdownOpen = ref(false);
+const showOverviewTOC = ref(false);
+const hasSearch = computed(() => Boolean(searchQuery.value.trim()));
 
 const AI_NEWS_MOBILE_QUERY = "(max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px)";
 
@@ -74,21 +79,26 @@ function backToTop() {
 
 watch([newsScrollRef, selectedDate, searchQuery], updateBackToTop, { flush: "post" });
 
-// 切换下拉选择器显隐
-function toggleDateDropdown() {
-  isDateDropdownOpen.value = !isDateDropdownOpen.value;
+function toggleDateDropdown(event) {
+  const menu = dateMenu.value;
+  if (menu.open) return menu.close();
+  const trigger = event.currentTarget.getBoundingClientRect();
+  isDateDropdownOpen.value = true;
+  menu.showModal();
+  // 使用顶层弹窗，避免日期列表被正文滚动容器裁剪。
+  menu.style.left = Math.max(10, Math.min(trigger.left, window.innerWidth - menu.offsetWidth - 10)) + "px";
+  menu.style.top = Math.max(10, Math.min(trigger.bottom + 6, window.innerHeight - menu.offsetHeight - 10)) + "px";
 }
 
-// 捕获点击外部区域进行下拉框自收起
-function handleGlobalClick(e) {
-  const container = document.getElementById("date-dropdown-container");
-  if (container && !container.contains(e.target)) {
-    isDateDropdownOpen.value = false;
-  }
+async function toggleOverview() {
+  if (outlineDialog.value.open) return outlineDialog.value.close();
+  showOverviewTOC.value = true;
+  await nextTick();
+  outlineDialog.value.showModal();
 }
 
 // 格式化展示的日期 (比如 今天、昨天、6月28日 周日)
-function formatIssueDate(dateStr) {
+function formatIssueDate(dateStr, short = false) {
   try {
     const pad = (n) => String(n).padStart(2, "0");
     
@@ -114,7 +124,7 @@ function formatIssueDate(dateStr) {
       const date = new Date(year, month - 1, day);
       const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
       const dayOfWeek = weekdays[date.getDay()] || "";
-      return `${month}月${day}日 ${dayOfWeek}`;
+      return short ? dayOfWeek : `${month}月${day}日 ${dayOfWeek}`;
     }
     return dateStr;
   } catch (e) {
@@ -231,8 +241,6 @@ function parseNewsHtml(contentHtml) {
 
 // 渲染解析 XML 数据
 function renderRssData(xmlText, isFirstLoad = false) {
-  rawXml.value = xmlText;
-
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlText, "text/xml");
   const items = xmlDoc.querySelectorAll("item");
@@ -284,7 +292,6 @@ async function fetchAndParseRss() {
     const xmlText = await getAiNewsRss(props.sessionToken);
     renderRssData(xmlText, true);
   } catch (error) {
-    console.error("加载 AI 早报失败:", error);
     errorMessage.value = error.message || "无法拉取早报内容，请稍后再试。";
   } finally {
     isLoading.value = false;
@@ -292,32 +299,17 @@ async function fetchAndParseRss() {
 }
 
 const isRefreshing = ref(false);
-const refreshError = ref("");
-const showRefreshToast = ref(false);
-let toastTimeout = null;
-
 // 手动刷新早报数据
 async function handleManualRefresh() {
   if (isRefreshing.value) return;
   isRefreshing.value = true;
-  refreshError.value = "";
   try {
     const xmlText = await refreshAiNewsRss(props.sessionToken);
     // 手动刷新可能新增了今天的早报，刷新成功后始终展示最新一期。
     renderRssData(xmlText, true);
-    
-    // 显示成功 Toast 提示
-    showRefreshToast.value = true;
-    if (toastTimeout) clearTimeout(toastTimeout);
-    toastTimeout = setTimeout(() => {
-      showRefreshToast.value = false;
-    }, 3000);
+    showAppToast("已刷新到最新一期。", { type: "success", key: "ai-news-refresh" });
   } catch (error) {
-    console.error("强制手动刷新早报失败:", error);
-    refreshError.value = error.message || "网络异常，刷新失败。";
-    setTimeout(() => {
-      refreshError.value = "";
-    }, 4000);
+    showAppToast(error.message || "网络异常，刷新失败。", { type: "error", key: "ai-news-refresh", duration: 4000 });
   } finally {
     isRefreshing.value = false;
   }
@@ -358,119 +350,93 @@ const searchResults = computed(() => {
   });
 });
 
-// 右侧导读大纲搜索结果：分类名命中时保留整个分类，资讯命中时仅保留对应条目。
-const filteredTocCategories = computed(() => {
-  if (!currentIssue.value) return [];
+// 普通阅读按分类导航，跨期检索按日期导航。不同期的编号可能重复。
+const outlineGroups = computed(() => hasSearch.value
+  ? groupNewsResults(searchResults.value)
+  : currentIssue.value?.categories || []);
+const issueChoices = computed(() => parsedIssues.value.map((issue) => ({
+  date: issue.date,
+  count: countNews(issue.categories)
+})));
 
-  const query = tocSearchQuery.value.trim().toLowerCase();
-  if (!query) return currentIssue.value.categories;
+let requestedAnchor = "";
 
-  return currentIssue.value.categories
-    .map((category) => {
-      const categoryMatches = category.name.toLowerCase().includes(query);
-      const items = categoryMatches
-        ? category.items
-        : category.items.filter((item) =>
-            `${item.id} ${item.title}`.toLowerCase().includes(query)
-          );
-
-      return { ...category, items };
-    })
-    .filter((category) => category.items.length > 0);
-});
-
-// 侧边栏日期列表（如果是搜索状态，只显示有搜索结果对应的日期；或者仅显示全部日期）
-const sidebarIssues = computed(() => {
-  return parsedIssues.value;
-});
-
-// 分类快捷导航定位
-function scrollToCategory(catName) {
-  const elementId = `cat-${catName}`;
-  const container = document.getElementById("news-body-scroll");
-  const element = document.getElementById(elementId);
-  if (element && usesNaturalPageScroll()) {
+function jumpTo(targetId) {
+  outlineDialog.value?.close();
+  const container = newsScrollRef.value;
+  const element = document.getElementById(targetId);
+  if (!container || !element) return;
+  requestedAnchor = element.matches("section") ? element.querySelector("article")?.id || "" : targetId;
+  activeNewsId.value = requestedAnchor;
+  if (usesNaturalPageScroll()) {
     element.scrollIntoView({ behavior: getNewsScrollBehavior(), block: "start" });
+  } else {
+    const top = element.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+    container.scrollTo({ top: top - 16, behavior: getNewsScrollBehavior() });
+  }
+}
+
+// 只跟随正文的滚动，忽略右侧目录和浮层的滚动。
+function handleScroll(event) {
+  const container = newsScrollRef.value;
+  if (!container || !currentIssue.value) return;
+  const natural = usesNaturalPageScroll();
+  if (event.target !== container && (!natural || (event.target !== document && !event.target.contains?.(container)))) return;
+
+  const viewport = container.getBoundingClientRect();
+  const top = natural ? 68 : viewport.top;
+  const cards = container.querySelectorAll("article[id]");
+  const atEnd = natural ? viewport.bottom <= window.innerHeight + 1
+    : container.scrollTop + container.clientHeight >= container.scrollHeight - 1;
+  // 文末剩余高度不足时，点击的快讯无法滚到顶部，优先保留该条高亮。
+  if (atEnd && cards.length) {
+    const target = requestedAnchor && document.getElementById(requestedAnchor);
+    activeNewsId.value = target && target.getBoundingClientRect().top >= top
+      ? requestedAnchor : cards[cards.length - 1].id;
+    requestedAnchor = "";
     return;
   }
-  if (container && element) {
-    const targetTop = element.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
-    container.scrollTo({
-      top: targetTop - 16,
-      behavior: getNewsScrollBehavior()
-    });
+  let current = "";
+  for (const card of cards) {
+    const bounds = card.getBoundingClientRect();
+    if (bounds.top > top + 120) break;
+    if (bounds.bottom > top + 20) current = card.id;
   }
+  if (current === requestedAnchor) requestedAnchor = "";
+  activeNewsId.value = current;
 }
 
-// 具体新闻快讯平滑定位
-function scrollToNews(newsId) {
-  const cleanId = newsId.replace("#", "");
-  const elementId = `news-${cleanId}`;
-  const container = document.getElementById("news-body-scroll");
-  const element = document.getElementById(elementId);
-  if (element && usesNaturalPageScroll()) {
-    element.scrollIntoView({ behavior: getNewsScrollBehavior(), block: "start" });
-    activeNewsId.value = newsId;
-    return;
-  }
-  if (container && element) {
-    const targetTop = element.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
-    container.scrollTo({
-      top: targetTop - 16,
-      behavior: getNewsScrollBehavior()
-    });
-    activeNewsId.value = newsId;
-  }
-}
-
-// 监听滚动进行大纲目录高亮追踪
-function handleScroll(e) {
-  if (!currentIssue.value) return;
-
-  const container = e.target;
-  const containerTop = container.getBoundingClientRect().top;
-  let matchedId = "";
-
-  currentIssue.value.categories.forEach((cat) => {
-    cat.items.forEach((item) => {
-      const cleanId = item.id.replace("#", "");
-      const el = document.getElementById(`news-${cleanId}`);
-      if (el) {
-        const elRect = el.getBoundingClientRect();
-        const diff = elRect.top - containerTop;
-
-        // 如果卡片在滚动区域内（顶端在顶部 120 像素内，且没有完全滚出顶部）
-        if (diff <= 120 && diff > -elRect.height + 20) {
-          matchedId = item.id;
-        }
-      }
-    });
-  });
-
-  if (matchedId) {
-    activeNewsId.value = matchedId;
-  }
-}
-
-// 切换到具体日期并清空检索条件
-function selectIssueDate(dateStr) {
-  selectedDate.value = dateStr;
-  searchQuery.value = ""; // 切回杂志视图
+watch([selectedDate, hasSearch], () => {
+  requestedAnchor = "";
   tocSearchQuery.value = "";
-  activeNewsId.value = ""; // 重置活跃标题
-  showOverviewTOC.value = false; // 折叠顶部大纲
-  isDateDropdownOpen.value = false; // 关闭下拉菜单
+  activeNewsId.value = "";
+  if (newsScrollRef.value && !usesNaturalPageScroll()) {
+    newsScrollRef.value.scrollTo({ top: 0, behavior: "instant" });
+  }
+}, { flush: "post" });
+
+function selectIssueDate(dateStr) {
+  dateMenu.value?.close();
+  selectedDate.value = dateStr;
+  searchQuery.value = "";
+  tocSearchQuery.value = "";
+}
+
+async function openSearchResult(item) {
+  selectIssueDate(item.issueDate);
+  await nextTick();
+  jumpTo(newsAnchor({ id: item.id }));
 }
 
 onMounted(() => {
   void fetchAndParseRss();
-  window.addEventListener("click", handleGlobalClick);
+  window.addEventListener("scroll", handleScroll, { capture: true, passive: true });
   window.addEventListener("scroll", updateBackToTop, { capture: true, passive: true });
   window.addEventListener("resize", updateBackToTop);
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("click", handleGlobalClick);
+  window.removeEventListener("scroll", handleScroll, true);
   window.removeEventListener("scroll", updateBackToTop, true);
   window.removeEventListener("resize", updateBackToTop);
 });
@@ -497,150 +463,17 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 2. 出错提示 -->
-    <div v-else-if="errorMessage" class="ai-news-error flex flex-col items-center justify-center h-full p-8 text-center bg-white/50 backdrop-blur rounded-2xl border border-slate-200/50" role="alert">
-      <div class="p-4 bg-rose-50 text-rose-500 rounded-full mb-4">
-        <X :size="32" />
-      </div>
-      <h3 class="text-lg font-bold text-slate-800 mb-2">获取早报失败</h3>
-      <p class="text-slate-500 text-sm max-w-md mb-6">{{ errorMessage }}</p>
-      <button type="button" class="btn btn-teal text-white px-6 rounded-xl shadow-lg shadow-teal-500/20" @click="fetchAndParseRss">
-        重新加载
-      </button>
-    </div>
-
     <!-- 3. 正常主页面 -->
     <div v-else class="ai-news-shell flex h-full overflow-hidden">
       <!-- 主体：内容展示区 -->
       <main class="ai-news-main flex-1 flex flex-col bg-white/70 backdrop-blur-md border border-slate-200/50 rounded-2xl overflow-hidden relative">
-        
-        <!-- B1. 全局搜索结果视图 -->
-        <div v-if="searchQuery" ref="newsScrollRef" class="ai-news-search-view flex-1 flex flex-col overflow-y-auto p-6">
-          <div class="ai-news-search-header mb-6 flex items-center justify-between border-b border-slate-100 pb-4">
-            <div>
-              <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
-                <Sparkles class="text-teal-500" :size="20" />
-                <span>搜索结果</span>
-              </h2>
-              <p class="text-sm text-slate-500 mt-1">
-                找到 <span class="text-teal-600 font-semibold">{{ searchResults.length }}</span> 条关于 “{{ searchQuery }}” 的快讯
-              </p>
-            </div>
-            <button
-              type="button"
-              class="btn btn-sm btn-ghost text-slate-500 hover:text-teal-600 rounded-lg"
-              @click="searchQuery = ''"
-            >
-              返回杂志视图
-            </button>
-          </div>
-
-          <!-- 检索卡片流 -->
-          <div v-if="searchResults.length > 0" class="ai-news-search-results space-y-6 max-w-4xl">
-            <article
-              v-for="item in searchResults"
-              :key="`${item.issueDate}-${item.id}`"
-              class="ai-news-card ai-news-search-card group relative bg-slate-50/70 hover:bg-slate-50 border border-slate-200/40 rounded-2xl p-5 hover:-translate-y-0.5 hover:shadow-md transition-all duration-300"
-            >
-              <!-- 日期与分类角标 -->
-              <div class="flex items-center gap-2 mb-3">
-                <button
-                  type="button"
-                  class="ai-news-result-date cursor-pointer text-xs font-bold text-teal-600 bg-teal-50 px-2 py-0.5 rounded hover:bg-teal-100"
-                  title="点击跳转此日早报"
-                  @click="selectIssueDate(item.issueDate)"
-                >
-                  {{ item.issueDate }}
-                </button>
-                <span class="text-xs text-slate-400">/</span>
-                <span class="text-xs font-medium text-slate-500">{{ item.categoryName }}</span>
-              </div>
-
-              <!-- 新闻标题 -->
-              <h3 class="ai-news-card-title text-base font-bold text-slate-800 group-hover:text-teal-600 transition-colors mb-2.5 flex items-start gap-2">
-                <span class="text-slate-400/80 font-mono text-sm mt-0.5">{{ item.id }}</span>
-                <a
-                  v-if="item.link"
-                  :href="item.link"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="hover:underline flex items-center gap-1.5"
-                >
-                  <span>{{ item.title }}</span>
-                  <ExternalLink :size="14" class="inline text-slate-400 group-hover:text-teal-500 flex-shrink-0" />
-                </a>
-                <span v-else>{{ item.title }}</span>
-              </h3>
-
-              <!-- 引文摘要 -->
-              <div
-                v-if="item.summary"
-                class="border-l-3 border-teal-500 bg-teal-50/30 px-3.5 py-2.5 rounded-r-lg text-sm text-slate-600/90 italic mb-4 leading-relaxed"
-              >
-                {{ item.summary }}
-              </div>
-
-              <!-- 正文段落 -->
-              <div class="space-y-2 text-sm text-slate-600 leading-relaxed">
-                <p v-for="(p, pi) in item.paragraphs" :key="pi">{{ p }}</p>
-              </div>
-
-              <!-- 配图 -->
-              <div v-if="item.images.length > 0" class="ai-news-image-grid flex flex-wrap gap-3 mt-4">
-                <button
-                  v-for="(img, imi) in item.images"
-                  :key="imi"
-                  type="button"
-                  class="ai-news-image-button max-w-xs max-h-48 overflow-hidden rounded-xl border border-slate-200/50 shadow-sm cursor-zoom-in"
-                  :aria-label="`放大查看新闻附图 ${imi + 1}`"
-                  @click="activeImage = img"
-                >
-                  <img
-                    :src="img"
-                    alt="新闻附图"
-                    loading="lazy"
-                    decoding="async"
-                    class="w-full h-full object-cover hover:scale-102 transition-transform duration-300"
-                  />
-                </button>
-              </div>
-
-              <!-- 外部链接 -->
-              <div v-if="item.relatedLinks.length > 0" class="ai-news-related-links flex flex-wrap items-center gap-2 mt-4 pt-4 border-t border-slate-200/30">
-                <span class="text-2xs font-bold text-slate-400 uppercase tracking-wider mr-1">参考源：</span>
-                <a
-                  v-for="(link, li) in item.relatedLinks"
-                  :key="li"
-                  :href="link.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="text-xs text-teal-600/90 bg-teal-50/50 hover:bg-teal-50 border border-teal-100 hover:border-teal-200 px-2.5 py-1 rounded-full flex items-center gap-1 transition-all"
-                >
-                  <span class="truncate max-w-[150px]">{{ link.text }}</span>
-                  <ExternalLink :size="10" class="flex-shrink-0" />
-                </a>
-              </div>
-            </article>
-          </div>
-
-          <!-- 无搜索结果 -->
-          <div v-else class="ai-news-empty-search flex-1 flex flex-col items-center justify-center text-center py-16" role="status">
-            <div class="p-4 bg-slate-50 text-slate-400 rounded-full mb-3">
-              <Search :size="28" />
-            </div>
-            <p class="text-slate-800 font-bold mb-1">未搜索到匹配项</p>
-            <p class="text-slate-500 text-xs max-w-xs">请尝试更换检索关键词（例如“DeepSeek”、“美团”、“GLM”等）</p>
-          </div>
-        </div>
-
-        <!-- B2. 日期杂志阅读视图 -->
-        <div v-else-if="currentIssue" class="ai-news-reading-view flex-1 flex overflow-hidden">
+        <div v-if="currentIssue" class="ai-news-reading-view flex-1 flex overflow-hidden">
           
           <!-- 左侧主体内容及页脚包裹区 -->
           <div class="ai-news-reading-column flex-1 flex flex-col overflow-hidden">
             
             <!-- 面板滚动区 -->
-            <div ref="newsScrollRef" class="ai-news-scroll flex-1 overflow-y-auto space-y-6 pb-12 scroll-smooth" id="news-body-scroll" @scroll="handleScroll">
+            <div ref="newsScrollRef" class="ai-news-scroll flex-1 overflow-y-auto space-y-6 pb-12 scroll-smooth" id="news-body-scroll">
               
               <!-- 头部精美封面 Banner -->
               <div class="ai-news-hero relative h-20 md:h-24 flex-shrink-0 flex items-center group/banner border-b border-slate-200/50">
@@ -663,48 +496,18 @@ onBeforeUnmount(() => {
                     <span class="ai-news-date-badge text-2xs font-bold bg-teal-500 text-white px-2.5 py-1 rounded-full uppercase tracking-wider flex-shrink-0 shadow-sm shadow-teal-500/10">
                       {{ formatIssueDate(currentIssue.date) }}
                     </span>
-                    <div class="ai-news-date-dropdown relative" id="date-dropdown-container">
+                    <div class="ai-news-date-dropdown relative">
                       <button 
                         type="button"
                         class="ai-news-date-trigger flex items-center gap-1.5 text-lg md:text-xl font-extrabold tracking-tight text-slate-850 focus:outline-none hover:text-teal-600 transition-colors"
                         aria-controls="ai-news-date-menu"
+                        aria-haspopup="dialog"
                         :aria-expanded="isDateDropdownOpen"
                         @click.stop="toggleDateDropdown"
                       >
                         <span>AI 早报 {{ currentIssue.date }}</span>
                         <ChevronDown :size="16" class="mt-0.5 text-slate-450 transition-transform duration-300" :class="{ 'rotate-180': isDateDropdownOpen }" />
                       </button>
-                      
-                      <!-- 下拉菜单，最近一周的早报列表 -->
-                      <div 
-                        v-show="isDateDropdownOpen"
-                        id="ai-news-date-menu"
-                        class="ai-news-date-menu absolute left-0 mt-2 w-64 bg-white/95 backdrop-blur-md text-slate-800 rounded-xl shadow-xl shadow-slate-200/50 border border-slate-200/50 p-1.5 z-30"
-                        role="menu"
-                        aria-label="最近一周早报"
-                      >
-                        <button
-                          v-for="issue in sidebarIssues"
-                          :key="issue.date"
-                          type="button"
-                          class="w-full text-left px-3 py-2 text-xs rounded-lg hover:bg-teal-50 hover:text-teal-700 transition-colors flex items-center justify-between outline-none whitespace-nowrap"
-                          :class="[selectedDate === issue.date ? 'text-teal-700 font-bold bg-teal-50/50' : 'text-slate-600']"
-                          role="menuitemradio"
-                          :aria-checked="selectedDate === issue.date"
-                          @click="selectIssueDate(issue.date)"
-                        >
-                          <div class="flex items-center gap-2">
-                            <span class="w-1.5 h-1.5 rounded-full" :class="[selectedDate === issue.date ? 'bg-teal-500 animate-pulse' : 'bg-slate-300']"></span>
-                            <span class="font-mono">{{ issue.date }}</span>
-                          </div>
-                          <span 
-                            class="text-2xs font-medium"
-                            :class="[selectedDate === issue.date ? 'text-teal-600' : 'text-slate-400']"
-                          >
-                            {{ formatIssueDate(issue.date) }}
-                          </span>
-                        </button>
-                      </div>
                     </div>
                   </div>
 
@@ -752,6 +555,7 @@ onBeforeUnmount(() => {
                       <input
                         id="ai-news-search-input"
                         v-model="searchQuery"
+                        @keydown.esc="searchQuery = ''"
                         type="text"
                         placeholder="搜索快讯..."
                         aria-label="搜索 AI 早报快讯"
@@ -771,75 +575,143 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
-              <!-- 顶部折叠快讯大纲目录 (小屏友好，大屏辅助) -->
+              <!-- 桌面与手机共用同一份导读，弹出时不推移正文。 -->
               <div class="ai-news-overview-wrap px-6 flex-shrink-0">
-                <div class="ai-news-overview bg-slate-50 border border-slate-200/40 rounded-2xl hover:bg-slate-100/30 transition-all duration-300">
+                <button type="button" class="ai-news-overview-trigger"
+                  aria-controls="ai-news-overview-content" aria-haspopup="dialog"
+                  :aria-expanded="showOverviewTOC" @click="toggleOverview">
+                  <Sparkles :size="16" aria-hidden="true" />
+                  <strong>{{ hasSearch ? "结果导读" : "本期导读" }}</strong>
+                  <span class="overview-count">{{ outlineGroups.length }} {{ hasSearch ? "期" : "类" }} · {{ countNews(outlineGroups) }} 条</span>
+                  <span v-if="!hasSearch" class="overview-categories" aria-hidden="true">
+                    <span v-for="cat in currentIssue.categories" :key="cat.name">{{ cat.name }}</span>
+                  </span>
+                  <ChevronRight :size="16" aria-hidden="true" />
+                </button>
+              </div>
+
+              <!-- B1. 全局搜索结果视图 -->
+              <div v-if="hasSearch" class="ai-news-search-view flex flex-col px-6">
+                <div class="ai-news-search-header mb-6 flex items-center justify-between border-b border-slate-100 pb-4">
+                  <div>
+                    <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                      <Sparkles class="text-teal-500" :size="20" />
+                      <span>搜索结果</span>
+                    </h2>
+                    <p class="text-sm text-slate-500 mt-1">
+                      找到 <span class="text-teal-600 font-semibold">{{ searchResults.length }}</span> 条关于 “{{ searchQuery }}” 的快讯
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    class="ai-news-overview-trigger w-full px-5 py-3.5 flex items-center justify-between text-left font-bold text-slate-800 text-sm focus:outline-none"
-                    aria-controls="ai-news-overview-content"
-                    :aria-expanded="showOverviewTOC"
-                    @click="showOverviewTOC = !showOverviewTOC"
+                    class="btn btn-sm btn-ghost text-slate-500 hover:text-teal-600 rounded-lg"
+                    @click="searchQuery = ''"
                   >
-                    <div class="flex items-center gap-2">
-                      <Sparkles class="text-teal-500" :size="16" />
-                      <span>今日快讯大纲目录</span>
-                      <span class="text-2xs font-normal text-slate-400">
-                        (共包含 {{ currentIssue.categories.reduce((acc, cat) => acc + cat.items.length, 0) }} 条快讯)
-                      </span>
-                    </div>
-                    <div class="flex items-center gap-3">
-                      <!-- 收起时展示分类的小徽章 -->
-                      <div v-if="!showOverviewTOC" class="hidden sm:flex gap-1.5">
-                        <span
-                          v-for="cat in currentIssue.categories"
-                          :key="cat.name"
-                          class="px-2 py-0.5 bg-white border border-slate-200/60 rounded-md text-2xs text-slate-500"
-                        >
-                          {{ cat.name }}
-                        </span>
-                      </div>
-                      <ChevronRight
-                        :size="16"
-                        class="text-slate-400 transition-transform duration-300"
-                        :class="{ 'rotate-90': showOverviewTOC }"
-                      />
-                    </div>
+                    返回杂志视图
                   </button>
+                </div>
 
-                  <div v-show="showOverviewTOC" id="ai-news-overview-content" class="ai-news-overview-content border-t border-slate-200/40 p-4">
-                    <div class="ai-news-overview-grid grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div v-for="cat in currentIssue.categories" :key="cat.name" class="space-y-2">
-                        <!-- 大类标题 -->
-                        <button
-                          type="button"
-                          class="text-xs font-bold text-slate-800 hover:text-teal-600 flex items-center gap-1.5 outline-none"
-                          @click="scrollToCategory(cat.name)"
-                        >
-                          <span class="w-1.5 h-3 rounded-sm bg-teal-500"></span>
-                          <span>{{ cat.name }}</span>
-                        </button>
-                        <!-- 子标题条目 -->
-                        <nav class="space-y-1 pl-3 border-l border-slate-200/50" aria-label="大纲细目">
-                          <button
-                            v-for="item in cat.items"
-                            :key="item.id"
-                            type="button"
-                            class="w-full text-left text-xs py-1.5 px-2 rounded-lg hover:bg-white text-slate-500 hover:text-teal-600 transition-all flex items-start gap-1.5 outline-none"
-                            @click="scrollToNews(item.id)"
-                          >
-                            <span class="font-mono text-slate-400/80 text-2xs mt-0.5">{{ item.id }}</span>
-                            <span class="line-clamp-1 flex-1">{{ item.title }}</span>
-                          </button>
-                        </nav>
-                      </div>
+                <!-- 检索卡片流 -->
+                <div v-if="searchResults.length > 0" class="ai-news-search-results space-y-6 max-w-4xl">
+                  <article
+                    v-for="item in searchResults"
+                    :key="newsAnchor(item)"
+                    :id="newsAnchor(item)"
+                    class="ai-news-card ai-news-search-card group relative bg-slate-50/70 hover:bg-slate-50 border border-slate-200/40 rounded-2xl p-5 hover:-translate-y-0.5 hover:shadow-md transition-all duration-300"
+                  >
+                    <!-- 日期与分类角标 -->
+                    <div class="flex items-center gap-2 mb-3">
+                      <button
+                        type="button"
+                        class="ai-news-result-date cursor-pointer text-xs font-bold text-teal-600 bg-teal-50 px-2 py-0.5 rounded hover:bg-teal-100"
+                        title="定位到当期快讯"
+                        @click="openSearchResult(item)"
+                      >
+                        {{ item.issueDate }}
+                      </button>
+                      <span class="text-xs text-slate-400">/</span>
+                      <span class="text-xs font-medium text-slate-500">{{ item.categoryName }}</span>
                     </div>
+
+                    <!-- 新闻标题 -->
+                    <h3 class="ai-news-card-title text-base font-bold text-slate-800 group-hover:text-teal-600 transition-colors mb-2.5 flex items-start gap-2">
+                      <span class="text-slate-400/80 font-mono text-sm mt-0.5">{{ item.id }}</span>
+                      <a
+                        v-if="item.link"
+                        :href="item.link"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="hover:underline flex items-center gap-1.5"
+                      >
+                        <span>{{ item.title }}</span>
+                        <ExternalLink :size="14" class="inline text-slate-400 group-hover:text-teal-500 flex-shrink-0" />
+                      </a>
+                      <span v-else>{{ item.title }}</span>
+                    </h3>
+
+                    <!-- 引文摘要 -->
+                    <div
+                      v-if="item.summary"
+                      class="border-l-3 border-teal-500 bg-teal-50/30 px-3.5 py-2.5 rounded-r-lg text-sm text-slate-600/90 italic mb-4 leading-relaxed"
+                    >
+                      {{ item.summary }}
+                    </div>
+
+                    <!-- 正文段落 -->
+                    <div class="space-y-2 text-sm text-slate-600 leading-relaxed">
+                      <p v-for="(p, pi) in item.paragraphs" :key="pi">{{ p }}</p>
+                    </div>
+
+                    <!-- 配图 -->
+                    <div v-if="item.images.length > 0" class="ai-news-image-grid flex flex-wrap gap-3 mt-4">
+                      <button
+                        v-for="(img, imi) in item.images"
+                        :key="imi"
+                        type="button"
+                        class="ai-news-image-button max-w-xs max-h-48 overflow-hidden rounded-xl border border-slate-200/50 shadow-sm cursor-zoom-in"
+                        :aria-label="`放大查看新闻附图 ${imi + 1}`"
+                        @click="activeImage = img"
+                      >
+                        <img
+                          :src="img"
+                          alt="新闻附图"
+                          loading="lazy"
+                          decoding="async"
+                          class="w-full h-full object-cover hover:scale-102 transition-transform duration-300"
+                        />
+                      </button>
+                    </div>
+
+                    <!-- 外部链接 -->
+                    <div v-if="item.relatedLinks.length > 0" class="ai-news-related-links flex flex-wrap items-center gap-2 mt-4 pt-4 border-t border-slate-200/30">
+                      <span class="text-2xs font-bold text-slate-400 uppercase tracking-wider mr-1">参考源：</span>
+                      <a
+                        v-for="(link, li) in item.relatedLinks"
+                        :key="li"
+                        :href="link.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="text-xs text-teal-600/90 bg-teal-50/50 hover:bg-teal-50 border border-teal-100 hover:border-teal-200 px-2.5 py-1 rounded-full flex items-center gap-1 transition-all"
+                      >
+                        <span class="truncate max-w-[150px]">{{ link.text }}</span>
+                        <ExternalLink :size="10" class="flex-shrink-0" />
+                      </a>
+                    </div>
+                  </article>
+                </div>
+
+                <!-- 无搜索结果 -->
+                <div v-else class="ai-news-empty-search flex-1 flex flex-col items-center justify-center text-center py-16" role="status">
+                  <div class="p-4 bg-slate-50 text-slate-400 rounded-full mb-3">
+                    <Search :size="28" />
                   </div>
+                  <p class="text-slate-800 font-bold mb-1">未搜索到匹配项</p>
+                  <p class="text-slate-500 text-xs max-w-xs">请尝试更换检索关键词（例如“DeepSeek”、“美团”、“GLM”等）</p>
                 </div>
               </div>
 
               <!-- 新闻快讯流 -->
-              <div class="ai-news-feed px-6 space-y-10 max-w-4xl">
+              <div v-else class="ai-news-feed px-6 space-y-10 max-w-4xl">
                 <section
                   v-for="cat in currentIssue.categories"
                   :key="cat.name"
@@ -848,13 +720,11 @@ onBeforeUnmount(() => {
                 >
                   <!-- 类别横幅 -->
                   <div class="ai-news-category-header flex items-center gap-3 border-b border-slate-100 pb-3 mb-5">
-                    <div class="w-2.5 h-5 rounded-sm bg-gradient-to-b from-teal-500 to-emerald-400"></div>
+                    <div class="category-marker" aria-hidden="true"></div>
                     <h2 class="text-base font-extrabold text-slate-800 uppercase tracking-wide">
                       {{ cat.name }}
                     </h2>
-                    <span class="text-2xs font-bold text-slate-400">
-                      {{ cat.items.length }} 篇资讯
-                    </span>
+                    <span class="category-count">{{ cat.items.length }} 条</span>
                   </div>
 
                   <!-- 类别内的新闻流 -->
@@ -862,7 +732,7 @@ onBeforeUnmount(() => {
                     <article
                       v-for="item in cat.items"
                       :key="item.id"
-                      :id="`news-${item.id.replace('#', '')}`"
+                      :id="newsAnchor(item)"
                       class="ai-news-card group relative bg-slate-50/40 hover:bg-slate-50/90 border border-slate-200/30 rounded-2xl p-5 hover:-translate-y-0.5 hover:shadow-md hover:shadow-slate-100 transition-all duration-300"
                     >
                       <!-- 新闻标题 -->
@@ -966,74 +836,9 @@ onBeforeUnmount(() => {
             </footer>
           </div>
 
-          <!-- 右侧大纲 TOC 目录树栏 (lg以上可见) -->
-          <aside class="ai-news-desktop-toc hidden lg:flex w-96 flex-col flex-shrink-0 border-l border-slate-100 bg-slate-50/10 p-4 overflow-y-auto">
-            <div class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 px-2 flex items-center gap-1.5">
-              <FileText :size="12" />
-              <span>导读大纲</span>
-            </div>
-
-            <div class="relative mb-4 px-2">
-              <span class="absolute inset-y-0 left-4 flex items-center pointer-events-none text-slate-400">
-                <Search :size="13" />
-              </span>
-              <input
-                v-model="tocSearchQuery"
-                type="text"
-                placeholder="搜索导读..."
-                aria-label="搜索右侧导读大纲"
-                class="w-full h-8 rounded-lg border border-slate-200 bg-white/80 pl-8 pr-7 text-xs text-slate-700 placeholder-slate-400 outline-none transition-colors focus:border-teal-400 focus:ring-2 focus:ring-teal-100"
-              />
-              <button
-                v-if="tocSearchQuery"
-                type="button"
-                class="absolute inset-y-0 right-4 flex items-center text-slate-400 hover:text-slate-700"
-                title="清除导读搜索"
-                aria-label="清除导读搜索"
-                @click="tocSearchQuery = ''"
-              >
-                <X :size="12" />
-              </button>
-            </div>
-            
-            <div v-if="filteredTocCategories.length > 0" class="space-y-4">
-              <div v-for="cat in filteredTocCategories" :key="cat.name" class="space-y-1.5">
-                <!-- 大类标题跳转 -->
-                <button
-                  type="button"
-                  class="w-full text-left text-xs font-bold text-slate-700 hover:text-teal-600 flex items-center gap-1.5 px-2 py-1 outline-none transition-colors"
-                  @click="scrollToCategory(cat.name)"
-                >
-                  <span class="w-1.5 h-1.5 rounded-full bg-teal-500"></span>
-                  <span>{{ cat.name }}</span>
-                </button>
-                
-                <!-- 新闻细目大纲链接 -->
-                <nav class="space-y-1 pl-2.5 border-l border-slate-200/80 ml-2" aria-label="侧边大纲">
-                  <button
-                    v-for="item in cat.items"
-                    :key="item.id"
-                    type="button"
-                    class="w-full text-left text-2xs py-1 px-2 rounded-lg transition-all duration-200 leading-normal flex items-start gap-1.5 outline-none"
-                    :class="[
-                      activeNewsId === item.id
-                        ? 'text-teal-600 bg-teal-500/10 font-bold border-r-2 border-teal-500'
-                        : 'hover:bg-slate-100/60 text-slate-500 hover:text-teal-600'
-                    ]"
-                    @click="scrollToNews(item.id)"
-                  >
-                    <span class="font-mono text-slate-400/80 flex-shrink-0 mt-0.5">{{ item.id }}</span>
-                    <span class="line-clamp-2">{{ item.title }}</span>
-                  </button>
-                </nav>
-              </div>
-            </div>
-
-            <div v-else class="flex flex-1 flex-col items-center justify-center px-5 pb-12 text-center">
-              <Search :size="20" class="mb-2 text-slate-300" />
-              <p class="text-xs font-medium text-slate-500">未找到匹配导读</p>
-              <p class="mt-1 text-2xs text-slate-400">试试资讯标题、编号或分类名称</p>
-            </div>
+          <aside class="ai-news-desktop-toc hidden lg:flex" aria-label="早报导读">
+            <AiNewsOutline v-model="tocSearchQuery" :groups="outlineGroups" :by-date="hasSearch"
+              :active-id="activeNewsId" @jump="jumpTo" />
           </aside>
         </div>
 
@@ -1044,9 +849,35 @@ onBeforeUnmount(() => {
           </div>
           <p class="text-slate-800 font-bold mb-1">暂无早报数据</p>
           <p class="text-slate-500 text-xs">可能上游源目前没有包含最新的早报条目。</p>
+          <button type="button" class="btn btn-sm btn-ghost mt-3" @click="fetchAndParseRss">重新加载</button>
         </div>
       </main>
     </div>
+
+    <dialog ref="dateMenu" id="ai-news-date-menu" class="news-popup ai-news-date-menu"
+      aria-label="选择早报日期" @close="isDateDropdownOpen = false" @click.self="dateMenu.close()">
+      <div class="issue-choices">
+        <header>
+          <Calendar :size="16" aria-hidden="true" />
+          <strong>最近 {{ issueChoices.length }} 期</strong>
+          <button type="button" aria-label="关闭日期选择" @click="dateMenu.close()"><X :size="17" /></button>
+        </header>
+        <button v-for="issue in issueChoices" :key="issue.date" type="button"
+          :aria-current="selectedDate === issue.date ? 'date' : undefined"
+          :autofocus="selectedDate === issue.date" @click="selectIssueDate(issue.date)">
+          <time :datetime="issue.date">{{ issue.date }}</time>
+          <span>{{ formatIssueDate(issue.date, true) }}</span>
+          <span>{{ issue.count }} 条</span>
+        </button>
+      </div>
+    </dialog>
+
+    <dialog ref="outlineDialog" id="ai-news-overview-content" class="news-popup ai-news-overview-content"
+      aria-label="早报导读" @close="showOverviewTOC = false" @click.self="outlineDialog.close()">
+      <AiNewsOutline v-if="showOverviewTOC" v-model="tocSearchQuery" :groups="outlineGroups"
+        :by-date="hasSearch" :active-id="activeNewsId" popup
+        @jump="jumpTo" @close="outlineDialog.close()" />
+    </dialog>
 
     <Teleport to="body">
       <button
@@ -1060,74 +891,192 @@ onBeforeUnmount(() => {
         <ArrowUpToLine :size="18" aria-hidden="true" />
         <span>回到顶部</span>
       </button>
-    </Teleport>
 
-    <!-- 4. 高清图片灯箱弹窗 (Lightbox) -->
-    <Transition name="fade">
-      <div
-        v-if="activeImage"
-        class="ai-news-lightbox fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md cursor-zoom-out"
-        role="dialog"
-        aria-modal="true"
-        aria-label="新闻图片大图预览"
-        @click="activeImage = ''"
-      >
-        <!-- 弹窗大图 -->
-        <div class="ai-news-lightbox-dialog relative max-w-full max-h-full flex items-center justify-center" @click.stop>
-          <img
-            :src="activeImage"
-            alt="大图预览"
-            class="max-w-[92vw] max-h-[88vh] object-contain rounded-2xl shadow-2xl border border-white/10"
-          />
-          <!-- 关闭按钮 -->
-          <button
-            type="button"
-            class="ai-news-lightbox-close absolute -top-3 -right-3 md:-top-4 md:-right-4 p-2 bg-slate-900/90 text-white rounded-full hover:bg-slate-800 hover:scale-105 border border-white/20 transition-all cursor-pointer shadow-lg"
-            title="关闭大图"
-            aria-label="关闭大图预览"
-            @click="activeImage = ''"
-          >
-            <X :size="20" />
-          </button>
+      <!-- 4. 高清图片灯箱弹窗 (Lightbox) -->
+      <Transition name="fade">
+        <div
+          v-if="activeImage"
+          class="ai-news-lightbox fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md cursor-zoom-out"
+          role="dialog"
+          aria-modal="true"
+          aria-label="新闻图片大图预览"
+          @click="activeImage = ''"
+        >
+          <!-- 弹窗大图 -->
+          <div class="ai-news-lightbox-dialog relative max-w-full max-h-full flex items-center justify-center" @click.stop>
+            <img
+              :src="activeImage"
+              alt="大图预览"
+              class="max-w-[92vw] max-h-[88vh] object-contain rounded-2xl shadow-2xl border border-white/10"
+            />
+            <!-- 关闭按钮 -->
+            <button
+              type="button"
+              class="ai-news-lightbox-close absolute -top-3 -right-3 md:-top-4 md:-right-4 p-2 bg-slate-900/90 text-white rounded-full hover:bg-slate-800 hover:scale-105 border border-white/20 transition-all cursor-pointer shadow-lg"
+              title="关闭大图"
+              aria-label="关闭大图预览"
+              @click="activeImage = ''"
+            >
+              <X :size="20" />
+            </button>
+          </div>
         </div>
-      </div>
-    </Transition>
-
-    <!-- 5. 刷新成功与错误轻量级弹出提示 (Toast) -->
-    <Transition name="toast-fade">
-      <div 
-        v-if="showRefreshToast" 
-        class="ai-news-toast ai-news-toast--success fixed top-6 left-1/2 -translate-x-1/2 z-[9999] bg-teal-600/95 backdrop-blur-md text-white px-5 py-3 rounded-xl shadow-2xl shadow-teal-900/10 border border-teal-500/25 text-xs font-bold flex items-center gap-2 transition-all duration-300"
-        role="status"
-        aria-live="polite"
-      >
-        <Sparkles :size="14" class="text-teal-200" />
-        <span>AI 早报数据已刷新到最新！</span>
-      </div>
-    </Transition>
-
-    <Transition name="toast-fade">
-      <div 
-        v-if="refreshError" 
-        class="ai-news-toast ai-news-toast--error fixed top-6 left-1/2 -translate-x-1/2 z-[9999] bg-rose-600/95 backdrop-blur-md text-white px-5 py-3 rounded-xl shadow-2xl shadow-rose-900/10 border border-rose-500/25 text-xs font-bold flex items-center gap-2 transition-all duration-300"
-        role="alert"
-        aria-live="assertive"
-      >
-        <X :size="14" class="text-rose-200" />
-        <span>{{ refreshError }}</span>
-      </div>
-    </Transition>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
 <style scoped>
 .ai-news-container {
+  --news-base: #fff;
+  --news-ink: #26374c;
+  --news-muted: #53677f;
+  --news-line: #dbe4ec;
+  --news-tint: #e6f5f2;
+  --news-accent: #0f766e;
+  --news-soft: #f2f7fa;
   display: flex;
   flex-direction: column;
   height: 100%;
   width: 100%;
   overflow: hidden;
   padding: 0.25rem 1.5rem;
+}
+
+:global(html.dark .ai-news-container) {
+  --news-base: #111c2e;
+  --news-ink: #e3ecf7;
+  --news-muted: #aec0d4;
+  --news-line: #34455b;
+  --news-tint: #153c3c;
+  --news-accent: #5eead4;
+  --news-soft: #1c2d42;
+}
+
+.ai-news-reading-column { min-width: 0; }
+.ai-news-desktop-toc {
+  flex: none;
+  width: clamp(260px, calc(100% - 734px), 384px);
+  min-height: 0;
+  flex-direction: column;
+  border-left: 1px solid var(--news-line);
+  padding: 12px 10px 12px 14px;
+  background: var(--news-base);
+}
+.ai-news-overview-wrap { container-type: inline-size; }
+.ai-news-overview-trigger {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 16px;
+  gap: 9px;
+  border-radius: 15px;
+  border: 1px solid var(--news-line);
+  background: var(--news-soft);
+  color: var(--news-ink);
+  text-align: left;
+  white-space: nowrap;
+  font-size: 14px;
+  cursor: pointer;
+}
+.ai-news-overview-trigger:hover { border-color: var(--news-accent); }
+.ai-news-overview-trigger > svg { flex: none; color: var(--news-accent); }
+.ai-news-overview-trigger > svg:last-child { margin-left: auto; }
+.overview-count, .category-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--news-muted);
+  font-variant-numeric: tabular-nums;
+}
+.category-marker {
+  flex: 0 0 10px;
+  height: 20px;
+  border-radius: 3px;
+  background: linear-gradient(#14b8a6, #34d399);
+}
+.category-count {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--news-tint);
+  color: var(--news-accent);
+  font-weight: 650;
+}
+.overview-categories { display: flex; min-width: 0; gap: 6px; margin-left: auto; overflow: hidden; }
+.overview-categories > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--news-muted);
+  background: var(--news-base);
+}
+@container (max-width: 590px) {
+  .overview-categories { display: none; }
+}
+
+.news-popup {
+  color: var(--news-ink);
+  background: var(--news-base);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--news-line);
+  border-radius: 16px;
+  box-shadow: 0 16px 52px rgb(15 23 42 / 18%);
+  overscroll-behavior: contain;
+  max-height: calc(100dvh - 32px);
+  max-width: calc(100vw - 24px);
+}
+.news-popup::backdrop { background: rgb(15 23 42 / 38%); }
+.ai-news-overview-content { width: 480px; height: min(720px, 84dvh); }
+.ai-news-overview-content[open] { display: flex; padding: 12px 14px 14px; }
+.ai-news-date-menu { margin: 0; width: 284px; }
+.ai-news-date-menu::backdrop { background: rgb(15 23 42 / 8%); }
+.issue-choices { padding: 6px; }
+.issue-choices header, .issue-choices button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  padding-inline: 10px;
+  font-size: 13px;
+}
+.issue-choices header { color: var(--news-accent); padding-right: 0; }
+.issue-choices button {
+  cursor: pointer;
+  color: var(--news-ink);
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.issue-choices header button { justify-content: center; margin-left: auto; min-width: 38px; }
+.issue-choices > button { width: 100%; }
+.issue-choices time { font-weight: 650; }
+.issue-choices > button span { color: var(--news-muted); font-size: 12px; }
+.issue-choices > button span:last-child { margin-left: auto; }
+.issue-choices button:hover { background: var(--news-soft); }
+.issue-choices button[aria-current] { background: var(--news-tint); box-shadow: inset 3px 0 var(--news-accent); }
+.issue-choices button[aria-current], .issue-choices button[aria-current] span { color: var(--news-accent); font-weight: 700; }
+.issue-choices button:focus-visible, .ai-news-overview-trigger:focus-visible, .ai-news-date-trigger:focus-visible {
+  outline: 2px solid var(--news-accent);
+  outline-offset: -2px;
+}
+@media (pointer: coarse), (max-width: 820px) {
+  .issue-choices button { min-height: 44px; min-width: 44px; }
+}
+@media (min-width: 821px) {
+  .ai-news-hero { height: auto; min-height: 96px; }
+  .ai-news-hero-content { flex-wrap: wrap; }
+  .ai-news-date-trigger { white-space: nowrap; }
+  .ai-news-toolbar { flex-wrap: wrap; max-width: 100%; }
+  .ai-news-footer { flex-wrap: wrap; }
+  .ai-news-footer > div:last-child { flex-shrink: 0; }
+}
+@media (min-width: 1024px) and (max-width: 1079px) {
+  .ai-news-searchbox input { width: 144px; }
 }
 
 .ai-news-back-to-top {
@@ -1183,17 +1132,6 @@ onBeforeUnmount(() => {
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
-}
-
-/* Toast 弹出渐变动画 */
-.toast-fade-enter-active,
-.toast-fade-leave-active {
-  transition: opacity 0.25s cubic-bezier(0.4, 0, 0.2, 1), transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.toast-fade-enter-from,
-.toast-fade-leave-to {
-  opacity: 0;
-  transform: translate(-50%, -12px);
 }
 
 /* AI 早报移动端：阅读页采用浏览器自然滚动，PC 内部滚动保持不变。 */
@@ -1433,20 +1371,6 @@ onBeforeUnmount(() => {
     overflow-wrap: anywhere;
   }
 
-  .ai-news-date-menu {
-    right: 0;
-    left: auto;
-    width: min(280px, calc(100vw - 52px));
-    max-height: min(52dvh, 360px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .ai-news-date-menu > button {
-    min-height: 44px;
-  }
-
   .ai-news-toolbar {
     width: 100%;
     min-width: 0;
@@ -1499,45 +1423,6 @@ onBeforeUnmount(() => {
     width: 100%;
     max-width: none;
     padding-inline: 12px;
-  }
-
-  .ai-news-overview-trigger {
-    min-height: 52px;
-    gap: 8px;
-    padding: 10px 12px;
-  }
-
-  .ai-news-overview-trigger > div:first-child {
-    min-width: 0;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .ai-news-overview-trigger .text-2xs {
-    width: 100%;
-    padding-left: 22px;
-    font-size: 11px;
-    line-height: 1.4;
-  }
-
-  .ai-news-overview-content {
-    padding: 10px;
-  }
-
-  .ai-news-overview-grid {
-    grid-template-columns: minmax(0, 1fr) !important;
-    gap: 12px !important;
-  }
-
-  .ai-news-overview-grid button {
-    min-height: 44px;
-    padding-block: 8px;
-    font-size: 13px;
-    line-height: 1.45;
-  }
-
-  .ai-news-overview-grid nav button > span:last-child {
-    -webkit-line-clamp: 2;
   }
 
   .ai-news-feed > :not([hidden]) ~ :not([hidden]) {
@@ -1646,24 +1531,10 @@ onBeforeUnmount(() => {
     transform: none !important;
   }
 
-  .ai-news-toast {
-    top: auto !important;
-    right: 16px;
-    bottom: calc(16px + env(safe-area-inset-bottom));
-    left: 16px !important;
-    z-index: 50;
-    width: fit-content;
-    max-width: calc(100vw - 32px);
-    margin-inline: auto;
-    padding: 12px 14px;
-    transform: none !important;
-    font-size: 13px;
-    line-height: 1.4;
-  }
-
-  .toast-fade-enter-from,
-  .toast-fade-leave-to {
-    transform: translateY(12px) !important;
+  .ai-news-overview-trigger {
+    min-height: 44px;
+    padding: 10px 12px;
+    gap: 7px;
   }
 }
 
@@ -1679,12 +1550,6 @@ onBeforeUnmount(() => {
 
   .ai-news-date-dropdown {
     flex-basis: 100%;
-  }
-
-  .ai-news-date-menu {
-    right: auto;
-    left: 0;
-    width: calc(100vw - 60px);
   }
 
   .ai-news-video-links {
@@ -1756,7 +1621,7 @@ onBeforeUnmount(() => {
   .ai-news-search-card > div:not(.ai-news-image-grid):not(.ai-news-related-links) {
     font-size: 16px; line-height: 1.85; color: var(--mobile-text); font-style: normal;
   }
-  .ai-news-date-badge, .ai-news-category-header > span, .ai-news-overview-trigger .text-2xs { font-size: 12px; }
+  .ai-news-date-badge, .ai-news-category-header > span { font-size: 12px; }
   .ai-news-container .text-slate-400 { color: var(--mobile-muted); }
   .ai-news-summary :deep(a), .ai-news-copy :deep(a) { color: var(--mobile-accent); text-decoration: underline; text-underline-offset: 3px; }
 }

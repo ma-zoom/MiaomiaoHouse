@@ -42,6 +42,7 @@ vi.mock("../src/api/client.js", () => ({
   getCalendarEvents: fixture.getCalendarEvents,
   getAgenda: fixture.getAgenda, getAgendaEntry: fixture.getAgendaEntry, saveAgenda: fixture.saveAgenda,
   getPersonalTodoWorkspace: vi.fn(async () => ({ workspace: { id: 7, name: "个人待办", members: [] } })),
+  listNotes: vi.fn(), getNote: vi.fn(), updateNote: vi.fn(),
   getTodoPreferences: vi.fn(async () => ({ preferences: { mode: "quadrant", quadrantLayout: "grid" } })),
   getPersonalTodos: fixture.getPersonalTodos,
   getPersonalTodo: fixture.getPersonalTodo,
@@ -423,6 +424,58 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(fixture.weather).toHaveLength(1);
   });
 
+  it("记事本保留页内顺序与全量计数，回收站不重复分组", async () => {
+    const { default: NotesView } = await import("../src/components/NotesView.vue");
+    const { listNotes } = await import("../src/api/client.js");
+    const items = [
+      { id: "p1", title: "置顶甲", isPinned: true }, { id: "p2", title: "置顶乙", isPinned: true },
+      { id: "r1", title: "未置顶", isPinned: false }
+    ];
+    listNotes.mockResolvedValueOnce({ page: 1, total: 31, items })
+      .mockResolvedValueOnce({ page: 1, total: 1, items: [items[0]] });
+    const { container } = await mountShell("/notes", user(), createMemoryHistory(), key => key === "notes" ? NotesView : probePage(key));
+    const headings = () => [...container.querySelectorAll(".notes-group-heading")].map(h => h.getAttribute("aria-label"));
+    expect(container.querySelector(".notes-total").textContent).toContain("31 篇");
+    expect(headings()).toEqual(["已置顶，本页2 篇", "笔记，本页1 篇"]);
+    expect([...container.querySelectorAll(".notes-list-item strong span")].map(el => el.textContent)).toEqual(items.map(n => n.title));
+    container.querySelector(".notes-trash-tab").click();
+    await flush();
+    expect(headings()).toEqual(["已删除，1 篇"]);
+    expect(container.querySelectorAll(".notes-list-item")).toHaveLength(1);
+  });
+
+  it("记事本保存失败保留草稿，处理对话框重试后复用原状态位", async () => {
+    const { default: NotesView } = await import("../src/components/NotesView.vue");
+    const { listNotes, getNote, updateNote } = await import("../src/api/client.js");
+    const record = { id: "test-note", title: "读书会", content: { type: "doc", content: [{ type: "paragraph" }] },
+      plainText: "", isPinned: false, revision: 1 };
+    listNotes.mockResolvedValueOnce({ page: 1, total: 1, items: [record] });
+    getNote.mockResolvedValueOnce(record);
+    updateNote.mockRejectedValueOnce(new Error("保存失败")).mockResolvedValueOnce({ ...record, title: "周六读书会", revision: 2 });
+    const { container } = await mountShell("/notes", user(), createMemoryHistory(), key => key === "notes" ? NotesView : probePage(key));
+    const get = selector => container.querySelector(selector);
+    get(".notes-list-item").click();
+    await flush();
+    const state = get(".notes-save-state");
+    const title = get('[aria-label="笔记名称"]');
+    title.value = "周六读书会";
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+    get('[aria-label="立即保存"]').click();
+    await flush();
+    expect(state.textContent).toContain("未同步");
+    expect(get(".notes-drafts-trigger").textContent).toContain("1");
+    expect(get(".notes-notice")).toBeNull();
+    state.querySelector("button").click();
+    await nextTick();
+    get("dialog.notes-notice[open] > button").click();
+    await flush();
+    expect(get(".notes-notice")).toBeNull();
+    expect(get(".notes-save-state")).toBe(state);
+    expect(state.textContent).toContain("已同步");
+    expect(get(".notes-list-item").textContent).toContain("周六读书会");
+    expect(get(".notes-drafts-trigger").textContent).toContain("0");
+  });
+
   it("记事本与经期拒绝离开时保留页面，扫雷离开时暂停", async () => {
     const { router, container } = await mountShell("/notes");
     fixture.leave = false;
@@ -523,6 +576,31 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(box.querySelector('[role="status"]').textContent).toContain("2026-12-16");
   });
 
+  it("普通清单保留共享信息与日期，两端使用相同分组，顶栏不重复显示进度", async () => {
+    const { default: TodoQuadrantView } = await import("../src/components/TodoQuadrantView.vue");
+    const { getTodoPreferences, getPersonalTodoWorkspace } = await import("../src/api/client.js");
+    getTodoPreferences.mockResolvedValueOnce({ preferences: { mode: "simple", quadrantLayout: "grid" } });
+    getPersonalTodoWorkspace.mockResolvedValueOnce({
+      workspace: { id: 7, name: "一起读书", isShared: true, memberCount: 3, members: [] }
+    });
+    const date = "2026-10-09";
+    fixture.getPersonalTodos.mockResolvedValue({ workspaceId: 7, items: [
+      { id: 1, workspace_id: 7, todo_date: date, revision: 1, content: "归还书籍", completed: true }
+    ] });
+    const { container } = await mountShell(`/personal-todo?fromCalendar=month&date=${date}&originDate=${date}`,
+      user(), createMemoryHistory(), key => key === "personal-todo" ? TodoQuadrantView : probePage(key));
+    const get = selector => container.querySelector(selector);
+    await vi.waitFor(() => expect(get(".todo-page.is-simple .todo-desktop-board")?.textContent).toContain("归还书籍"));
+    expect(get(".todo-desktop-overview").textContent).toContain("一起读书");
+    expect(get(".todo-desktop-summary").textContent).toContain("2026年10月9日");
+    expect(get(".todo-desktop-summary").children).toHaveLength(1);
+    expect(get(".todo-view-options")).toBeNull();
+    for (const root of [".todo-mobile", ".todo-desktop-board"]) {
+      expect(get(root + " [data-task-group=current] h3 span").textContent).toBe("0");
+      expect(get(root + " [data-task-group=completed] h3 span").textContent).toBe("1");
+    }
+  }, 15000);
+
   it("电脑与手机四象限共享未完成筛选，切换时保留整天进度和日期", async () => {
     const { default: TodoQuadrantView } = await import("../src/components/TodoQuadrantView.vue");
     const date = "2026-10-09";
@@ -560,10 +638,14 @@ describe("真实 AppShell 与 RouterView 集成", () => {
       createMemoryHistory(), key => key === "calendar" ? CalendarView : probePage(key));
     const get = selector => container.querySelector(selector);
     expect(get(".alm-detail").textContent).toContain("丙午马年");
+    expect(get(".alm-season h3 span").textContent).toContain("共 2 个");
+    expect(get(".alm-month-stats h3 span").textContent).toContain("共 31 天");
+    expect(get(".alm-break h3 span").textContent).toContain("距所选日 84 天");
     expect(get(".alm-next").textContent).toContain("01/01 – 01/03");
     get(".alm-next").click();
     await flush();
     expect(router.currentRoute.value.query.date).toBe("2027-01-01");
+    expect(get(".alm-break h3 span").textContent).toContain("还剩 3 天");
     expect(get(".alm-return").textContent).toContain("01/04 周一");
     get(".alm-return").click();
     await flush();
@@ -738,12 +820,12 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(container.querySelector(".event-choice").textContent).toContain("跨日活动");
   }, 15000);
 
-  it("移动顶栏按当前页面排列快捷按钮，并随目标页面权限更新", async () => {
+  it("主页顶栏仅保留日历，其他页面仍按目标权限排列快捷入口", async () => {
     const { router, container, currentUser } = await mountShell();
     const buttons = () => [...container.querySelectorAll(".mobile-app-bar .mobile-page-quick-switch")];
     const labels = () => buttons().map((button) => button.textContent.trim());
 
-    expect(labels()).toEqual(["日历", "待办", "天气"]);
+    expect(labels()).toEqual(["日历"]);
     buttons()[0].click();
     await flush();
     expect(router.currentRoute.value.fullPath).toBe("/calendar");
@@ -758,7 +840,10 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(labels()).toEqual(["主页", "天气"]);
     buttons()[0].click();
     await flush();
-    expect(labels()).toEqual(["待办", "天气"]);
+    expect(labels()).toEqual([]);
+    currentUser.value.permissions.menuKeys = ["home", "calendar"];
+    await flush();
+    expect(labels()).toEqual(["日历"]);
     currentUser.value.permissions.menuKeys = ["home"];
     await flush();
     expect(labels()).toEqual([]);

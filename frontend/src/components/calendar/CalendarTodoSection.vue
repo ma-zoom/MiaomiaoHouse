@@ -39,7 +39,9 @@ const groups = computed(() => {
     <template v-if="tools.enabled">
       <p v-if="!groups.some((g) => g.rows.length)" class="ct-empty">{{ day.empty }}</p>
       <template v-for="group in groups" :key="group.label">
-        <div v-if="group.label" class="ct-group">{{ group.label }} · {{ group.rows.length }}</div>
+        <div v-if="group.label" class="ct-group">
+          {{ group.label }} <span>{{ group.rows.length }} 项</span>
+        </div>
         <div
           v-for="item in group.rows"
           :key="item.id"

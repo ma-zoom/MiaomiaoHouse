@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "./routerTestSetup.js";
 import { createApp, nextTick, ref } from "vue";
 import IosBottomSheet from "../src/components/IosBottomSheet.vue";
 import ClockHome from "../src/components/ClockHome.vue";
 import CalendarHolidays from "../src/components/calendar/CalendarHolidays.vue";
 import { dayOffset, shanghaiToday } from "../src/utils/calendarDates.js";
-import { getAgenda } from "../src/api/client.js";
+import { getAgenda, updateCurrentUserTimeEvents } from "../src/api/client.js";
+import { createPageBindings } from "../src/navigation/pageBindings.js";
 
 const apiMocks = vi.hoisted(() => ({
   holidayItems: [],
@@ -280,6 +282,65 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
     expect(again.querySelector("article")).toBeNull();
   });
 
+  it.each([
+    [[], []],
+    [["ai-news", "doc-schedule"], ["工作日报", "AI 早报"]],
+    [["personal-todo", "weather"], ["个人待办", "天气预报"]]
+  ])("主页快捷入口跟随菜单权限 %j", async (allowed, labels) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const { props } = createPageBindings("home", {
+      sessionToken: "test-token", canAccess: key => key === "home" || allowed.includes(key)
+    });
+    const navigate = vi.fn();
+    const app = createApp(ClockHome, { ...props, onNavigate: navigate });
+    app.mount(host);
+    mountedApps.push({ app, host });
+    await flushUi();
+
+    expect(!!host.querySelector(".quick-actions-dock")).toBe(!!labels.length);
+    const links = Array.from(host.querySelectorAll(".shortcut-link"));
+    expect(links.map(button => button.textContent.trim())).toEqual(labels);
+    expect(!!host.querySelector(".todo-add")).toBe(allowed.includes("personal-todo"));
+    for (const link of links) link.click();
+    expect(navigate.mock.calls.map(([key]) => key).sort()).toEqual([...allowed].sort());
+  });
+
+  it("纪念日编辑在独立弹层内完成，失败保留输入，重试成功后归还焦点", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const refresh = vi.fn();
+    const app = createApp(ClockHome, {
+      sessionToken: "test-token", onRefreshUser: refresh,
+      currentUser: { event1Title: "入职", event1Date: "2020-12-01" }
+    });
+    app.mount(host);
+    mountedApps.push({ app, host });
+    await flushUi();
+    const trigger = host.querySelector(".home-tenure-card");
+    trigger.click();
+    await flushUi();
+    const form = document.body.querySelector(".time-events-dialog");
+    expect(host.querySelector(".time-events-dialog")).toBeNull();
+    expect(trigger.textContent).toContain("入职");
+    const title = form.querySelector('input[type="text"]');
+    title.value = " 入职第一天 ";
+    title.dispatchEvent(new Event("input"));
+    updateCurrentUserTimeEvents.mockRejectedValueOnce(new Error("保存失败"));
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flushUi();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(title.value).toBe(" 入职第一天 ");
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flushUi();
+    expect(updateCurrentUserTimeEvents).toHaveBeenLastCalledWith("test-token", {
+      event1Title: "入职第一天", event1Date: "2020-12-01", event2Title: null, event2Date: null
+    });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(trigger);
+    expect(document.body.style.overflow).toBe("");
+  });
+
   it("主页在跨年后跟随本月，保留手动浏览的其他月份", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -333,6 +394,7 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
         sessionToken: "test-token",
         storageScope: "alice",
         canOpenCalendar: true,
+        canOpenReport: true,
         unifiedAgenda: true,
         onNavigate: navigate,
         currentUser: { username: "MAMA", displayName: "MAMA", role: "super_admin" }

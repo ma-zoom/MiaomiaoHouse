@@ -204,7 +204,7 @@ function caption(row) {
   outline-offset: -2px;
 }
 .ag-row {
-  min-height: 58px;
+  min-height: 48px;
   border-bottom: 1px solid var(--line);
   color: var(--secondary);
   padding-right: 4px;
@@ -235,8 +235,9 @@ function caption(row) {
   align-items: stretch;
   flex-direction: column;
   text-align: left;
-  padding: 8px 6px;
-  gap: 3px;
+  min-height: 44px;
+  padding: 4px 6px;
+  gap: 1px;
   color: var(--ink);
 }
 .ag-content b {

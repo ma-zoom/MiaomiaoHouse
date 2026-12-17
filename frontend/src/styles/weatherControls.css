@@ -19,7 +19,7 @@
 }
 
 html.dark :is(.weather-view, .weather-control-surface),
-.weather-view.weather-local-night {
+:is(.weather-view, .weather-control-surface).weather-local-night {
   --weather-control-bg: #203247;
   --weather-control-border: #475d74;
   --weather-control-text: #e2e8f0;

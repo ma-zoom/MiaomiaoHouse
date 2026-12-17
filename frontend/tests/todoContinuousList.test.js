@@ -27,9 +27,12 @@ test('continuous groups preserve order within each group and completed items can
   try {
     assert.deepEqual([...view.host.querySelectorAll('[data-todo-id]')].map(e => e.dataset.todoId), ['2', '1', '3', '4']);
     assert.deepEqual([...view.host.querySelectorAll('.task-group-heading h3')].map(e => e.textContent), ['顺延待办1', '11月17日2', '已完成1']);
+    assert.deepEqual([...view.host.querySelectorAll('.task-group-heading h3')].map(e => e.getAttribute('aria-label')),
+      ['顺延待办，1 项', '11月17日，2 项', '已完成，1 项']);
     items.value[1].completed = true; await nextTick();
     assert.equal(view.host.querySelector('[data-task-group=carried]'), null);
     assert.equal(view.host.querySelector('[data-task-group=completed] h3').textContent, '已完成2');
+    assert.equal(view.host.querySelector('[data-task-group=completed] h3').getAttribute('aria-label'), '已完成，2 项');
     assert.equal(items.value[1].carried, 7, 'grouping must not rewrite task data');
   } finally { view.dispose(); }
 });

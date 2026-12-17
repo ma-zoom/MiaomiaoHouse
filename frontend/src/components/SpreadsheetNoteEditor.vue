@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Undo2, Redo2 } from "@lucide/vue";
 import { THEME_CHANGE_EVENT } from "../theme.js";
-import { showAppToast } from "../utils/appToast.js";
+import { showAppToast, useAppToastSource } from "../utils/appToast.js";
+import NoteDialog from "./NoteDialog.vue";
 import { stableNoteValue } from "../utils/noteDrafts.js";
 import { SHEET_LIMITS } from "../../../shared/noteSpreadsheet.mjs";
 import { calculationRequest, captureSpreadsheet, cellAddress, rawCellText, typedCell } from "../utils/spreadsheetEditor.js";
@@ -13,6 +14,12 @@ const host = ref(null);
 const ready = ref(false);
 const loadError = ref("");
 const contentError = ref("");
+useAppToastSource(loadError, {
+  type: "error", key: "sheet-load", actionLabel: "重新加载", onAction: () => { void initialize(); }
+});
+useAppToastSource(() => contentError.value && contentError.value !== props.reportedError
+  ? `${contentError.value} 当前修改仍保留在草稿中，请调整后再保存。` : "",
+  { type: "error", key: "sheet-content" });
 const cellInput = ref("");
 const address = ref("A1");
 const calculation = ref(null);
@@ -223,7 +230,7 @@ onBeforeUnmount(() => { persist(); alive = false; window.removeEventListener(THE
 
 <template>
   <div class="sheet-note-editor" :class="{ 'is-compact': compact }" @compositionstart.capture="emit('composition', true)" @compositionend.capture="emit('composition', false)">
-    <p v-if="loadError" class="sheet-note-error" role="alert">{{ loadError }} <button type="button" @click="initialize">重新加载</button></p>
+    <button v-if="loadError" type="button" @click="initialize">重新加载表格编辑器</button>
     <p v-else-if="!ready" class="sheet-note-loading" role="status">正在加载表格编辑器…</p>
     <fieldset v-if="ready && !readonly" class="sheet-note-tools" :disabled="locked" aria-label="表格操作">
       <button type="button" :aria-label="compact ? '计算' : 'Σ 求和'" @click="prepareCalculation('SUM')">Σ {{ compact ? '计算' : '求和' }}</button>
@@ -232,15 +239,16 @@ onBeforeUnmount(() => { persist(); alive = false; window.removeEventListener(THE
       <button v-if="compact" type="button" aria-label="格式工具" :aria-expanded="formatTools" :aria-pressed="formatTools" @click="formatTools = !formatTools">格式</button>
       <button type="button" aria-label="撤销" title="撤销" @click="undo()"><Undo2 v-if="compact" :size="18" /><template v-else>撤销</template></button><button type="button" aria-label="重做" title="重做" @click="undo(true)"><Redo2 v-if="compact" :size="18" /><template v-else>重做</template></button>
     </fieldset>
-    <form v-if="calculation && !readonly" class="sheet-note-calculation" @submit.prevent="applyCalculation">
+    <NoteDialog v-if="calculation && !readonly" heading="插入计算公式" @close="calculation = null">
+    <form class="sheet-note-calculation" @submit.prevent="applyCalculation">
       <label>计算方式<select v-model="calculation.fn" :disabled="locked"><option value="SUM">求和</option><option value="AVERAGE">平均值</option><option value="COUNT">数字计数</option><option value="MIN">最小值</option><option value="MAX">最大值</option></select></label>
       <label>计算范围<input v-model="calculation.source" :disabled="locked" placeholder="A1:A10" maxlength="24" autocapitalize="characters" /></label>
       <label>结果位置<input v-model="calculation.destination" :disabled="locked" placeholder="A11" maxlength="12" autocapitalize="characters" /></label>
       <button type="submit" :disabled="locked">插入公式</button><button type="button" @click="calculation = null">取消</button>
       <p v-if="calculation.error" role="alert">{{ calculation.error }}</p>
     </form>
+    </NoteDialog>
     <label v-if="ready" class="sheet-note-input"><span>{{ address }}</span><input v-model="cellInput" :readonly="readonly" :disabled="disabled" maxlength="10000" aria-label="当前单元格内容或公式" placeholder="填写内容或 =SUM(A1:A10)" @input="inputChanged" @blur="commitOwnInput" @keydown.enter="!$event.isComposing && commitOwnInput()" /></label>
-    <p v-if="contentError && contentError !== reportedError" class="sheet-note-error" role="alert">{{ contentError }} 当前修改仍保留在草稿中，请调整后再保存。</p>
     <div ref="host" class="sheet-note-grid" :inert="disabled ? '' : null" :aria-busy="!ready" />
   </div>
 </template>
@@ -257,12 +265,13 @@ onBeforeUnmount(() => { persist(); alive = false; window.removeEventListener(THE
 .sheet-note-input span { width: 56px; flex-shrink: 0; text-align: center; color: var(--note-muted); font-size: 13px; }
 .sheet-note-input input { width: 100%; min-width: 0; min-height: 40px; padding: 7px 10px; border: 0; border-left: 1px solid var(--note-border); color: var(--note-text); background: var(--note-surface); font-size: 16px; }
 .sheet-note-editor input::placeholder { color: var(--note-muted); opacity: 1; }
-.sheet-note-calculation { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: end; gap: 8px; padding: 10px; border-bottom: 1px solid var(--note-border); background: var(--note-bg); }
-.sheet-note-calculation label { display: flex; flex: 1 1 100px; flex-direction: column; gap: 4px; font-size: 12px; }
+.sheet-note-calculation { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sheet-note-calculation label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; min-width: 0; }
+.sheet-note-calculation label:first-child { grid-column: 1 / -1; }
+.sheet-note-calculation button[type="submit"] { color: var(--note-primary-text); background: var(--note-accent); }
 .sheet-note-calculation input { width: 100%; min-width: 0; min-height: 36px; border: 1px solid var(--note-border); border-radius: 7px; padding: 5px 8px; background: var(--note-surface); color: var(--note-text); font-size: 16px; }
-.sheet-note-error, .sheet-note-calculation p { margin: 0; padding: 8px 12px; font-size: 13px; color: var(--note-warning); background: var(--note-bg); }
-.sheet-note-error { flex-shrink: 0; max-height: 100px; overflow: auto; }
-.sheet-note-calculation p { width: 100%; padding: 0; }
+.sheet-note-calculation p { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--note-warning); }
+.is-compact .sheet-note-calculation :is(input, select, button) { min-height: 44px; }
 .sheet-note-loading { padding: 16px; color: var(--note-muted); }
 .is-compact .sheet-note-tools { gap: 4px; padding: 2px 8px; }
 .is-compact .sheet-note-tools button, .is-compact .sheet-note-tools select { min-height: 44px; flex-shrink: 0; }

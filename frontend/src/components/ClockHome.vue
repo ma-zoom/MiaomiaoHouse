@@ -34,6 +34,7 @@ import {
   Code2,
   FileText,
   FolderOpen,
+  ListChecks,
   LoaderCircle,
   Terminal,
   Moon,
@@ -48,7 +49,7 @@ import { useCalendarData } from "./calendar/useCalendarData.js";
 import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
 import { DEFAULT_WORK_SCHEDULE, WORK_SALARY_MODES, cloneWorkSchedule, validateWorkSchedule, normalizeWorkSchedule } from "../../../shared/workPreferences.mjs";
 import { todoRequestId } from "../utils/todoBridge.js";
-import { showAppToast } from "../utils/appToast.js";
+import { dismissAppToast, showAppToast } from "../utils/appToast.js";
 import { useMobileVisualViewport } from "../utils/useMobileVisualViewport.js";
 import { calculateWorkEarnings, formatWorkMoney, formatWorkedDuration } from "../utils/workEarnings.js";
 import { calculateWorkProgressSegments } from "../utils/workProgress.js";
@@ -93,6 +94,9 @@ const props = defineProps({
   },
   canOpenCalendar: Boolean,
   canOpenTodos: Boolean,
+  canOpenReport: Boolean,
+  canOpenWeather: Boolean,
+  canOpenAiNews: Boolean,
   canReadOverrides: { type: Boolean, default: true },
   canReadTodos: Boolean,
   unifiedAgenda: Boolean,
@@ -103,6 +107,13 @@ const props = defineProps({
 });
 
 const emit = defineEmits(["view-weather", "refresh-user", "navigate", "open-pet-room"]);
+
+const homeShortcuts = computed(() => [
+  { key: "doc-schedule", label: "工作日报", icon: Notebook, allowed: props.canOpenReport },
+  { key: "personal-todo", label: "个人待办", icon: ListChecks, allowed: props.canOpenTodos },
+  { key: "weather", label: "天气预报", icon: CloudSun, allowed: props.canOpenWeather },
+  { key: "ai-news", label: "AI 早报", icon: Newspaper, allowed: props.canOpenAiNews }
+].filter(item => item.allowed));
 
 const pixelPetRef = ref(null);
 const petSettingsRef = ref(null);
@@ -984,6 +995,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   restoreWorkScheduleBodyScroll();
+  dismissAppToast("home-events-error");
+  dismissAppToast("home-work-sync");
+  dismissAppToast("home-todo-error");
   workPreferencesAlive = false;
   workPreferencesRequestId++;
   weatherAlive=false;
@@ -1000,12 +1014,10 @@ onBeforeUnmount(() => {
 
 // ==================== 时长事件逻辑 ====================
 const isEditingEvents = ref(false);
-const editEvent1Date = ref("");
-const editEvent1Title = ref("");
-const editEvent2Date = ref("");
-const editEvent2Title = ref("");
+const eventDrafts = ref([]);
+const eventsTrigger = ref(null);
+const eventsClose = ref(null);
 const isSavingEvents = ref(false);
-const eventsError = ref("");
 
 const todayStr = computed(() => {
   const d = new Date();
@@ -1015,48 +1027,52 @@ const todayStr = computed(() => {
   return `${year}-${month}-${day}`;
 });
 
-const event1Tenure = computed(() => {
-  if (!props.currentUser?.event1Date) {
-    return null;
-  }
-  return calculateTenure(props.currentUser.event1Date, currentTime.value);
-});
+const timeEvents = computed(() => [1, 2].map(key => {
+  const date = props.currentUser?.[`event${key}Date`];
+  return {
+    key, date,
+    title: props.currentUser?.[`event${key}Title`] || (key === 1 ? "时间一" : "时间二"),
+    tenure: date && calculateTenure(date, currentTime.value)
+  };
+}).filter(item => item.date));
 
-const event2Tenure = computed(() => {
-  if (!props.currentUser?.event2Date) {
-    return null;
-  }
-  return calculateTenure(props.currentUser.event2Date, currentTime.value);
-});
+function openTimeEvents() {
+  eventDrafts.value = [1, 2].map(key => ({
+    title: props.currentUser?.[`event${key}Title`] || "",
+    date: props.currentUser?.[`event${key}Date`] || ""
+  }));
+  isEditingEvents.value = true;
+  nextTick(() => eventsClose.value?.focus({ preventScroll: true }));
+}
 
-function toggleEditEvents() {
-  isEditingEvents.value = !isEditingEvents.value;
-  if (isEditingEvents.value) {
-    editEvent1Date.value = props.currentUser?.event1Date || "";
-    editEvent1Title.value = props.currentUser?.event1Title || "";
-    editEvent2Date.value = props.currentUser?.event2Date || "";
-    editEvent2Title.value = props.currentUser?.event2Title || "";
-    eventsError.value = "";
-  }
+function closeTimeEvents() {
+  if (isSavingEvents.value) return;
+  dismissAppToast("home-events-error");
+  isEditingEvents.value = false;
+  nextTick(() => eventsTrigger.value?.focus({ preventScroll: true }));
 }
 
 async function saveTimeEvents() {
+  if (isSavingEvents.value) return;
   isSavingEvents.value = true;
-  eventsError.value = "";
+  dismissAppToast("home-events-error");
+  const [first, second] = eventDrafts.value;
   try {
     await updateCurrentUserTimeEvents(props.sessionToken, {
-      event1Date: editEvent1Date.value || null,
-      event1Title: editEvent1Title.value ? editEvent1Title.value.trim() : null,
-      event2Date: editEvent2Date.value || null,
-      event2Title: editEvent2Title.value ? editEvent2Title.value.trim() : null
+      event1Date: first.date || null,
+      event1Title: first.title.trim() || null,
+      event2Date: second.date || null,
+      event2Title: second.title.trim() || null
     });
-    emit("refresh-user");
-    isEditingEvents.value = false;
   } catch (error) {
-    eventsError.value = error.message || "保存时长设置失败";
+    if (eventsTrigger.value) showAppToast(error.message || "保存时长设置失败", { type: "error", key: "home-events-error" });
+    return;
   } finally {
     isSavingEvents.value = false;
   }
+  if (!eventsTrigger.value) return;
+  emit("refresh-user");
+  closeTimeEvents();
 }
 
 function calculateTenure(startDateStr, endDate = new Date()) {
@@ -1241,7 +1257,6 @@ async function persistWorkPreferences(schedule, dates) {
       workPreferencesReady.value = false;
       workPreferencesSyncError.value = error.status === 409 ? error.message : `保存未确认：${error.message || "请稍后重试"}。请重新同步后重试。`;
       workScheduleError.value = workPreferencesSyncError.value;
-      showAppToast(workPreferencesSyncError.value, "error");
     }
     return false;
   } finally {
@@ -1334,9 +1349,9 @@ function closeWorkScheduleModal() {
   });
 }
 
-function handleWorkScheduleKeys(event) {
+function trapDialogFocus(event) {
   if (event.key !== "Tab") return;
-  const controls = [...(workScheduleDialogRef.value?.querySelectorAll('button, input, select, textarea, [tabindex="0"]') || [])]
+  const controls = [...(event.currentTarget.querySelectorAll('button, input, select, textarea, [tabindex="0"]') || [])]
     .filter(element => !element.matches(":disabled") && element.getClientRects().length);
   const first = controls[0];
   const last = controls[controls.length - 1];
@@ -1853,14 +1868,16 @@ const TODO_QUADRANTS = [
 ];
 let quickTodoRequest;
 onBeforeUnmount(() => quickTodoRequest?.abort());
-async function openQuickTodo() {
+async function openQuickTodo(event) {
   if (!props.canOpenTodos || quickTodoLoading.value || quickTodoSaving.value) return;
+  quickTodoTrigger.value = event.currentTarget;
+  dismissAppToast("home-todo-error");
   quickTodoLoading.value = true;
   const token = props.sessionToken;
   quickTodoRequest = new AbortController();
   try {
     const { workspace } = await getPersonalTodoWorkspace(token, quickTodoRequest.signal);
-    if (token !== props.sessionToken || quickTodoRequest.signal.aborted) return;
+    if (!props.canOpenTodos || token !== props.sessionToken || quickTodoRequest.signal.aborted) return;
     if (!workspace?.id) throw new Error("暂时无法读取待办清单，请重试");
     quickTodoForm.value = {
       content: "", quadrant: 4, expectedWorkspaceId: workspace.id, requestId: todoRequestId(),
@@ -1870,7 +1887,7 @@ async function openQuickTodo() {
     await nextTick();
     quickTodoInput.value?.focus({ preventScroll: true });
   } catch (error) {
-    if (!quickTodoRequest.signal.aborted) showAppToast(error.message || "待办清单加载失败", "error");
+    if (!quickTodoRequest.signal.aborted) showAppToast(error.message || "待办清单加载失败", { type: "error", key: "home-todo-error" });
   } finally {
     quickTodoLoading.value = false;
   }
@@ -1878,6 +1895,7 @@ async function openQuickTodo() {
 
 function closeQuickTodo() {
   if (quickTodoSaving.value) return;
+  dismissAppToast("home-todo-error");
   isQuickTodoOpen.value = false;
   nextTick(() => quickTodoTrigger.value?.focus({ preventScroll: true }));
 }
@@ -1888,6 +1906,7 @@ async function handleQuickTodoSubmit() {
   const content = draft.content.trim();
   if (!content) return showAppToast("请输入待办内容", "error");
   const { quadrant, expectedWorkspaceId, requestId, todo_date } = draft;
+  dismissAppToast("home-todo-error");
   quickTodoSaving.value = true;
   const token = props.sessionToken;
   try {
@@ -1901,11 +1920,23 @@ async function handleQuickTodoSubmit() {
     closeQuickTodo();
     showAppToast("已添加到待办清单", "success");
   } catch (error) {
-    if (!quickTodoRequest.signal.aborted) showAppToast(error.message || "添加待办失败，请稍后重试", "error");
+    if (!quickTodoRequest.signal.aborted) showAppToast(error.message || "添加待办失败，请稍后重试", { type: "error", key: "home-todo-error" });
   } finally {
     quickTodoSaving.value = false;
   }
 }
+
+// 同步状态只占用原来的设置图标。弹窗内已有错误信息与重试按钮。
+watch([workPreferencesSyncError, isWorkScheduleModalOpen], ([message, inDialog]) => {
+  if (!message || inDialog) {
+    dismissAppToast("home-work-sync");
+    return;
+  }
+  showAppToast(message, {
+    type: "error", key: "home-work-sync",
+    actionLabel: "重新同步", onAction: loadWorkPreferences
+  });
+});
 </script>
 
 <template>
@@ -1923,20 +1954,19 @@ async function handleQuickTodoSubmit() {
               <button
                 type="button"
                 class="work-config-btn"
-                title="自定义工时、收入与加班设置"
-                aria-label="自定义工时、收入与加班设置"
+                :title="workPreferencesSyncError || '自定义工时、收入与加班设置'"
+                :aria-busy="workPreferencesLoading"
+                :aria-label="workPreferencesLoading ? '正在同步账号设置' : '自定义工时、收入与加班设置'"
                 @click.stop="openWorkScheduleModal"
               >
-                <Settings2 :size="14" aria-hidden="true" />
+                <LoaderCircle v-if="workPreferencesLoading" class="animate-spin" :size="14" aria-hidden="true" />
+                <RotateCcw v-else-if="workPreferencesSyncError" :size="14" aria-hidden="true" />
+                <Settings2 v-else :size="14" aria-hidden="true" />
                 <span>设置</span>
               </button>
             </div>
             <div class="work-time-range-hint">
               {{ workDashboardInfo.isWorkday ? workDashboardInfo.workRangeText.replace('~', '—') : '今天，留一点时间给自己' }}
-            </div>
-            <div v-if="workPreferencesLoading || workPreferencesSyncError" class="work-sync-state" role="status">
-              <span>{{ workPreferencesLoading ? '正在同步账号设置…' : workPreferencesSyncError }}</span>
-              <button v-if="workPreferencesSyncError" type="button" class="work-config-btn" :disabled="workPreferencesLoading || workPreferencesSaving" @click="loadWorkPreferences">重新同步</button>
             </div>
 
             <div class="work-countdown-hero">
@@ -2024,133 +2054,35 @@ async function handleQuickTodoSubmit() {
             </div>
           </div>
 
-          <!-- 时长精致看板 -->
-          <div class="home-tenure-card" @click="!isEditingEvents && toggleEditEvents()">
-            
-            <!-- 显示状态 -->
-            <div v-if="!isEditingEvents" class="tenure-display-area">
-              <div class="tenure-display-content">
-                <template v-if="currentUser?.event1Date || currentUser?.event2Date">
-                  <!-- 事件 1 -->
-                  <div v-if="currentUser?.event1Date" class="tenure-item-row" :title="`日期: ${currentUser.event1Date} (轻触卡片修改)`">
-                    <div class="tenure-item-left">
-                      <Briefcase class="tenure-icon" :size="13" />
-                      <span class="tenure-item-label">{{ currentUser.event1Title || '时间一' }}:</span>
-                    </div>
-                    <span class="tenure-value-inline">
-                      <span v-if="event1Tenure.years > 0" class="num-highlight">{{ event1Tenure.years }}<span class="unit">年</span></span>
-                      <span v-if="event1Tenure.months > 0" class="num-highlight">{{ event1Tenure.months }}<span class="unit">个月</span></span>
-                      <span class="num-highlight">{{ event1Tenure.days }}<span class="unit">天</span></span>
-                    </span>
-                  </div>
-                  <!-- 事件 2 -->
-                  <div v-if="currentUser?.event2Date" class="tenure-item-row" :title="`日期: ${currentUser.event2Date} (轻触卡片修改)`">
-                    <div class="tenure-item-left">
-                      <Briefcase class="tenure-icon" :size="13" />
-                      <span class="tenure-item-label">{{ currentUser.event2Title || '时间二' }}:</span>
-                    </div>
-                    <span class="tenure-value-inline">
-                      <span v-if="event2Tenure.years > 0" class="num-highlight">{{ event2Tenure.years }}<span class="unit">年</span></span>
-                      <span v-if="event2Tenure.months > 0" class="num-highlight">{{ event2Tenure.months }}<span class="unit">个月</span></span>
-                      <span class="num-highlight">{{ event2Tenure.days }}<span class="unit">天</span></span>
-                    </span>
-                  </div>
-                </template>
-                <template v-else>
-                  <div class="tenure-item-row justify-center">
-                    <Briefcase class="tenure-icon" :size="13" />
-                    <span class="tenure-placeholder-inline">轻触设定今日时间历程目标</span>
-                  </div>
-                </template>
-              </div>
-              <button 
-                class="tenure-edit-btn-inline" 
-                type="button" 
-                aria-label="设置时长"
-                title="设置时长"
-                @click.stop="toggleEditEvents"
-              >
-                <Pencil :size="11" />
-              </button>
-            </div>
-
-            <!-- 编辑状态 -->
-            <div v-else class="tenure-edit-row">
-              <div class="events-edit-form">
-                <!-- 事件 1 编辑 -->
-                <div class="event-edit-group">
-                  <label class="event-edit-field">
-                    <span class="event-edit-label">时间一标题</span>
-                    <input
-                      type="text"
-                      v-model="editEvent1Title"
-                      placeholder="标题一 (如: 入职)"
-                      class="tenure-title-input-mini"
-                      maxlength="16"
-                    />
-                  </label>
-                  <label class="event-edit-field">
-                    <span class="event-edit-label">时间一日期</span>
-                    <input
-                      type="date"
-                      v-model="editEvent1Date"
-                      class="tenure-date-input-mini"
-                      :max="todayStr"
-                    />
-                  </label>
-                </div>
-                <!-- 事件 2 编辑 -->
-                <div class="event-edit-group">
-                  <label class="event-edit-field">
-                    <span class="event-edit-label">时间二标题</span>
-                    <input
-                      type="text"
-                      v-model="editEvent2Title"
-                      placeholder="标题二 (如: 结婚)"
-                      class="tenure-title-input-mini"
-                      maxlength="16"
-                    />
-                  </label>
-                  <label class="event-edit-field">
-                    <span class="event-edit-label">时间二日期</span>
-                    <input
-                      type="date"
-                      v-model="editEvent2Date"
-                      class="tenure-date-input-mini"
-                      :max="todayStr"
-                    />
-                  </label>
-                </div>
-                <!-- 动作与错误 -->
-                <div class="tenure-edit-actions">
-                  <p v-if="eventsError" class="tenure-error-msg-mini">{{ eventsError }}</p>
-                  <div class="tenure-action-btns">
-                    <button 
-                      class="tenure-action-btn save" 
-                      type="button" 
-                      :disabled="isSavingEvents" 
-                      @click="saveTimeEvents"
-                      aria-label="保存时间历程"
-                      title="保存"
-                    >
-                      <span v-if="isSavingEvents" class="loading-spinner-micro-mini"></span>
-                      <Check v-else :size="12" />
-                    </button>
-                    <button 
-                      class="tenure-action-btn cancel" 
-                      type="button" 
-                      @click.stop="toggleEditEvents"
-                      aria-label="取消编辑时间历程"
-                      title="取消"
-                    >
-                      <X :size="12" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-          </div>
+          <button
+            ref="eventsTrigger"
+            class="home-tenure-card"
+            type="button"
+            title="设置时长"
+            aria-haspopup="dialog"
+            @click="openTimeEvents"
+          >
+            <span class="tenure-display-area">
+              <span class="tenure-display-content">
+                <span v-for="item in timeEvents" :key="item.key" class="tenure-item-row" :title="item.date">
+                  <span class="tenure-item-left">
+                    <Briefcase class="tenure-icon" :size="15" aria-hidden="true" />
+                    <span class="tenure-item-label">{{ item.title }}</span>
+                  </span>
+                  <span class="tenure-value-inline">
+                    <span v-if="item.tenure.years > 0" class="num-highlight">{{ item.tenure.years }}<span class="unit">年</span></span>
+                    <span v-if="item.tenure.months > 0" class="num-highlight">{{ item.tenure.months }}<span class="unit">个月</span></span>
+                    <span class="num-highlight">{{ item.tenure.days }}<span class="unit">天</span></span>
+                  </span>
+                </span>
+                <span v-if="!timeEvents.length" class="tenure-placeholder-inline">
+                  <Briefcase class="tenure-icon" :size="15" aria-hidden="true" />
+                  设置纪念日
+                </span>
+              </span>
+              <Pencil class="tenure-pencil" :size="14" aria-hidden="true" />
+            </span>
+          </button>
         </div>
 
         <div class="clock-readout">
@@ -2158,68 +2090,36 @@ async function handleQuickTodoSubmit() {
             <p class="date-line">{{ dateLine }}</p>
             <p class="digital-time">{{ digitalTime }}</p>
           </div>
-          
-          <!-- 一键动作快捷芯片坞 (Quick Action Chips Dock) -->
-          <div class="quick-actions-dock" aria-label="快捷导航操作坞">
-            <button
-              type="button"
-              class="quick-action-chip is-doc-schedule"
-              @click="$emit('navigate', 'doc-schedule')"
-              title="跳转工作日报"
-            >
-              <div class="chip-icon-wrapper is-blue">
-                <Notebook :size="15" stroke-width="2.2" />
-              </div>
-              <div class="chip-info">
-                <span class="chip-label">工作日报</span>
-                <span class="chip-sub">日程复盘</span>
-              </div>
-            </button>
 
-            <div v-if="canOpenTodos" class="quick-action-chip is-todo">
-              <button type="button" class="todo-nav" @click="$emit('navigate', 'personal-todo')" title="跳转个人待办">
-                <span class="chip-info">
-                  <span class="chip-label">个人待办</span>
-                  <span class="chip-sub">象限清单</span>
-                </span>
-              </button>
-              <button ref="quickTodoTrigger" type="button" class="todo-add" title="新建今日待办"
-                aria-label="新建今日待办" :disabled="quickTodoLoading" @click="openQuickTodo">
-                <LoaderCircle v-if="quickTodoLoading" class="animate-spin" :size="17" />
-                <Plus v-else :size="18" stroke-width="2.2" />
-              </button>
+          <nav v-if="homeShortcuts.length" class="quick-actions-dock" aria-label="快捷入口">
+            <div class="shortcut-grid" :class="'count-' + homeShortcuts.length">
+              <div v-for="item in homeShortcuts" :key="item.key" class="shortcut-item" :class="'is-' + item.key">
+                <button
+                  type="button"
+                  class="shortcut-link"
+                  :class="{ 'todo-nav': item.key === 'personal-todo' }"
+                  @click="$emit('navigate', item.key)"
+                >
+                  <span class="shortcut-icon"><component :is="item.icon" :size="17" aria-hidden="true" /></span>
+                  <span>{{ item.label }}</span>
+                </button>
+                <button
+                  v-if="item.key === 'personal-todo'"
+                  type="button"
+                  class="todo-add"
+                  title="新建今日待办"
+                  aria-label="新建今日待办"
+                  aria-haspopup="dialog"
+                  :aria-busy="quickTodoLoading"
+                  :disabled="quickTodoLoading"
+                  @click="openQuickTodo"
+                >
+                  <LoaderCircle v-if="quickTodoLoading" class="animate-spin" :size="18" aria-hidden="true" />
+                  <Plus v-else :size="18" stroke-width="2.2" aria-hidden="true" />
+                </button>
+              </div>
             </div>
-
-            <button
-              type="button"
-              class="quick-action-chip is-weather"
-              @click="$emit('navigate', 'weather')"
-              title="跳转天气预报"
-            >
-              <div class="chip-icon-wrapper is-amber">
-                <CloudSun :size="15" stroke-width="2.2" />
-              </div>
-              <div class="chip-info">
-                <span class="chip-label">天气预报</span>
-                <span class="chip-sub">晴雨冷暖</span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              class="quick-action-chip is-ai-news"
-              @click="$emit('navigate', 'ai-news')"
-              title="跳转AI早报"
-            >
-              <div class="chip-icon-wrapper is-teal">
-                <Newspaper :size="15" stroke-width="2.2" />
-              </div>
-              <div class="chip-info">
-                <span class="chip-label">AI早报</span>
-                <span class="chip-sub">前沿资讯</span>
-              </div>
-            </button>
-          </div>
+          </nav>
           
           <!-- 移动端 iOS 双列小组件行 (Weather & Quote Widgets) -->
           <div class="home-widgets-row">
@@ -2228,8 +2128,9 @@ async function handleQuickTodoSubmit() {
               v-if="homeWeather" 
               class="home-weather-card" 
               type="button"
-              :aria-label="`查看${homeWeather.cityName}天气详情，当前${homeWeather.temp}度，${homeWeather.label}`"
-              title="查看天气详情"
+              :disabled="!canOpenWeather"
+              :aria-label="`${homeWeather.cityName}天气，当前${homeWeather.temp}度，${homeWeather.label}`"
+              :title="canOpenWeather ? '查看天气详情' : undefined"
               @click="$emit('view-weather')"
             >
               <span class="weather-main">
@@ -2255,7 +2156,7 @@ async function handleQuickTodoSubmit() {
 
               <span class="weather-location">
                 <span>{{ homeWeather.cityName }}</span>
-                <ChevronRight class="arrow-icon" :size="14" stroke-width="2.5" />
+                <ChevronRight v-if="canOpenWeather" class="arrow-icon" :size="14" stroke-width="2.5" />
               </span>
             </button>
 
@@ -2512,7 +2413,9 @@ async function handleQuickTodoSubmit() {
           </div>
         </div>
       </aside>
-      <PetCompanionWidget v-if="housePetActive" :session="petSession" :active="petActive" surface="home" @settings="openPetSettings" @open-room="id => emit('open-pet-room',id)" /><PixelPet v-else ref="pixelPetRef" :storage-scope="storageScope" @update:pet="onPetUpdated" /><PetCompanionSettings v-if="petSession?.state.enabled" ref="petSettingsRef" :session="petSession" surface="home" :classic-label="currentPetLabel" @cycle-classic="handleCyclePet" @open-room="id => emit('open-pet-room',id)" />
+      <PetCompanionWidget v-if="housePetActive" :session="petSession" :active="petActive" surface="home" @settings="openPetSettings" @open-room="id => emit('open-pet-room',id)" />
+      <PixelPet v-else ref="pixelPetRef" :storage-scope="storageScope" @update:pet="onPetUpdated" />
+      <PetCompanionSettings v-if="petSession?.state.enabled" ref="petSettingsRef" :session="petSession" surface="home" :classic-label="currentPetLabel" @cycle-classic="handleCyclePet" @open-room="id => emit('open-pet-room',id)" />
     </div>
 
     <div class="status-strip">
@@ -2728,7 +2631,7 @@ async function handleQuickTodoSubmit() {
       role="presentation"
       @click.self="closeWorkScheduleModal"
     >
-      <section ref="workScheduleDialogRef" class="home-quick-dialog work-schedule-dialog" :class="{ 'is-short-viewport': workScheduleViewportCompact }" role="dialog" aria-modal="true" aria-labelledby="work-schedule-modal-title" @keydown="handleWorkScheduleKeys" @focusin="keepWorkScheduleFieldVisible">
+      <section ref="workScheduleDialogRef" class="home-quick-dialog work-schedule-dialog" :class="{ 'is-short-viewport': workScheduleViewportCompact }" role="dialog" aria-modal="true" aria-labelledby="work-schedule-modal-title" @keydown="trapDialogFocus" @focusin="keepWorkScheduleFieldVisible">
         <div class="work-sheet-grabber-wrap" aria-hidden="true">
           <span class="work-sheet-grabber"></span>
         </div>
@@ -3031,6 +2934,48 @@ async function handleQuickTodoSubmit() {
       </div>
     </IosBottomSheet>
 
+    <IosBottomSheet
+      :open="isEditingEvents"
+      title-id="time-events-title"
+      max-width="480px"
+      @close="closeTimeEvents"
+    >
+      <form class="home-quick-dialog is-embedded-sheet time-events-dialog" :aria-busy="isSavingEvents"
+        @submit.prevent="saveTimeEvents" @keydown="trapDialogFocus">
+        <header class="quick-dialog-header">
+          <div>
+            <h3 id="time-events-title">设置纪念日</h3>
+            <p>从所选日期开始计时，清空日期可停止显示。</p>
+          </div>
+          <button ref="eventsClose" class="quick-dialog-close" type="button" aria-label="关闭"
+            :disabled="isSavingEvents" @click="closeTimeEvents">
+            <X :size="18" />
+          </button>
+        </header>
+        <div class="quick-dialog-body">
+          <div v-for="(item, index) in eventDrafts" :key="index" class="event-edit-group">
+            <label>
+              <span>名称 {{ index + 1 }}</span>
+              <input v-model="item.title" class="quick-text-input" type="text" maxlength="16"
+                :placeholder="index ? '例如，结婚' : '例如，入职'" :readonly="isSavingEvents" />
+            </label>
+            <label>
+              <span>日期 {{ index + 1 }}</span>
+              <input v-model="item.date" class="quick-text-input" type="date" :max="todayStr" :readonly="isSavingEvents" />
+            </label>
+          </div>
+          <div class="quick-dialog-actions">
+            <button type="button" class="btn-secondary" :disabled="isSavingEvents" @click="closeTimeEvents">取消</button>
+            <button type="submit" class="btn-primary" :disabled="isSavingEvents">
+              <LoaderCircle v-if="isSavingEvents" class="animate-spin" :size="15" aria-hidden="true" />
+              <Check v-else :size="15" aria-hidden="true" />
+              保存
+            </button>
+          </div>
+        </div>
+      </form>
+    </IosBottomSheet>
+
     <!-- 3. 极速待办弹层 -->
     <IosBottomSheet
       :open="isQuickTodoOpen"
@@ -3038,7 +2983,7 @@ async function handleQuickTodoSubmit() {
       max-width="440px"
       @close="closeQuickTodo"
     >
-      <div class="home-quick-dialog is-embedded-sheet quick-todo-dialog">
+      <div class="home-quick-dialog is-embedded-sheet quick-todo-dialog" @keydown="trapDialogFocus">
         <header class="quick-dialog-header">
           <div>
             <h3 id="quick-todo-modal-title">新建待办</h3>
@@ -3119,6 +3064,7 @@ async function handleQuickTodoSubmit() {
 }
 .calendar-eyebrow.open-calendar:hover { text-decoration: underline; }
 .clock-home {
+  --home-pet-height: clamp(96px, 11vh, 136px);
   --home-mobile-bg: #f3f6f8;
   --home-mobile-surface: rgba(255, 255, 255, 0.94);
   --home-mobile-raised: #f8fafc;
@@ -3323,7 +3269,6 @@ async function handleQuickTodoSubmit() {
 .work-config-btn { padding-inline: 7px; }
 .work-config-btn:disabled,
 .skip-ot-btn:disabled { cursor: not-allowed; opacity: 0.6; }
-.work-sync-state { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 10px; color: var(--work-muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .skip-ot-btn {
   padding-inline: 8px;
   color: var(--work-accent);
@@ -3581,128 +3526,135 @@ async function handleQuickTodoSubmit() {
   .work-phase-dot { background: CanvasText; }
 }
 
-/* ==================== 一键动作快捷芯片坞 ==================== */
+/* 快捷入口随时钟列的实际宽度排布，侧栏和待机模式共用。 */
 .quick-actions-dock {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  --shortcut-line: rgba(30, 64, 88, 0.14);
+  --shortcut-hover: rgba(255, 255, 255, 0.48);
+  --shortcut-focus: #0f766e;
+  container: shortcuts / inline-size;
   width: 100%;
-  max-width: 100%;
-  margin-top: 14px;
-  margin-bottom: 4px;
+  margin-top: 20px;
+  padding: 4px;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(255, 255, 255, 0.48);
+  color: #182d40;
   box-sizing: border-box;
 }
 
-.quick-action-chip {
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 8px;
-  border-radius: 12px;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  cursor: pointer;
-  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  text-align: left;
-  user-select: none;
-  touch-action: manipulation;
-  box-sizing: border-box;
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
 }
 
-html.dark .quick-action-chip {
-  background: rgba(30, 41, 59, 0.65);
-  border-color: rgba(255, 255, 255, 0.1);
-}
-
-.quick-action-chip:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px -6px rgba(15, 23, 42, 0.12);
-  border-color: rgba(13, 148, 136, 0.35);
-  background: rgba(255, 255, 255, 0.95);
-}
-
-html.dark .quick-action-chip:hover {
-  border-color: rgba(45, 212, 191, 0.35);
-  background: rgba(30, 41, 59, 0.95);
-}
-
-.quick-action-chip:active {
-  transform: scale(0.96);
-}
-
-.chip-icon-wrapper {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-.chip-icon-wrapper.is-blue {
-  background: rgba(37, 99, 235, 0.12);
-  color: #2563eb;
-}
-.chip-icon-wrapper.is-teal {
-  background: rgba(13, 148, 136, 0.12);
-  color: #0d9488;
-}
-.chip-icon-wrapper.is-indigo {
-  background: rgba(99, 102, 241, 0.12);
-  color: #6366f1;
-}
-.chip-icon-wrapper.is-violet {
-  background: rgba(139, 92, 246, 0.12);
-  color: #8b5cf6;
-}
-.chip-icon-wrapper.is-sky {
-  background: rgba(14, 165, 233, 0.12);
-  color: #0284c7;
-}
-.chip-icon-wrapper.is-amber {
-  background: rgba(245, 158, 11, 0.14);
-  color: #d97706;
-}
-
-html.dark .chip-icon-wrapper.is-blue { background: rgba(37, 99, 235, 0.25); color: #60a5fa; }
-html.dark .chip-icon-wrapper.is-teal { background: rgba(13, 148, 136, 0.25); color: #2dd4bf; }
-html.dark .chip-icon-wrapper.is-indigo { background: rgba(99, 102, 241, 0.25); color: #a5b4fc; }
-html.dark .chip-icon-wrapper.is-violet { background: rgba(139, 92, 246, 0.25); color: #c4b5fd; }
-html.dark .chip-icon-wrapper.is-sky { background: rgba(14, 165, 233, 0.25); color: #38bdf8; }
-html.dark .chip-icon-wrapper.is-amber { background: rgba(245, 158, 11, 0.25); color: #fcd34d; }
-
-.chip-info {
+.shortcut-item {
   display: flex;
-  flex-direction: column;
+  position: relative;
   min-width: 0;
 }
 
-.chip-label {
-  font-size: 12.5px;
-  font-weight: 750;
-  color: #1e293b;
-  line-height: 1.25;
-  white-space: nowrap;
+.shortcut-item::before,
+.shortcut-item::after,
+.todo-add::before {
+  content: "";
+  position: absolute;
+  background: var(--shortcut-line);
+  pointer-events: none;
 }
 
-html.dark .chip-label {
+.shortcut-item::before { inset: 9px auto 9px -1px; width: 1px; }
+.shortcut-item::after { inset: -1px 10px auto; height: 1px; }
+.shortcut-item:last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+.shortcut-link,
+.todo-add {
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px clamp(7px, 3cqi, 16px);
+  color: inherit;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.shortcut-link { flex: 1; }
+.todo-nav { padding-right: 0; }
+.todo-add {
+  position: relative;
+  flex: 0 0 44px;
+  padding: 0;
+  justify-content: center;
+  color: var(--shortcut-accent);
+}
+
+.todo-add::before { inset: 13px auto 13px 0; width: 1px; }
+.todo-add:disabled { cursor: progress; }
+.shortcut-grid button:hover:not(:disabled),
+.shortcut-grid button:focus-visible { background: var(--shortcut-hover); }
+.shortcut-grid button:focus-visible { outline: 2px solid var(--shortcut-focus); outline-offset: -2px; }
+.shortcut-grid button:active:not(:disabled) { background: rgba(15, 118, 110, 0.16); }
+
+.shortcut-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--shortcut-accent);
+  background: color-mix(in srgb, var(--shortcut-accent) 12%, transparent);
+}
+
+.is-doc-schedule { --shortcut-accent: #165acb; }
+.is-personal-todo { --shortcut-accent: #5542be; }
+.is-weather { --shortcut-accent: #a34c07; }
+.is-ai-news { --shortcut-accent: #087568; }
+:global(html.dark .clock-home .quick-actions-dock) {
+  --shortcut-line: rgba(203, 213, 225, 0.18);
+  --shortcut-hover: rgba(148, 163, 184, 0.15);
+  --shortcut-focus: #5eead4;
   color: #f1f5f9;
+  background: rgba(15, 23, 42, 0.52);
 }
+:global(html.dark .clock-home .is-doc-schedule) { --shortcut-accent: #83baff; }
+:global(html.dark .clock-home .is-personal-todo) { --shortcut-accent: #b8afff; }
+:global(html.dark .clock-home .is-weather) { --shortcut-accent: #ffcb75; }
+:global(html.dark .clock-home .is-ai-news) { --shortcut-accent: #5eead4; }
 
-.chip-sub {
-  font-size: 10px;
-  font-weight: 500;
-  color: #64748b;
-  white-space: nowrap;
-  margin-top: 1px;
+@container shortcuts (min-width: 430px) {
+  .count-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .count-3 .shortcut-item:last-child { grid-column: auto; }
 }
-
-html.dark .chip-sub {
-  color: #94a3b8;
+@container shortcuts (min-width: 430px) and (max-width: 479px) {
+  .count-3 .shortcut-link { padding-inline: 6px; gap: 6px; font-size: 13px; }
+  .count-3 .todo-nav { padding-right: 0; }
+}
+@container shortcuts (min-width: 640px) {
+  .count-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container shortcuts (max-width: 348px) {
+  .shortcut-link { gap: 6px; padding: 6px; font-size: 13px; }
+  .todo-nav { padding-right: 0; }
+  .shortcut-icon { flex-basis: 26px; height: 26px; border-radius: 8px; }
+}
+@container shortcuts (min-width: 216px) and (max-width: 283px) {
+  /* 给带新增按钮的一侧多留一段宽度，四个入口仍使用同样的图标和字号。 */
+  .shortcut-grid:has(.is-personal-todo:first-child) { grid-template-columns: 1.3fr 1fr; }
+  .shortcut-grid:has(.is-personal-todo:nth-child(2)) { grid-template-columns: 1fr 1.3fr; }
+  .shortcut-link { justify-content: center; padding-inline: 1px; gap: 4px; font-size: 12px; }
+  .shortcut-icon { flex-basis: 22px; height: 24px; border-radius: 7px; }
+}
+@container shortcuts (max-width: 215.99px) {
+  .shortcut-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ==================== 快捷对话框 (Mini Modal) ==================== */
@@ -4622,7 +4574,8 @@ html.dark .btn-link {
   max-width: 680px;
 }
 
-.home-weather-card:hover {
+.home-weather-card:disabled { cursor: default; opacity: 1; }
+.home-weather-card:enabled:hover {
   background: rgba(15, 118, 110, 0.06);
   border-color: rgba(15, 118, 110, 0.2);
   box-shadow: 0 8px 20px rgba(15, 118, 110, 0.05);
@@ -4631,8 +4584,7 @@ html.dark .btn-link {
 
 .home-weather-card:focus-visible,
 .refresh-button:focus-visible,
-.tenure-edit-btn-inline:focus-visible,
-.tenure-action-btn:focus-visible,
+.home-tenure-card:focus-visible,
 .desktop-app-inline-item:focus-visible,
 .desktop-app-inline-manage:focus-visible,
 .desktop-app-dock-trigger:focus-visible {
@@ -4733,7 +4685,7 @@ html.dark .btn-link {
   }
 }
 
-.home-weather-card:hover .weather-location {
+.home-weather-card:enabled:hover .weather-location {
   background: #0f766e;
   color: #ffffff;
 }
@@ -4742,7 +4694,7 @@ html.dark .btn-link {
   transition: transform 0.2s ease;
 }
 
-.home-weather-card:hover .weather-location .arrow-icon {
+.home-weather-card:enabled:hover .weather-location .arrow-icon {
   transform: translateX(1px);
 }
 
@@ -4792,8 +4744,13 @@ html.dark .btn-link {
   transform: translateY(10px) scale(0.95);
 }
 
-/* 时长看板样式 (单行/双行高度自适应版) */
+/* 纪念日读数与编辑弹层 */
 .home-tenure-card {
+  cursor: pointer;
+  justify-content: center;
+  /* 保留两条记录的空间，首次设置或清空日期不会推移下方内容。 */
+  min-height: 60px;
+  line-height: 1.4;
   display: flex;
   flex-direction: column;
   margin-top: 0;
@@ -4803,7 +4760,7 @@ html.dark .btn-link {
   -webkit-backdrop-filter: blur(8px);
   border: 1px solid rgba(15, 118, 110, 0.12);
   border-radius: 12px;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 160ms, border-color 160ms;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -4814,7 +4771,6 @@ html.dark .btn-link {
   background: rgba(255, 255, 255, 0.55);
   border-color: rgba(15, 118, 110, 0.25);
   box-shadow: 0 8px 24px rgba(15, 118, 110, 0.06);
-  transform: translateY(-1px);
 }
 
 .tenure-display-area {
@@ -4822,14 +4778,13 @@ html.dark .btn-link {
   justify-content: space-between;
   align-items: center;
   width: 100%;
-  cursor: default;
   gap: 8px;
 }
 
 .tenure-display-content {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   flex: 1;
   min-width: 0;
 }
@@ -4849,7 +4804,7 @@ html.dark .btn-link {
   gap: 4px;
   color: #4b5563;
   min-width: 0;
-  flex-shrink: 0;
+  flex-shrink: 1;
 }
 
 .tenure-icon {
@@ -4858,17 +4813,18 @@ html.dark .btn-link {
 }
 
 .tenure-item-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: #4b5563;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 75px;
+  max-width: 100%;
 }
 
 .tenure-value-inline {
   display: flex;
+  flex-shrink: 0;
   align-items: baseline;
   gap: 1.5px;
   overflow: hidden;
@@ -4877,10 +4833,12 @@ html.dark .btn-link {
 }
 
 .tenure-placeholder-inline {
-  font-size: 11px;
-  color: #9ca3af;
-  font-style: italic;
-  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #334c5b;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .num-highlight {
@@ -4900,158 +4858,35 @@ html.dark .btn-link {
   -webkit-text-fill-color: initial;
 }
 
-.tenure-edit-btn-inline {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  background: transparent;
-  border: none;
-  color: #9ca3af;
-  cursor: pointer;
-  opacity: 0.72;
-  pointer-events: auto;
-  transition: opacity 0.2s ease, color 0.2s ease, background 0.2s ease;
-  flex-shrink: 0;
-}
-
-.tenure-display-area:hover .tenure-edit-btn-inline {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.tenure-edit-btn-inline:hover {
-  color: #0f766e;
-  background: rgba(15, 118, 110, 0.08);
-}
-
-.tenure-edit-row {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-}
-
-.events-edit-form {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-}
+.tenure-pencil { flex: none; color: #456377; }
+:global(html.dark .home-tenure-card .tenure-placeholder-inline),
+:global(html.dark .home-tenure-card .tenure-pencil) { color: #cbd5e1; }
+:global(html.dark .home-tenure-card .tenure-icon),
+:global(html.dark .clock-home .inspiration-card .header-left) { color: #5eead4; }
+:global(html.dark .clock-home .inspiration-card .card-title),
+:global(html.dark .clock-home .inspiration-card .quote-icon) { color: inherit; }
+:global(html.dark .clock-home .inspiration-card .quote-tag) { filter: none; background: #2c414f; color: #ccedee; }
 
 .event-edit-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  margin-bottom: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  gap: 12px;
 }
+.event-edit-group label { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
+.event-edit-group input { min-width: 0; min-height: 44px; font-size: 14px; }
+.time-events-dialog .quick-dialog-actions button { min-height: 44px; font-size: 14px; }
+:global(html.dark .time-events-dialog .quick-text-input) { color-scheme: dark; }
 
-.event-edit-field {
-  display: contents;
-}
-
-.event-edit-label {
-  display: none;
-}
-
-.tenure-title-input-mini {
-  width: 80px;
-  padding: 3px 6px;
-  border-radius: 4px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(255, 255, 255, 0.9);
-  font-size: 11px;
-  color: #1f2937;
-  outline: none;
-  height: 24px;
-  box-sizing: border-box;
-  flex-shrink: 0;
-}
-
-.tenure-title-input-mini:focus {
-  border-color: #0f766e;
-}
-
-.tenure-date-input-mini {
-  flex: 1;
-  padding: 3px 4px;
-  border-radius: 4px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(255, 255, 255, 0.9);
-  font-size: 11px;
-  color: #1f2937;
-  outline: none;
-  height: 24px;
-  box-sizing: border-box;
-  min-width: 0;
-}
-
-.tenure-date-input-mini:focus {
-  border-color: #0f766e;
-}
-
-.tenure-edit-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-  margin-top: 2px;
-}
-
-.tenure-action-btns {
-  display: flex;
-  gap: 3px;
-  margin-left: auto;
-}
-
-.tenure-action-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
-  border: none;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.tenure-action-btn.save {
-  background: #0f766e;
-  color: white;
-}
-
-.tenure-action-btn.save:hover:not(:disabled) {
-  background: #0d9488;
-}
-
-.tenure-action-btn.cancel {
-  background: rgba(148, 163, 184, 0.1);
-  color: #4b5563;
-}
-
-.tenure-action-btn.cancel:hover {
-  background: rgba(148, 163, 184, 0.2);
-}
-
-.tenure-error-msg-mini {
-  font-size: 10px;
-  color: #ef4444;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 150px;
-}
-
-.loading-spinner-micro-mini {
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid rgba(255, 255, 255, 0.3);
-  border-top-color: white;
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+@media (min-width: 821px) {
+  .inspiration-card .refresh-button {
+    opacity: 1;
+    pointer-events: auto;
+    width: 32px;
+    height: 32px;
+    margin-block: -6px;
+    border-radius: 9px;
+    color: inherit;
+  }
 }
 
 @keyframes spin {
@@ -6119,55 +5954,6 @@ html.dark .countdown-hint {
     font-variant-numeric: tabular-nums;
   }
 
-  .quick-actions-dock {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
-    width: 100%;
-    max-width: 100%;
-    align-self: stretch;
-    margin-top: 12px;
-    margin-bottom: 2px;
-    padding: 0;
-    overflow: visible;
-    box-sizing: border-box;
-  }
-
-  @media (max-width: 360px) {
-    .quick-actions-dock {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 6px;
-    }
-  }
-
-  .quick-action-chip {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-start;
-    width: 100%;
-    min-width: 0;
-    padding: 6px 5px;
-    border-radius: 11px;
-    box-sizing: border-box;
-    gap: 5px;
-  }
-
-  .chip-icon-wrapper {
-    width: 24px;
-    height: 24px;
-    border-radius: 7px;
-    flex-shrink: 0;
-  }
-
-  .chip-label {
-    font-size: 11px;
-    font-weight: 700;
-  }
-
-  .chip-sub {
-    font-size: 9px;
-  }
-
   .home-modal-backdrop {
     align-items: flex-end;
     padding: 0;
@@ -6213,8 +5999,8 @@ html.dark .countdown-hint {
     transition: transform 0.16s ease, background-color 0.16s ease;
   }
 
-  .home-weather-card:hover,
-  .home-weather-card:active {
+  .home-weather-card:enabled:hover,
+  .home-weather-card:enabled:active {
     border-color: rgba(13, 148, 136, 0.34);
     background: var(--home-mobile-pressed);
     box-shadow: var(--home-mobile-reflect);
@@ -6440,10 +6226,9 @@ html.dark .countdown-hint {
   .home-tenure-card {
     width: 100%;
     max-width: none;
-    min-height: auto;
     justify-content: center;
     margin-top: 0;
-    padding: 10px 12px;
+    padding: 8px 12px;
     border: 1px solid var(--home-mobile-border);
     border-radius: 12px;
     background: var(--home-mobile-raised);
@@ -6466,93 +6251,6 @@ html.dark .countdown-hint {
 
   .tenure-display-area {
     gap: 4px;
-  }
-
-  .tenure-display-content {
-    gap: 8px;
-  }
-
-  .tenure-item-row {
-    min-height: 28px;
-  }
-
-  .tenure-item-label,
-  .tenure-placeholder-inline {
-    font-size: 11px;
-  }
-
-  .tenure-edit-btn-inline,
-  .tenure-action-btn {
-    display: inline-flex;
-    width: 44px;
-    height: 44px;
-    flex: 0 0 44px;
-    border-radius: 10px;
-    opacity: 1;
-    touch-action: manipulation;
-  }
-
-  .events-edit-form {
-    gap: 8px;
-  }
-
-  .event-edit-group {
-    display: grid;
-    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-    gap: 8px;
-    margin-bottom: 0;
-  }
-
-  .event-edit-field {
-    display: grid;
-    min-width: 0;
-    gap: 4px;
-  }
-
-  .event-edit-label {
-    display: block;
-    color: var(--home-mobile-muted);
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 1.35;
-    text-align: left;
-  }
-
-  .tenure-title-input-mini,
-  .tenure-date-input-mini {
-    width: 100%;
-    height: 44px;
-    min-width: 0;
-    padding: 0 8px;
-    border-color: var(--home-mobile-border);
-    border-radius: 10px;
-    color: var(--home-mobile-text);
-    background: var(--home-mobile-surface);
-    font-size: 16px;
-  }
-
-  .tenure-title-input-mini:focus-visible,
-  .tenure-date-input-mini:focus-visible {
-    border-color: #0d9488;
-    outline: 2px solid rgba(13, 148, 136, 0.24);
-    outline-offset: 1px;
-  }
-
-  .tenure-edit-actions {
-    align-items: flex-start;
-    gap: 8px;
-  }
-
-  .tenure-action-btns {
-    gap: 8px;
-  }
-
-  .tenure-error-msg-mini {
-    max-width: none;
-    color: #dc2626;
-    font-size: 12px;
-    line-height: 1.4;
-    white-space: normal;
   }
 
   .calendar-panel {
@@ -6606,8 +6304,6 @@ html.dark .countdown-hint {
   }
 
   .calendar-nav-button:active,
-  .tenure-edit-btn-inline:active,
-  .tenure-action-btn:active,
   .desktop-app-dock-trigger:active {
     background: var(--home-mobile-pressed);
     transform: scale(0.92);
@@ -6670,7 +6366,7 @@ html.dark .countdown-hint {
     position: relative;
     inset: auto;
     width: 100%;
-    height: 96px;
+    height: 136px;
     margin: 0;
     overflow: hidden;
     border: 1px solid var(--home-mobile-border);
@@ -6794,8 +6490,7 @@ html.dark .countdown-hint {
 @media (prefers-reduced-motion: reduce) {
   .holiday-countdown-strip,
   .desktop-app-launching,
-  .desktop-apps-spinner,
-  .loading-spinner-micro-mini {
+  .desktop-apps-spinner {
     animation: none !important;
   }
 
@@ -6823,10 +6518,6 @@ html.dark .countdown-hint {
     background: radial-gradient(ellipse at 100% 0, var(--mobile-glow-teal), transparent 70%), var(--home-mobile-surface);
     border-color: var(--mobile-border);
   }
-  .quick-action-chip { min-height: 52px; padding: 8px; gap: 8px; background: var(--home-mobile-raised); border-color: var(--mobile-border); }
-  .chip-label { font-size: 14px; line-height: 1.4; }
-  .chip-sub { font-size: 12px; line-height: 1.4; color: var(--home-mobile-muted); }
-  .chip-icon-wrapper { width: 30px; height: 30px; border-radius: 9px; }
   .home-weather-card, .inspiration-card, .home-tenure-card { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .home-weather-card .weather-location, .quote-tag { color: var(--mobile-accent); }
   .home-weather-card .detail-item .detail-label, .home-weather-card .detail-item .detail-val,
@@ -6846,7 +6537,6 @@ html.dark .countdown-hint {
   .desktop-app-inline-panel.is-open { flex: 0 0 100%; order: 1; }
 }
 @media (max-width: 480px) {
-  .quick-actions-dock { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
 @media (max-width: 359.98px) {
   .home-widgets-row { grid-template-columns: minmax(0, 1fr); }
@@ -6861,7 +6551,8 @@ html.dark .countdown-hint {
     align-content: safe center;
     gap: clamp(20px, 1.7vw, 32px);
     padding: clamp(20px, 1.7vw, 32px);
-    overflow-y: auto;
+    padding-bottom: var(--home-pet-height);
+  overflow-y: auto;
     scrollbar-gutter: stable;
   }
   .app-shell:not(.is-home-standby) .time-panel {
@@ -6876,17 +6567,12 @@ html.dark .countdown-hint {
   .app-shell:not(.is-home-standby) .work-time-number { font-size: 42px; }
   .app-shell:not(.is-home-standby) .work-earnings-amount { display: flex; flex-wrap: wrap; align-items: baseline; }
   .app-shell:not(.is-home-standby) .work-earnings-fraction { font-size: 0.65em; }
-  .app-shell:not(.is-home-standby) .home-tenure-card { width: 100%; max-width: none; padding: 14px 12px; box-sizing: border-box; }
+  .app-shell:not(.is-home-standby) .home-tenure-card { width: 100%; max-width: none; padding: 8px 12px; box-sizing: border-box; }
   .app-shell:not(.is-home-standby) .tenure-item-label { font-size: 12px; }
   .app-shell:not(.is-home-standby) .tenure-value-inline { font-size: 13px; }
   .app-shell:not(.is-home-standby) .clock-readout { justify-content: flex-start; }
   .app-shell:not(.is-home-standby) .date-line { margin-bottom: 12px; font-size: clamp(15px, 1vw, 18px); }
   .app-shell:not(.is-home-standby) .digital-time { font-size: clamp(48px, 4.6vw, 96px); line-height: 1.1; }
-  .app-shell:not(.is-home-standby) .quick-actions-dock { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 24px 0 0; gap: 12px; }
-  .app-shell:not(.is-home-standby) .quick-action-chip { min-height: 64px; gap: 10px; padding: 12px; }
-  .app-shell:not(.is-home-standby) .chip-icon-wrapper { width: 32px; height: 32px; flex: 0 0 32px; border-radius: 10px; }
-  .app-shell:not(.is-home-standby) .chip-label { font-size: 14px; line-height: 1.5; }
-  .app-shell:not(.is-home-standby) .chip-sub { font-size: 12px; line-height: 1.5; }
   .app-shell:not(.is-home-standby) .home-widgets-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 16px; margin-top: 24px; }
   .app-shell:not(.is-home-standby) .home-weather-card {
     display: grid;
@@ -6927,22 +6613,19 @@ html.dark .countdown-hint {
 }
 
 @media (min-width: 1680px) {
-  .app-shell:not(.is-home-standby) .quick-actions-dock { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .app-shell:not(.is-home-standby) .home-widgets-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (min-width: 1181px) and (max-width: 1679px) and (max-height: 850px) {
-  .app-shell:not(.is-home-standby) .clock-card { padding: 18px; }
+  .app-shell:not(.is-home-standby) .clock-card { padding: 14px 18px var(--home-pet-height); }
   .app-shell:not(.is-home-standby) .clock-left-panel { gap: 12px; }
   .app-shell:not(.is-home-standby) .work-dashboard-card { padding: 14px; }
   .app-shell:not(.is-home-standby) .work-countdown-hero { margin-block: 10px 14px; }
   .app-shell:not(.is-home-standby) .work-time-number { font-size: 38px; }
   .app-shell:not(.is-home-standby) .work-earnings-section { padding: 10px; }
-  .app-shell:not(.is-home-standby) .home-tenure-card { padding-block: 10px; }
   .app-shell:not(.is-home-standby) .date-line { margin-bottom: 8px; font-size: 15px; }
   .app-shell:not(.is-home-standby) .digital-time { font-size: clamp(48px, 4vw, 64px); }
-  .app-shell:not(.is-home-standby) .quick-actions-dock { margin-top: 16px; gap: 10px; }
-  .app-shell:not(.is-home-standby) .quick-action-chip { min-height: 54px; gap: 8px; padding: 10px; }
+.app-shell:not(.is-home-standby) .quick-actions-dock { margin-top: 16px; }
   .app-shell:not(.is-home-standby) .home-widgets-row { margin-top: 16px; gap: 12px; }
   .app-shell:not(.is-home-standby) .home-weather-card { min-height: 104px; gap: 10px; padding: 12px; }
   .app-shell:not(.is-home-standby) .inspiration-card { min-height: 104px; }
@@ -6956,11 +6639,11 @@ html.dark .countdown-hint {
        (min-width: 821px) and (max-width: 1180px) and (pointer: fine),
        (min-width: 961px) and (max-width: 1180px) {
   .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-card {
-    grid-template-columns: minmax(0,1fr) clamp(268px,32vw,366px);
+    grid-template-columns: minmax(0,1fr) clamp(298px,32vw,366px);
     grid-template-rows: minmax(0,1fr);
     align-items: stretch;
     gap: 12px;
-    padding: 12px 12px 20px;
+    padding: 12px 12px var(--home-pet-height);
     overflow: hidden;
   }
   .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-card :is(.time-panel,.calendar-panel) {
@@ -6977,7 +6660,7 @@ html.dark .countdown-hint {
   }
   .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-readout { display: contents }
   .app-shell:not(.is-home-standby) .clock-hero-surface { display:block; order:-2 }
-  .app-shell:not(.is-home-standby) .clock-home .quick-actions-dock { order:-1; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 }
+.app-shell:not(.is-home-standby) .clock-home .quick-actions-dock { order: -1; margin: 0; }
   .app-shell:not(.is-home-standby) .clock-home .digital-time { font-size:42px }
   .app-shell:not(.is-home-standby) .clock-home .home-widgets-row { grid-template-columns:minmax(0,1fr); margin-top:0 }
   .app-shell.is-home-shell:not(.is-home-standby) .clock-home .clock-card .calendar-panel {
@@ -7002,6 +6685,21 @@ html.dark .countdown-hint {
     grid-template-rows: max-content;
     align-content: safe center;
   }
+}
+
+/* 低高度下压缩卡片间距，给底部宠物留出活动空间。 */
+@media (min-width: 1181px) and (max-width: 1260px) {
+  .app-shell:not(.is-home-standby) .clock-home .time-panel { grid-template-columns: 232px minmax(0, 1fr); gap: 16px; }
+}
+@media (min-width: 1181px) and (max-height: 800px) {
+  .app-shell:not(.is-home-standby) .clock-home .clock-card { padding-top: 12px; }
+  .app-shell.is-home-shell:not(.is-home-standby) .clock-home .calendar-panel { gap: 6px; padding-block: 8px; }
+  .app-shell:not(.is-home-standby) .clock-home .calendar-day { min-height: 40px; line-height: 1.25; }
+}
+@media (min-width: 1181px) and (max-height: 760px) {
+  .app-shell:not(.is-home-standby) .clock-home .quick-actions-dock { margin-top: 10px; }
+  .app-shell:not(.is-home-standby) .clock-home .home-widgets-row { gap: 10px; margin-top: 10px; }
+  .app-shell:not(.is-home-standby) .clock-home .inspiration-card .card-body { gap: 5px; padding-bottom: 8px; }
 }
 
 /* 工时与收入：手机卡片和可独立滚动的设置面板。 */
@@ -7045,7 +6743,6 @@ html.dark .countdown-hint {
   .work-earnings-summary strong { font-size: 14px; }
   .work-earnings-caption { margin-top: 8px; font-size: 12px; line-height: 1.65; }
   .work-ot-action-bar { gap: 8px; margin-top: 12px; padding-top: 10px; }
-  .work-sync-state { font-size: 13px; }
 
   .home-modal-backdrop.work-schedule-backdrop {
     top: var(--mobile-visible-top, 0px);
@@ -7274,54 +6971,14 @@ html.dark .countdown-hint {
     text-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
   }
 
-  /* 3. 2×2 Liquid Glass 快捷磁贴网格 */
   .quick-actions-dock {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
     margin: 0;
-  }
-
-  .quick-action-chip {
-    min-height: 60px;
-    padding: 10px 12px;
-    gap: 10px;
     border: 1px solid var(--home-glass-border);
     border-radius: 18px;
     background: var(--home-glass-card-bg);
     -webkit-backdrop-filter: blur(20px) saturate(180%);
     backdrop-filter: blur(20px) saturate(180%);
     box-shadow: var(--home-glass-shadow);
-    touch-action: manipulation;
-    transition: transform 140ms ease, background-color 140ms ease;
-  }
-
-  .quick-action-chip:active {
-    transform: scale(0.965);
-    background: var(--home-glass-pressed);
-  }
-
-  .chip-icon-wrapper {
-    width: 36px;
-    height: 36px;
-    border-radius: 11px;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
-  }
-
-  :global(html.dark .clock-home .chip-icon-wrapper) {
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  }
-
-  .chip-label {
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1.3;
-    color: var(--mobile-text);
-  }
-
-  .chip-sub {
-    font-size: 12px;
-    line-height: 1.35;
-    color: var(--mobile-muted);
   }
 
   /* 4. 天气 & 每日金句双列 Liquid Glass Small Widgets */
@@ -7449,24 +7106,7 @@ html.dark .countdown-hint {
     -webkit-backdrop-filter: blur(18px) saturate(175%);
     backdrop-filter: blur(18px) saturate(175%);
     box-shadow: var(--home-glass-shadow);
-    padding: 12px 14px;
-  }
-
-  .tenure-item-label,
-  .tenure-placeholder-inline {
-    font-size: 12px;
-  }
-
-  .tenure-title-input-mini,
-  .tenure-date-input-mini {
-    color-scheme: light;
-    border-color: var(--home-glass-border-subtle);
-    background: var(--home-glass-inlay-bg);
-  }
-
-  :global(html.dark .clock-home .tenure-title-input-mini),
-  :global(html.dark .clock-home .tenure-date-input-mini) {
-    color-scheme: dark;
+    padding: 8px 14px;
   }
 
   .work-progress-track {
@@ -7483,7 +7123,7 @@ html.dark .countdown-hint {
     backdrop-filter: blur(22px) saturate(135%);
   }
 
-  :global(html.dark .app-shell .clock-home .quick-action-chip),
+  :global(html.dark .app-shell .clock-home .quick-actions-dock),
   :global(html.dark .app-shell .clock-home .home-weather-card),
   :global(html.dark .app-shell .clock-home .inspiration-card),
   :global(html.dark .app-shell .clock-home .home-tenure-card) {
@@ -7779,7 +7419,7 @@ html.dark .countdown-hint {
     backdrop-filter: none !important;
   }
 
-  .quick-action-chip,
+  .quick-actions-dock,
   .home-weather-card,
   .inspiration-card,
   .home-tenure-card,
@@ -7805,7 +7445,7 @@ html.dark .countdown-hint {
     border-color: rgba(255, 255, 255, 0.18) !important;
   }
 
-  :global(html.dark .app-shell .clock-home .quick-action-chip),
+  :global(html.dark .app-shell .clock-home .quick-actions-dock),
   :global(html.dark .app-shell .clock-home .home-weather-card),
   :global(html.dark .app-shell .clock-home .inspiration-card),
   :global(html.dark .app-shell .clock-home .home-tenure-card),
@@ -7840,11 +7480,6 @@ html.dark .countdown-hint {
 }
 
 @media (max-width: 359.98px) {
-  .quick-actions-dock {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-
   .home-widgets-row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -7860,35 +7495,9 @@ html.dark .countdown-hint {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .quick-action-chip,
   .home-weather-card {
     transition: none !important;
   }
-}
-.quick-actions-dock .quick-action-chip.is-todo {
-  padding: 0 4px 0 9px;
-  gap: 2px;
-  container-type: inline-size;
-}
-.todo-nav, .todo-add {
-  display: flex;
-  align-items: center;
-  border: 0;
-  background: none;
-  padding: 0;
-  cursor: pointer;
-  min-height: 40px;
-  border-radius: 10px;
-}
-.todo-nav { flex: 1; text-align: left; min-width: 0; }
-.todo-add { justify-content: center; color: #4f46e5; width: 36px; }
-.todo-add:hover, .todo-add:focus-visible { background: #6366f11a; }
-:global(html.dark .clock-home .todo-add) { color: #a5b4fc; }
-@media (pointer: coarse) { .todo-add { width: 44px; min-height: 44px; } }
-@container (max-width: 92px) {
-  .todo-nav .chip-label { font-size: 12px; }
-  .todo-nav .chip-sub { display: none; }
-  .todo-add { width: 30px; }
 }
 .quick-todo-dialog .quick-dialog-header p { overflow-wrap: anywhere; }
 </style>
@@ -7919,9 +7528,13 @@ html.dark .countdown-hint {
 .calendar-panel .countdown-strip-main { max-width:100%; gap:4px }
 .calendar-panel .countdown-text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
 .calendar-panel .countdown-hint { color:inherit; font-weight:500; font-size:12px; flex-wrap:wrap }
-@media (max-width:360px), (min-width:821px) and (max-width:930px) {
+@media (max-width:360px) {
   .calendar-panel .holiday-countdown-strip { padding-inline:2px; gap:1px }
   .calendar-panel .holiday-countdown-strip button, .calendar-panel .countdown-hint { font-size:11px }
+}
+@media (min-width: 821px) and (max-width: 1000px) {
+  .calendar-panel .holiday-countdown-strip { padding-inline: 2px; gap: 1px; }
+  .calendar-panel .holiday-countdown-strip button { padding-inline: 2px; font-size: 12px; }
 }
 :global(html.dark .clock-home .calendar-panel .calendar-day.is-weekend:not(.is-workday-override):not(.is-today) .calendar-lunar) { color:#93c5fd }
 </style>

@@ -438,7 +438,8 @@ const weatherShortcut = { key: "weather", label: "天气", accessibleLabel: "查
 
 // 待办和日历互跳时，由当前页面带上所选日期。
 const mobileShortcutsByPage = {
-  home: [calendarShortcut, todoShortcut, weatherShortcut],
+  // 主页的待办、天气已有常驻入口，小屏顶栏优先保留页名和日历。
+  home: [calendarShortcut],
   "personal-todo": [homeShortcut, { ...calendarShortcut, pageAction: "openCalendar", title: "在日历查看所选日期" }, weatherShortcut],
   notes: [homeShortcut, todoShortcut],
   accounting: [homeShortcut, todoShortcut],
@@ -460,7 +461,7 @@ async function openMobileSidebar() {
   document.documentElement.style.overflow = "hidden";
   isMobileSidebarOpen.value = true;
   await nextTick();
-  mobileSidebarCloseRef.value?.focus();
+  mobileSidebarCloseRef.value?.focus({ preventScroll: true });
   const mobileSidebarMenu = document.querySelector("#main-sidebar .sidebar-menu");
   const activeMenuLink = mobileSidebarMenu?.querySelector(".sidebar-link.active:not(.sidebar-group-trigger)")
     ?? mobileSidebarMenu?.querySelector(".sidebar-link.active")
@@ -473,7 +474,7 @@ function closeMobileSidebar(restoreFocus = true) {
   isMobileSidebarOpen.value = false;
   document.documentElement.style.overflow = previousDocumentOverflow;
   if (restoreFocus) {
-    nextTick(() => mobileMenuButtonRef.value?.focus());
+    nextTick(() => mobileMenuButtonRef.value?.focus({ preventScroll: true }));
   }
 }
 

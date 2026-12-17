@@ -727,19 +727,13 @@ function getCategoryActionsId(date, parent, category) {
 }
 const HISTORY_IMPORT_SOURCE_LIMIT = 7;
 
-// 输入框聚焦态：聚焦时不允许 mouseleave 关闭弹层，避免输入文字（尤其中文输入法）过程中弹层意外消失
-const addParentCatInputFocused = ref(false);
-const addCatInputFocused = ref(false);
-const changeCatInputFocused = ref(false);
+// 使用浏览器顶层对话框，避免新增入口被日期卡片和滚动区域裁切。
+const vReportDialog = {
+  mounted(el) { el.showModal(); },
+  beforeUnmount(el) { el.close(); }
+};
 
-function closeAddParentCategoryPopover(dateStr) {
-  if (addParentCatInputFocused.value) return;
-  showAddParentCategoryPopover.value[dateStr] = false;
-}
-function closeAddCategoryPopover(popoverKey) {
-  if (addCatInputFocused.value) return;
-  showAddCategoryPopover.value[popoverKey] = false;
-}
+const changeCatInputFocused = ref(false);
 function closeChangeCategoryPopover() {
   if (changeCatInputFocused.value) return;
   showChangeCategoryPopover.value = null;
@@ -4294,6 +4288,7 @@ onBeforeUnmount(() => {
                     :active="activeDocScheduleTab === 'reports'" :today="todayStr" />
 
     <div v-show="!['monthly', 'reports'].includes(activeDocScheduleTab)" class="doc-schedule-layout flex flex-col lg:flex-row gap-4 lg:gap-0 flex-grow lg:overflow-hidden min-h-0"
+         :class="{ 'records-view': activeDocScheduleTab === 'records' }"
          :inert="Boolean(transferringBlockId) || openingMonthlyOverview || movingBlockEdgeId !== null"
          :aria-busy="Boolean(transferringBlockId) || openingMonthlyOverview || movingBlockEdgeId !== null"
          :style="activeDocScheduleTab === 'records' ? { '--records-sidebar-width': `${recordsSidebarWidth}px` } : null">
@@ -4478,7 +4473,7 @@ onBeforeUnmount(() => {
 
           <!-- 保存同步及日期新增 -->
           <div v-if="activeDocScheduleTab === 'records' || activeDocScheduleTab === 'private'" class="doc-toolbar-actions flex items-center gap-3 flex-shrink-0">
-            <button type="button" @click="recoveryOpen = true" title="查看保存状态与恢复草稿" class="sync-indicator flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold select-none border"
+            <button type="button" @click="recoveryOpen = true" title="查看保存状态与恢复草稿" aria-live="polite" class="sync-indicator flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold select-none border"
                  :class="{
                    'bg-emerald-50 text-emerald-600 border-emerald-100': displaySyncStatus === 'synced',
                    'bg-blue-50 text-blue-600 border-blue-100': displaySyncStatus === 'saving',
@@ -4494,7 +4489,8 @@ onBeforeUnmount(() => {
               </template>
               <template v-else>
                 <CloudLightning :size="14" stroke-width="2.5" />
-                <span>{{ recoveryNeedsAttention ? '编辑未同步，点击处理' : '操作失败，请检查后重试' }}</span>
+                <span v-if="activeDocScheduleTab === 'records'">{{ recoveryNeedsAttention ? '未同步，查看' : '操作失败' }}</span>
+                <span v-else>{{ recoveryNeedsAttention ? '编辑未同步，点击处理' : '操作失败，请检查后重试' }}</span>
               </template>
             </button>
 
@@ -4544,24 +4540,27 @@ onBeforeUnmount(() => {
 
             <!-- 快捷新增日期 -->
             <div v-if="activeDocScheduleTab === 'records'" class="doc-add-date relative">
-              <button @click="showAddDatePopover = !showAddDatePopover"
+              <button aria-haspopup="dialog" @click="showAddDatePopover = !showAddDatePopover"
                       :disabled="refreshingRecords"
                       class="bg-blue-600 hover:bg-blue-700 text-white btn-sm rounded-xl px-3 flex items-center gap-1 shadow hover:shadow-md transition-all border-none">
                 <Plus :size="15" stroke-width="2.5" />
                 <span>添加日期</span>
               </button>
 
-              <div v-if="showAddDatePopover" class="add-date-popover absolute right-0 mt-2 p-4 bg-white border border-slate-100 rounded-2xl shadow-2xl z-20 w-64 animate-in">
+              <dialog v-if="showAddDatePopover" v-report-dialog aria-label="添加日期"
+                      class="doc-entry-dialog add-date-popover" @cancel="showAddDatePopover = false" @click.self="showAddDatePopover = false">
+                <div class="p-4">
                 <p class="text-xs font-bold text-slate-500 mb-2 flex items-center gap-1">
                   <Calendar :size="13" />
                   <span>选择日期</span>
                 </p>
-                <input v-model="newDateInput" type="date" class="input input-bordered input-sm w-full rounded-xl text-slate-800 mb-3" />
+                <input v-model="newDateInput" type="date" aria-label="选择日期" class="input input-bordered input-sm w-full rounded-xl text-slate-800 mb-3" />
                 <div class="flex justify-end gap-2">
                   <button @click="showAddDatePopover = false" class="btn btn-ghost btn-xs text-slate-400">取消</button>
                   <button @click="handleAddDate" class="bg-blue-600 hover:bg-blue-700 text-white btn-xs px-3 rounded-lg border-none" :disabled="!newDateInput">添加</button>
                 </div>
-              </div>
+                </div>
+              </dialog>
             </div>
           </div>
 
@@ -4629,7 +4628,7 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- 日程主卡片流 -->
-        <div v-else class="space-y-4">
+        <div v-else class="report-dates space-y-4">
 
           <template v-for="group in visibleGroupedBlocks" :key="group.date">
             <div :id="`date-section-${group.date}`"
@@ -4674,9 +4673,9 @@ onBeforeUnmount(() => {
                         class="weekly-report-badge flex-shrink-0 whitespace-nowrap rounded-md border border-violet-200 bg-white/70 px-2 py-0.5 text-[11px] font-extrabold leading-4 text-violet-600">
                     周报
                   </span>
-                  <span class="flex-shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold leading-4"
+                  <span class="report-count flex-shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold leading-4"
                         :class="group.date === '2099-12-31' ? 'bg-slate-100 text-slate-500' : (group.date === displayedWeeklyReportDate ? 'bg-white/70 text-violet-400' : 'bg-slate-50 text-slate-400')">
-                    {{ countGroupBlocks(group) }}行记录
+                    {{ countGroupBlocks(group) }} 行<span class="report-count-unit">记录</span>
                   </span>
                 </div>
 
@@ -4740,31 +4739,32 @@ onBeforeUnmount(() => {
 
                 <!-- 日期内的大分类创建 (仅展开且可编辑时显示，移出 overflow 容器避免弹层被裁剪) -->
                 <div v-show="!collapsedDates.has(group.date) && isDateEditable(group.date)" class="relative flex-shrink-0 border-l border-slate-100 pl-2">
-                  <button @click="showAddParentCategoryPopover[group.date] = !showAddParentCategoryPopover[group.date]"
+                  <button aria-haspopup="dialog" @click="showAddParentCategoryPopover[group.date] = !showAddParentCategoryPopover[group.date]"
                           class="btn btn-ghost btn-xs h-7 min-h-7 whitespace-nowrap rounded-md px-1.5 text-[11px] font-medium text-slate-500 hover:text-blue-600 hover:bg-blue-50/50 flex items-center gap-1">
                     <FolderPlus :size="13" />
                     <span>添加大分类</span>
                   </button>
 
-                  <div v-if="showAddParentCategoryPopover[group.date]"
-                       class="doc-category-popover absolute right-0 mt-1.5 p-3 bg-white border border-slate-100 rounded-xl shadow-xl z-30 w-56 animate-in"
-                       @mouseleave="closeAddParentCategoryPopover(group.date)">
+                  <dialog v-if="showAddParentCategoryPopover[group.date]" v-report-dialog aria-label="添加大分类"
+                          class="doc-entry-dialog doc-category-popover" @cancel="showAddParentCategoryPopover[group.date] = false"
+                          @click.self="showAddParentCategoryPopover[group.date] = false">
+                    <div class="p-4">
                     <p class="text-[10px] font-bold text-slate-400 mb-1.5">输入自定义大分类名称</p>
                     <input v-model="newParentCategoryInput" type="text" placeholder="例如: 工作、个人、娱乐"
                            class="input input-bordered input-xs w-full text-slate-800 rounded-lg mb-2"
-                           @focus="addParentCatInputFocused = true"
-                           @blur="addParentCatInputFocused = false"
+                           aria-label="大分类名称"
                            @keyup.enter="createParentCategoryForDate(group.date)" />
                     <div class="flex justify-end gap-1.5">
                       <button @click="showAddParentCategoryPopover[group.date] = false" class="btn btn-ghost btn-xs text-[10px] text-slate-400">取消</button>
                       <button @click="createParentCategoryForDate(group.date)" class="bg-blue-600 hover:bg-blue-700 text-white btn-xs px-2.5 rounded-md border-none" :disabled="!newParentCategoryInput.trim()">创建</button>
                     </div>
-                  </div>
+                    </div>
+                  </dialog>
                 </div>
             </div>
 
             <!-- 大分类与子分类级联渲染 (优化间距与边界清晰度) -->
-            <div v-show="!collapsedDates.has(group.date)" class="space-y-4 divide-y divide-slate-200 dark:divide-slate-700">
+            <div v-show="!collapsedDates.has(group.date)" class="report-parents space-y-4 divide-y divide-slate-200 dark:divide-slate-700">
               <div v-for="pCat in group.parentCategories" :key="pCat.name"
                    class="parent-category-block flex flex-col md:flex-row gap-0 pt-4 first:pt-0 items-start relative"
                    :style="{ '--left-col-width': leftColWidth + 'px' }">
@@ -4781,17 +4781,18 @@ onBeforeUnmount(() => {
                        :class="collapsedParentCategories.has(`${group.date}_${pCat.name}`) ? 'top-2 bottom-2' : 'top-3 bottom-3'"></div>
 
                   <!-- 第一行：大标签名字 and 折叠 -->
-                  <div class="flex justify-between w-full"
+                  <div class="report-parent-title flex justify-between w-full"
                        :class="collapsedParentCategories.has(`${group.date}_${pCat.name}`) ? 'items-center' : 'items-start'">
                     <div class="flex items-center gap-1.5 w-full"
                          :class="collapsedParentCategories.has(`${group.date}_${pCat.name}`) ? '' : 'items-start'">
                       <!-- 折叠触发区域：小箭头与文件夹图标 -->
-                      <div @click="toggleCollapseParentCategory(group.date, pCat.name)"
+                      <button type="button" :aria-label="pCat.name" :aria-expanded="!collapsedParentCategories.has(`${group.date}_${pCat.name}`)"
+                              @click="toggleCollapseParentCategory(group.date, pCat.name)"
                            class="flex items-center gap-1 cursor-pointer text-slate-400 hover:text-blue-600 transition-colors select-none"
                            :class="collapsedParentCategories.has(`${group.date}_${pCat.name}`) ? '' : 'mt-1'">
                         <component :is="collapsedParentCategories.has(`${group.date}_${pCat.name}`) ? ChevronRight : ChevronDown" :size="16" class="flex-shrink-0" />
                         <component :is="Folder" :size="16" class="text-blue-500/70 flex-shrink-0" />
-                      </div>
+                      </button>
 
                       <!-- 输入重命名 -->
                       <div class="flex-grow min-w-0">
@@ -4817,8 +4818,8 @@ onBeforeUnmount(() => {
                   </div>
 
                   <!-- 第二行：统计信息与微型进度条 (整合压缩在一至两行，大大降低垂直空间) -->
-                  <div v-show="!collapsedParentCategories.has(`${group.date}_${pCat.name}`)" class="space-y-1">
-                    <div class="flex items-center justify-between text-[9px] text-slate-400 font-bold uppercase tracking-wide px-0.5">
+                  <div v-show="!collapsedParentCategories.has(`${group.date}_${pCat.name}`)" class="report-parent-summary space-y-1">
+                    <div class="flex items-center justify-between text-xs text-slate-400 font-bold uppercase tracking-wide px-0.5">
                       <span>{{ pCat.categories.reduce((acc, c) => acc + c.blocks.length, 0) }}行记录</span>
                       <span v-if="getParentCatTodoStats(pCat).total > 0" class="text-emerald-600">
                         {{ getParentCatTodoStats(pCat).completed }}/{{ getParentCatTodoStats(pCat).total }}
@@ -4833,7 +4834,7 @@ onBeforeUnmount(() => {
                   </div>
 
                   <!-- 第三行：管理及快捷操作按钮栏 (仅可编辑时显示) -->
-                  <div v-if="isDateEditable(group.date) && !collapsedParentCategories.has(`${group.date}_${pCat.name}`)" class="flex items-center justify-between border-t border-slate-100 pt-1.5 select-none">
+                  <div v-if="isDateEditable(group.date) && !collapsedParentCategories.has(`${group.date}_${pCat.name}`)" class="report-parent-actions flex items-center justify-between border-t border-slate-100 pt-1.5 select-none">
                     <div class="flex items-center gap-1">
                       <!-- 新建文本行 -->
                       <button @click="createDirectBlockForParent(group.date, pCat.name, 'text')"
@@ -4854,26 +4855,28 @@ onBeforeUnmount(() => {
 
                       <!-- 新增子分类按钮 -->
                       <div class="relative">
-                        <button @click="showAddCategoryPopover[`${group.date}_${pCat.name}`] = !showAddCategoryPopover[`${group.date}_${pCat.name}`]"
+                        <button aria-haspopup="dialog" @click="showAddCategoryPopover[`${group.date}_${pCat.name}`] = !showAddCategoryPopover[`${group.date}_${pCat.name}`]"
                                 class="p-1 rounded-md text-slate-400 hover:bg-blue-50/60 hover:text-blue-600 border border-transparent hover:border-blue-100/30 transition-all scale-100 active:scale-95"
                                 title="添加子分类">
                           <Plus :size="12" />
                         </button>
 
-                        <div v-if="showAddCategoryPopover[`${group.date}_${pCat.name}`]"
-                             class="doc-category-popover absolute left-0 bottom-full mb-1 p-3 bg-white border border-slate-200 rounded-xl shadow-xl z-20 w-52 animate-in text-left"
-                             @mouseleave="closeAddCategoryPopover(`${group.date}_${pCat.name}`)">
+                        <dialog v-if="showAddCategoryPopover[`${group.date}_${pCat.name}`]" v-report-dialog
+                                class="doc-entry-dialog doc-category-popover" aria-label="添加子分类"
+                                @cancel="showAddCategoryPopover[`${group.date}_${pCat.name}`] = false"
+                                @click.self="showAddCategoryPopover[`${group.date}_${pCat.name}`] = false">
+                          <div class="p-4">
                           <p class="text-[10px] font-bold text-slate-400 mb-1.5">输入子分类名称</p>
                           <input v-model="newCategoryInput" type="text" placeholder="例如: 需求、Bug、其他"
                                  class="input input-bordered input-xs w-full text-slate-800 rounded-lg mb-2"
-                                 @focus="addCatInputFocused = true"
-                                 @blur="addCatInputFocused = false"
+                                 aria-label="子分类名称"
                                  @keyup.enter="createCategoryForDate(group.date, pCat.name)" />
                           <div class="flex justify-end gap-1.5">
                             <button @click="showAddCategoryPopover[`${group.date}_${pCat.name}`] = false" class="btn btn-ghost btn-xs text-[10px] text-slate-400">取消</button>
                             <button @click="createCategoryForDate(group.date, pCat.name)" class="bg-blue-600 hover:bg-blue-700 text-white btn-xs px-2.5 rounded-md border-none" :disabled="!newCategoryInput.trim()">创建</button>
                           </div>
-                        </div>
+                          </div>
+                        </dialog>
                       </div>
 
                       <!-- 上移大分类 -->
@@ -4911,15 +4914,19 @@ onBeforeUnmount(() => {
                 </div>
 
                 <!-- 右侧：子分类级联及日程任务流 -->
-                <div v-show="!collapsedParentCategories.has(`${group.date}_${pCat.name}`)" class="flex-grow min-w-0 space-y-2">
+                <div v-show="!collapsedParentCategories.has(`${group.date}_${pCat.name}`)" class="report-categories flex-grow min-w-0 space-y-2">
                   <div v-for="category in pCat.categories" :key="category.key" class="category-block space-y-1">
 
                     <!-- 子分类折叠小头部 (常规分类隐藏) -->
                     <div v-if="showCategoryHeader(group, pCat, category)"
                          class="category-header flex items-center justify-between py-1 px-3 bg-slate-50/50 hover:bg-slate-50 border border-slate-100/50 rounded-xl cursor-pointer select-none group/cat-header"
+                         :data-stage="getCategoryMeta(group.date, pCat.name, category.name)?.stage"
                          @click="toggleCollapseCategory(group.date, pCat.name, category.name)">
                       <div class="category-header-title flex items-center gap-1.5 text-sm font-bold text-slate-650">
-                        <component :is="collapsedCategories.has(`${group.date}_${pCat.name}_${category.name}`) ? ChevronRight : ChevronDown" :size="16" class="text-slate-400 shrink-0" />
+                        <button type="button" class="report-category-toggle" :aria-label="category.name"
+                                :aria-expanded="!collapsedCategories.has(`${group.date}_${pCat.name}_${category.name}`)">
+                          <component :is="collapsedCategories.has(`${group.date}_${pCat.name}_${category.name}`) ? ChevronRight : ChevronDown" :size="16" class="text-slate-400 shrink-0" />
+                        </button>
 
                         <input v-if="editingCategoryKey === `${group.date}_${pCat.name}_${category.name}`"
                                :id="`sub-cat-input-${group.date}-${pCat.name}-${category.name}`"
@@ -4950,7 +4957,7 @@ onBeforeUnmount(() => {
                                                 @save="value => saveCategoryStage(group.date, pCat.name, category.name, value)"
                                                 @replace="value => saveCategoryStage(group.date, pCat.name, category.name, value, true)"
                                                 @discard="discardCategoryDraft(group.date, pCat.name, category.name)" />
-                        <span class="shrink-0 whitespace-nowrap text-[13px] text-slate-400 font-semibold">{{ category.name === '常规' ? pCat.categories.filter(item => item.name === '常规').reduce((sum, item) => sum + item.blocks.length, 0) : category.blocks.length }} 行</span>
+                        <span class="report-category-count shrink-0 whitespace-nowrap text-[13px] text-slate-400 font-semibold">{{ category.name === '常规' ? pCat.categories.filter(item => item.name === '常规').reduce((sum, item) => sum + item.blocks.length, 0) : category.blocks.length }} 行</span>
                       </div>
 
                       <!-- 子分类与待办行共用浮动操作菜单，只为入口保留宽度。 -->
@@ -5050,7 +5057,7 @@ onBeforeUnmount(() => {
 
                     <!-- 分类内容：行列表 (常规分类不需要头部与左边距缩进) -->
                     <div v-show="!collapsedCategories.has(`${group.date}_${pCat.name}_${category.name}`)"
-                         class="space-y-0.5"
+                         class="report-lines space-y-0.5"
                          :class="{ 'pl-1.5': category.name !== '常规' }">
                       <div v-for="block in category.blocks" :key="block.id"
                            class="daily-report-row group/row flex items-start gap-3 py-0.5 px-2.5 rounded-xl hover:bg-slate-50/65 transition-[background-color] relative">
@@ -5317,6 +5324,7 @@ onBeforeUnmount(() => {
   </div>
 </div>
 
+  <Teleport to="body">
   <!-- 历史日报未完成待办导入弹窗 -->
   <Transition name="toast-fade">
     <div v-if="importTodoModalVisible"
@@ -5511,6 +5519,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </Transition>
+  </Teleport>
 
   <!-- 全局高颜值自定义确认模态框 -->
   <Teleport to="body">
@@ -5905,6 +5914,181 @@ textarea:focus {
   .doc-date-nav-card { padding: 12px; }
 }
 
+/* 日报与周报共用记录区，独立的月度总览和 AI 整理保留各自布局。 */
+.records-view {
+  --record-muted: #475d77;
+  --record-rule: rgb(91 122 161 / 20%);
+  --record-title: #204f8d;
+  --record-surface: rgb(255 255 255 / 68%);
+  --record-accent: #2563eb;
+}
+html.dark .records-view {
+  --record-muted: #b8c9de;
+  --record-rule: rgb(168 192 224 / 22%);
+  --record-title: #c9e1ff;
+  --record-surface: rgb(25 43 69 / 78%);
+  --record-accent: #93c5fd;
+}
+.records-view .doc-schedule-main-flow { container: report / inline-size; font-variant-numeric: tabular-nums; }
+.records-view .doc-schedule-toolbar {
+  padding: 0;
+  margin-bottom: 10px;
+  gap: 8px;
+}
+.records-view .doc-toolbar-actions {
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.records-view .doc-toolbar-actions > *,
+.records-view .doc-add-date > button { border-radius: 8px; box-shadow: none; }
+.records-view .sync-indicator {
+  width: 122px;
+  height: 36px;
+  flex: none;
+  padding-inline: 4px;
+  justify-content: center;
+  white-space: nowrap;
+}
+.records-view .doc-weekly-history { height: 36px; }
+.records-view .doc-weekly-history > span { flex: none; white-space: nowrap; }
+.records-view .doc-add-date > button { height: 36px; }
+
+.records-view .date-paper {
+  --section-accent: var(--record-accent);
+  border-radius: 12px;
+  padding: 10px 14px;
+  box-shadow: none;
+}
+.records-view .date-paper-weekly { --section-accent: #7951cb; }
+html.dark .records-view .date-paper-weekly { --section-accent: #c4b5fd; }
+.records-view .date-paper-weekly::before { width: 3px; }
+.report-dates > .date-paper + .date-paper { margin-top: 10px; }
+.records-view .daily-report-header { gap: 6px; }
+.records-view .daily-report-title { gap: 6px; }
+.records-view .report-count,
+.records-view .report-parent-summary > div:first-child,
+.records-view .report-category-count {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--record-muted);
+}
+.records-view .report-count { background: var(--record-surface); }
+.records-view .report-parents > .parent-category-block + .parent-category-block {
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.records-view .parent-category-card {
+  padding: 9px 10px 9px 14px;
+  border-radius: 8px;
+  box-shadow: none;
+  transform: none;
+}
+.records-view .report-parent-title span { font-size: 16px; letter-spacing: normal; }
+.records-view .report-parent-actions { padding-top: 5px; }
+.records-view .report-parent-actions button { color: var(--record-muted); }
+.records-view .report-categories { flex: 1 1 0; }
+.records-view .category-block .category-header {
+  --stage-color: var(--section-accent);
+  border: 0;
+  border-inline-start: 3px solid var(--stage-color);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--stage-color) 10%, transparent), transparent);
+  border-radius: 5px;
+  min-height: 36px;
+  padding: 2px 8px;
+  gap: 5px;
+}
+.records-view .category-block [data-stage="testing"] { --stage-color: #9561d6; }
+.records-view .category-block [data-stage^="pending_"] { --stage-color: #cf8421; }
+.records-view .category-block [data-stage="released"] { --stage-color: #059669; }
+.report-category-toggle { display: inline-grid; place-items: center; min-width: 22px; min-height: 28px; }
+.records-view .category-title-label {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--record-title);
+  font-size: 15px;
+  font-weight: 650;
+}
+.records-view .category-title-label > span:first-child { display: none; }
+.records-view .report-category-count { margin-left: auto; }
+.records-view .report-lines { padding-left: 0; }
+.records-view .daily-report-row {
+  padding: 3px 6px;
+  gap: 7px;
+  border-radius: 5px;
+  margin-top: 0;
+}
+.records-view .daily-report-row + .daily-report-row { border-top: 1px solid var(--record-rule); }
+.records-view .daily-report-row:focus-within { background-color: var(--record-surface); }
+.records-view .daily-report-row-content textarea { display: block; }
+
+.doc-entry-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(var(--mobile-visible-height, 100dvh) - 24px);
+  overflow: auto;
+  border: 1px solid #cedbeb;
+  border-radius: 14px;
+  color: #172b45;
+  background: #fff;
+  box-shadow: 0 14px 50px rgb(10 27 52 / 18%);
+}
+.doc-entry-dialog::backdrop { background: rgb(15 23 42 / 34%); }
+html.dark .doc-entry-dialog { background: #17263c; color: #e5eefc; border-color: #425470; }
+.doc-entry-dialog p { font-size: 14px; color: inherit; }
+.doc-entry-dialog input { min-height: 40px; font-size: 16px; }
+.doc-entry-dialog button { min-height: 38px; min-width: 58px; font-size: 13px; }
+
+/* 实际可用宽度也受两条可拖动分栏影响。 */
+@container report (max-width: 840px) {
+  .records-view .doc-schedule-toolbar > div:first-child { display: none; }
+  .records-view .doc-toolbar-actions { width: 100%; }
+  .records-view .sync-indicator { margin-right: auto; }
+  .records-view .daily-report-header { flex-wrap: wrap; }
+  .records-view .daily-report-actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-start; }
+  .records-view .parent-category-block { flex-direction: column; gap: 8px; }
+  .records-view .parent-category-card {
+    position: static;
+    width: 100%;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding-block: 6px;
+  }
+  .records-view .report-parent-title { width: auto; flex: 1 1 130px; }
+  .records-view .report-parent-summary { min-width: 110px; margin: 0; }
+  .records-view .report-parent-actions { border: none; margin: 0; padding: 0; }
+  .records-view .report-categories { width: 100%; flex: auto; }
+  .records-view .category-splitter { display: none; }
+}
+@container report (max-width: 660px) {
+  .records-view .doc-schedule-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .records-view .doc-toolbar-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 5px;
+  }
+  .records-view .sync-indicator { width: 100%; }
+  .records-view .doc-toolbar-actions > button { padding-inline: 6px; }
+  .records-view .doc-weekly-history { grid-column: span 2; min-width: 0; }
+  .records-view .doc-weekly-history select { width: 100%; min-width: 0; max-width: none; }
+  .records-view .doc-add-date { width: 100%; }
+  .records-view .doc-add-date > button { width: 100%; justify-content: center; }
+}
+@container report (max-width: 365px) {
+  .records-view .doc-toolbar-actions > button:nth-child(3) span:last-child,
+  .records-view .doc-weekly-history > span { display: none; }
+  .records-view .doc-weekly-history { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .records-view .daily-report-title h3 { font-size: 14px; }
+  .records-view .category-header-title { column-gap: 3px; }
+}
+
 /* 滚动条 */
 .scrollbar-thin::-webkit-scrollbar {
   width: 5px;
@@ -6219,15 +6403,6 @@ html.dark .doc-schedule-theme .input-time-compact:focus {
     margin-left: auto;
   }
 
-  .add-date-popover {
-    position: fixed;
-    top: auto;
-    right: max(18px, env(safe-area-inset-right));
-    bottom: calc(18px + env(safe-area-inset-bottom));
-    z-index: 50;
-    width: min(320px, calc(100vw - 36px));
-    margin-top: 0;
-  }
 
   .doc-schedule-workspace button {
     min-width: 44px;
@@ -6617,19 +6792,92 @@ html.dark .doc-schedule-theme .input-time-compact:focus {
   .doc-schedule-workspace.is-monthly-view, .doc-schedule-workspace.is-work-report-view { overflow: hidden; }
   .doc-schedule-workspace input:not([type=checkbox]):not([type=radio]), .doc-schedule-workspace select, .daily-report-row-command-bar input { font-size: 16px; }
   .daily-report-row textarea { max-height: max(72px, calc(var(--mobile-visible-height, 100dvh) - 160px)); overflow-y: auto !important; }
-  .add-date-popover, .doc-category-popover, .doc-recovery-launchers {
+  .doc-recovery-launchers {
     top: calc(var(--mobile-visible-top, 0px) + var(--mobile-visible-height, 100dvh) - 12px);
     bottom: auto; transform: translateY(-100%);
     max-height: calc(var(--mobile-visible-height, 100dvh) - 24px); overflow-y: auto;
     animation: none;
   }
-  .doc-category-popover { position: fixed; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); width: auto; z-index: 100; margin: 0; }
   :global(.is-short-visible-workbench .doc-schedule-workspace) { gap: 4px; }
   :global(.is-short-visible-workbench .doc-schedule-header) { padding: 2px; }
   :global(.is-short-visible-workbench .doc-view-tabs) { padding: 0; }
   :global(.is-short-visible-workbench .doc-import-dialog) { display: block; overflow-y: auto; }
   :global(.is-short-visible-workbench .doc-import-header),
   :global(.is-short-visible-workbench .doc-import-footer) { padding-block: 8px; }
+}
+
+@media (min-width: 821px) and (max-width: 1023px) {
+  .doc-schedule-workspace:has(.records-view) { overflow-y: auto; }
+  .doc-schedule-workspace:has(.records-view) .doc-view-tabs {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow-x: auto;
+  }
+  .doc-view-tabs button { flex-shrink: 0; padding-inline: 8px; }
+  .records-view { flex: none; gap: 10px; }
+  .records-view .doc-schedule-main-flow { height: auto; overflow: visible; width: 100%; }
+  .doc-records-sidebar { display: grid; align-items: start; gap: 8px; grid-template-columns: 210px minmax(0, 1fr); padding: 0; }
+  .doc-date-nav-card { height: auto; min-width: 0; }
+  .doc-date-nav-list { max-height: 165px; }
+  .doc-date-nav-card :deep(.doc-mini-calendar) { margin-top: 4px; padding-top: 0; }
+  .doc-date-nav-card :deep(.mini-calendar-mobile-toggle) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 40px;
+    font-size: 13px;
+  }
+  .doc-date-nav-card :deep(.doc-mini-calendar:not(.is-mobile-open) .mini-calendar-body) { display: none; }
+  .doc-date-nav-card :deep(.is-mobile-open .mini-calendar-mobile-toggle svg) { transform: rotate(180deg); }
+}
+@media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
+  .records-view { gap: 8px; }
+  .records-view .doc-toolbar-actions > * { min-height: 44px; }
+  .records-view .doc-schedule-toolbar { margin-bottom: 8px; }
+  .records-view .date-paper { padding: 6px 9px !important; border-radius: 10px !important; }
+  .records-view .daily-report-header {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    padding-bottom: 4px;
+    margin-bottom: 6px;
+  }
+  .records-view .daily-report-title { grid-column: 1 / -1; }
+  .records-view .report-count { margin-left: auto; }
+  .records-view .weekly-report-badge, .records-view .report-count-unit { display: none; }
+  .records-view .daily-report-header:has([aria-expanded="false"].daily-report-title) { padding-bottom: 0; margin: 0; }
+  .records-view .daily-report-actions { display: contents; }
+  .records-view .daily-report-header button { padding-inline: 4px; justify-content: flex-start; min-height: 44px; }
+  .records-view .daily-report-header > .relative { width: auto; }
+  .records-view .parent-category-card { padding: 3px 5px 3px 9px; gap: 3px; }
+  .records-view .report-parent-actions { width: 100%; }
+  .records-view .report-parent-actions > div { gap: 0; }
+  .records-view .report-parent-actions > div > span { display: none; }
+  .records-view .report-parent-actions > div:first-child { flex: 1; justify-content: space-around; }
+  .records-view .report-parent-actions button { padding-inline: 3px; }
+  .records-view .report-parent-title button { margin: 0; }
+  .records-view .report-parent-title > div { align-items: center; }
+  .records-view .category-block .category-header { min-height: 44px; padding: 2px 4px 2px 0; }
+  .records-view .daily-report-row {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0;
+    padding: 2px 0 !important;
+  }
+  .records-view .daily-report-row-content { min-width: 0; grid-area: 1 / 2; padding: 9px 0; }
+  .records-view .daily-report-todo-toggle-wrap { grid-area: 1 / 1; }
+  .records-view .daily-report-type-toggle { grid-area: 1 / 1; padding: 0; }
+  .records-view .daily-report-type-toggle button { display: grid; place-items: center; }
+  .records-view .daily-report-row-tools { grid-area: 1 / 3; margin: 0; }
+  .records-view .daily-report-row:has(.daily-report-todo-toggle-wrap) .daily-report-type-toggle { grid-area: 2 / 1; }
+  .records-view .daily-report-row:has(.daily-report-todo-toggle-wrap) .daily-report-row-tools { grid-area: 2 / 2 / 3 / -1; }
+  .doc-entry-dialog { top: var(--mobile-visible-top, 0px); bottom: auto; margin-top: calc(var(--mobile-visible-height, 100dvh) / 2); transform: translateY(-50%); }
+  .doc-entry-dialog button { min-height: 44px; }
+}
+
+@media (max-width: 359.98px) {
+  .records-view .parent-category-card { padding-inline: 6px 2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -2,6 +2,7 @@
 import { computed, ref, watch, nextTick } from "vue";
 import { ArrowRight, CalendarDays, ListChecks, ChevronRight } from "@lucide/vue";
 import CalendarAlmanac from "./CalendarAlmanac.vue";
+import CalendarMonthStats from "./CalendarMonthStats.vue";
 import AgendaRows from "../agenda/AgendaRows.vue";
 import { monthStats } from "../../utils/agendaItems.js";
 import { dateName, weekdays, dayOffset } from "../../utils/calendarDates.js";
@@ -53,9 +54,7 @@ function focus(date) {
         <img class="landscape" :src="landscape" alt="" />
         <template v-if="almanac">
           <strong>本月班休{{ almanac.estimated ? "（预计）" : "" }}</strong>
-          <span>工作 <b>{{ almanac.month.work }}</b> 天</span>
-          <span>休息 <b>{{ almanac.month.rest }}</b> 天</span>
-          <span>补班 <b>{{ almanac.month.shifts.length }}</b> 天</span>
+          <CalendarMonthStats :month="almanac.month" />
         </template>
         <template v-else>
         <strong>本月安排</strong>
@@ -148,8 +147,7 @@ function focus(date) {
           <template v-if="day.lunar">{{ day.lunar }}<span>·</span></template>
           <b v-if="day.flag" :class="day.flag" class="flag">{{ day.mark }}</b
           ><span class="truncate">{{ day.policy }}</span>
-          <span v-if="status === 'ready'" class="compactnum">{{ day.arrangements.length }} 项</span
-          ><ChevronRight v-else :size="14" />
+          <ChevronRight :size="14" />
         </button>
       </template>
       <template v-else>

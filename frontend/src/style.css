@@ -1,3 +1,5 @@
+@import "./styles/toolboxControls.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -371,6 +373,20 @@ textarea {
   isolation: isolate;
 }
 
+/* 仅主页在窄桌面给时钟和月历多留空间，移动抽屉仍沿用原宽度。 */
+@media (min-width: 821px) and (max-width: 949px) {
+  .app-shell.is-home-shell:not(.is-home-standby) {
+    grid-template-columns: clamp(192px, 40vw - 148px, 232px) minmax(0, 1fr);
+  }
+  .app-shell.is-home-shell .workspace.is-home-workspace { padding-inline: 12px; }
+  .app-shell.is-home-shell .sidebar { padding-inline: 10px; }
+  .app-shell.is-home-shell .sidebar-brand { gap: 8px; padding-inline: 2px; }
+  .app-shell.is-home-shell .sidebar-user-card { padding-inline: 6px; gap: 4px; }
+  .app-shell.is-home-shell .sidebar-user-info-wrapper { gap: 5px; }
+  .app-shell.is-home-shell .user-avatar { width: 32px; height: 32px; }
+  .app-shell.is-home-shell .sidebar-user-actions { gap: 2px; }
+}
+
 /* 主页与工作日报的桌面侧栏共用流体背景的半透明样式。 */
 @media (min-width: 961px), (min-width: 821px) and (pointer: fine) {
   .app-shell:is(.is-home-shell, .has-doc-schedule-fluid-background) .sidebar {
@@ -566,7 +582,7 @@ html.dark .app-shell.is-home-shell .clock-card {
 
   .app-shell.is-home-shell .clock-card .work-dashboard-card,
   .app-shell.is-home-shell .clock-card .home-tenure-card,
-  .app-shell.is-home-shell .clock-card .quick-action-chip,
+  .app-shell.is-home-shell .clock-card .quick-actions-dock,
   .app-shell.is-home-shell .clock-card .home-weather-card,
   .app-shell.is-home-shell .clock-card .inspiration-card,
   .app-shell.is-home-shell .clock-card .calendar-panel {
@@ -672,7 +688,7 @@ html.dark .app-shell.is-home-shell .clock-card {
 
   html.dark .app-shell.is-home-shell .clock-card .work-dashboard-card,
   html.dark .app-shell.is-home-shell .clock-card .home-tenure-card,
-  html.dark .app-shell.is-home-shell .clock-card .quick-action-chip,
+  html.dark .app-shell.is-home-shell .clock-card .quick-actions-dock,
   html.dark .app-shell.is-home-shell .clock-card .home-weather-card,
   html.dark .app-shell.is-home-shell .clock-card .inspiration-card,
   html.dark .app-shell.is-home-shell .clock-card .calendar-panel {
@@ -796,7 +812,7 @@ html.dark .app-shell.is-home-shell.is-fluid-bg-disabled.is-home-standby {
 @media (min-width: 821px) {
   .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .work-dashboard-card,
   .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .home-tenure-card,
-  .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .quick-action-chip,
+  .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .quick-actions-dock,
   .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .home-weather-card,
   .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .inspiration-card,
   .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .calendar-panel {
@@ -806,7 +822,7 @@ html.dark .app-shell.is-home-shell.is-fluid-bg-disabled.is-home-standby {
 
   html.dark .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .work-dashboard-card,
   html.dark .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .home-tenure-card,
-  html.dark .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .quick-action-chip,
+  html.dark .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .quick-actions-dock,
   html.dark .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .home-weather-card,
   html.dark .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .inspiration-card,
   html.dark .app-shell.is-home-shell.is-fluid-bg-disabled .clock-card .calendar-panel {
@@ -1075,13 +1091,6 @@ html.dark .app-shell.is-home-shell.is-fluid-bg-disabled.is-home-standby {
 .sidebar-link:focus-visible {
   outline: 2px solid rgba(15, 118, 110, 0.55);
   outline-offset: -2px;
-}
-
-.format-tab:focus-visible,
-.formatter-button:focus-visible,
-.copy-button:focus-visible {
-  outline: 2px solid rgba(15, 118, 110, 0.55);
-  outline-offset: 2px;
 }
 
 .logout-link {
@@ -1386,12 +1395,12 @@ html.dark .app-shell.is-home-shell.is-fluid-bg-disabled.is-home-standby {
 
 .pixel-pet-yard {
   position: absolute;
-  inset: 0;
+  inset: auto 0 0;
   width: 100%;
-  height: 100%;
+  height: var(--home-pet-height);
   max-width: none;
   margin-top: 0;
-  overflow: visible;
+  overflow: hidden;
   pointer-events: none;
   z-index: 5;
   border: none;
@@ -2523,137 +2532,63 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
 }
 
 .formatter-page {
+  --formatter-line: rgba(148, 163, 184, 0.26);
   display: flex;
   min-height: 0;
   height: 100%;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   overflow: hidden;
 }
 
 .formatter-toolbar {
   display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
+  gap: 4px 12px;
+  border: 1px solid var(--formatter-line);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.06);
-  padding: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  padding: 6px 8px;
 }
 
 .format-tabs {
   display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.format-tabs::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  gap: 2px;
 }
 
 .format-tab {
-  min-height: 38px;
-  flex: 0 0 auto;
-  border-radius: 7px;
-  padding: 0 14px;
-  color: #64748b;
-  font-size: 13px;
-  font-weight: 800;
-  transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
-}
-
-.format-tab:hover {
-  color: #0f766e;
-  background: #f1f5f9;
-}
-
-.format-tab.active {
-  color: #ffffff;
-  background: #0f766e;
-  box-shadow: 0 7px 16px rgba(15, 118, 110, 0.2);
+  padding: 0 11px;
 }
 
 .formatter-actions {
   display: flex;
-  flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
-}
-
-.formatter-button,
-.copy-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 800;
-  transition: background 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .formatter-button {
-  min-height: 38px;
-  border: 1px solid transparent;
-  padding: 0 13px;
-}
-
-.formatter-button.secondary {
-  border-color: rgba(148, 163, 184, 0.3);
-  color: #475569;
-  background: #ffffff;
-}
-
-.formatter-button.secondary:hover {
-  border-color: rgba(15, 118, 110, 0.3);
-  color: #0f766e;
-  background: #ecfdf5;
+  padding: 0 10px;
 }
 
 .formatter-button.primary {
-  color: #ffffff;
-  background: #0f766e;
-  box-shadow: 0 8px 18px rgba(15, 118, 110, 0.2);
-}
-
-.formatter-button.primary:hover:not(:disabled) {
-  background: #0b665f;
-}
-
-.formatter-button:disabled,
-.copy-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.formatter-message {
-  flex: 0 0 auto;
-  border: 1px solid rgba(225, 29, 72, 0.16);
-  border-radius: 8px;
-  color: #9f1239;
-  background: #fff1f2;
-  padding: 10px 13px;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.45;
+  min-width: 112px;
 }
 
 .formatter-workbench {
   display: grid;
   min-height: 0;
   flex: 1;
-  grid-template-columns: minmax(0, 1fr) 42px minmax(0, 1fr);
-  align-items: stretch;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.24);
+  border: 1px solid var(--formatter-line);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
 }
 
 .editor-panel {
@@ -2665,91 +2600,64 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
 }
 
 .output-panel {
-  background: #fbfefd;
+  border-left: 1px solid var(--formatter-line);
+  background: #f5fbfa;
 }
 
 .editor-header {
   display: flex;
-  min-height: 66px;
+  min-height: 46px;
   flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
-  padding: 11px 14px;
+  gap: 8px;
+  border-bottom: 1px solid var(--formatter-line);
+  padding: 0 14px;
 }
 
 .editor-title {
   display: flex;
-  min-width: 0;
   align-items: center;
-  gap: 10px;
-}
-
-.editor-title h2 {
+  gap: 8px;
   margin: 0;
-  color: #111827;
+  color: #334155;
   font-size: 14px;
-  font-weight: 850;
+  font-weight: 700;
   line-height: 1.3;
 }
 
-.editor-title p {
-  margin: 2px 0 0;
-  overflow: hidden;
+.editor-title svg {
   color: #64748b;
-  font-size: 11px;
-  font-weight: 650;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.editor-icon {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 8px;
-}
-
-.editor-icon.source {
-  color: #0f766e;
-  background: #ecfdf5;
-}
-
-.editor-icon.result {
-  color: #be123c;
-  background: #fff1f2;
+.output-panel .editor-title svg,
+.editor-footer .result-ready {
+  color: var(--tool-accent);
 }
 
 .file-extension {
-  flex: 0 0 auto;
-  border: 1px solid rgba(148, 163, 184, 0.26);
-  border-radius: 6px;
+  border: 1px solid var(--formatter-line);
+  border-radius: 4px;
   color: #64748b;
   background: #f8fafc;
-  padding: 4px 7px;
+  padding: 2px 5px;
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .copy-button {
-  min-height: 34px;
-  flex: 0 0 auto;
-  border: 1px solid rgba(15, 118, 110, 0.24);
-  color: #0f766e;
-  background: #ecfdf5;
-  padding: 0 10px;
+  min-width: 94px;
+  border: 1px solid var(--formatter-line);
+  padding: 0 8px;
 }
 
-.copy-button:hover:not(:disabled),
-.copy-button.copied {
-  border-color: #0f766e;
-  color: #ffffff;
-  background: #0f766e;
+.copy-button.is-copied {
+  border-color: var(--tool-accent);
+}
+
+.formatter-page .code-editor:focus {
+  box-shadow: inset 0 0 0 2px rgba(13, 148, 136, 0.5);
 }
 
 .code-editor {
@@ -2790,212 +2698,100 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
 
 .editor-footer {
   display: flex;
-  min-height: 36px;
+  min-height: 30px;
   flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid rgba(148, 163, 184, 0.18);
+  gap: 8px;
+  border-top: 1px solid var(--formatter-line);
   color: #64748b;
   background: #ffffff;
   padding: 0 14px;
-  font-size: 10px;
-  font-weight: 750;
-}
-
-.format-direction {
-  display: grid;
-  position: relative;
-  z-index: 1;
-  place-items: center;
-  border-right: 1px solid rgba(148, 163, 184, 0.2);
-  border-left: 1px solid rgba(148, 163, 184, 0.2);
-  color: #0f766e;
-  background: #f1f8f7;
-}
-
-.format-direction svg {
-  border-radius: 50%;
-  box-sizing: content-box;
-  background: #ffffff;
-  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
-  padding: 8px;
+  font-size: 11px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
 }
 
 .converter-page {
+  --converter-surface: rgba(255, 255, 255, 0.96);
+  --converter-line: rgba(148, 163, 184, 0.28);
+  --converter-text: #1e293b;
+  --converter-muted: #526379;
+  --converter-value: #0f4f4a;
+  container: converter / inline-size;
   display: flex;
   min-height: 0;
   height: 100%;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   overflow: hidden;
+  color: var(--converter-text);
+}
+
+.converter-tool-tabs,
+.converter-form-card,
+.converter-results {
+  border: 1px solid var(--converter-line);
+  border-radius: 8px;
+  background: var(--converter-surface);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
 }
 
 .converter-tool-tabs {
   display: grid;
-  flex: 0 0 auto;
+  flex: none;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.06);
-  padding: 8px;
-}
-
-.converter-tool-tab {
-  display: flex;
-  min-width: 0;
-  min-height: 54px;
-  align-items: center;
-  gap: 10px;
-  border-radius: 7px;
-  color: #64748b;
-  padding: 8px 10px;
-  text-align: left;
-  transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
-}
-
-.converter-tool-tab > svg {
-  flex: 0 0 auto;
-}
-
-.converter-tool-tab span {
-  display: grid;
-  min-width: 0;
-  gap: 1px;
-}
-
-.converter-tool-tab strong {
-  color: inherit;
-  font-size: 13px;
-  font-weight: 850;
-}
-
-.converter-tool-tab small {
-  overflow: hidden;
-  color: #94a3b8;
-  font-size: 10px;
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.converter-tool-tab:hover {
-  color: #0f766e;
-  background: #f1f5f9;
-}
-
-.converter-tool-tab.active {
-  color: #ffffff;
-  background: #0f766e;
-  box-shadow: 0 8px 18px rgba(15, 118, 110, 0.2);
-}
-
-.converter-tool-tab.active small {
-  color: rgba(255, 255, 255, 0.72);
-}
-
-.converter-tool-tab:focus-visible,
-.converter-swap-button:focus-visible,
-.converter-text-button:focus-visible,
-.converter-refresh-button:focus-visible,
-.converter-result-list button:focus-visible,
-.uppercase-results button:focus-visible,
-.base-results button:focus-visible {
-  outline: 2px solid rgba(15, 118, 110, 0.55);
-  outline-offset: 2px;
+  gap: 2px;
+  padding: 6px;
 }
 
 .converter-panel {
   min-height: 0;
-  flex: 1;
   overflow: auto;
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.08);
-}
-
-.converter-panel-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
-  padding: 16px 20px;
-}
-
-.converter-panel-icon {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 8px;
-  color: #0f766e;
-  background: #ecfdf5;
-}
-
-.converter-panel-header h2,
-.converter-section-heading h3 {
-  margin: 0;
-  color: #111827;
-  font-weight: 850;
-}
-
-.converter-panel-header h2 {
-  font-size: 16px;
-}
-
-.converter-panel-header p {
-  margin: 3px 0 0;
-  color: #64748b;
-  font-size: 11px;
-  font-weight: 650;
 }
 
 .converter-content {
-  padding: clamp(20px, 3vw, 36px);
-}
-
-.converter-two-column,
-.time-converter-grid,
-.base-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: clamp(18px, 3vw, 34px);
-  align-items: stretch;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .converter-form-card {
+  container: converter-form / inline-size;
   display: flex;
   min-width: 0;
   flex-direction: column;
-  justify-content: center;
-  gap: 18px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 8px;
-  background: #fbfcfe;
-  padding: clamp(18px, 2.5vw, 28px);
+  gap: 14px;
+  padding: clamp(16px, 2vw, 24px);
+}
+
+.converter-form-card h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.5;
 }
 
 .converter-field {
   display: grid;
   min-width: 0;
-  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
 }
 
-.converter-field > span {
-  color: #475569;
+.converter-field > span,
+.converter-result-label,
+.converter-result-list span,
+.date-result-stack span {
+  color: var(--converter-muted);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .converter-field > small {
-  color: #94a3b8;
-  font-size: 10px;
-  font-weight: 650;
-  line-height: 1.45;
+  color: var(--converter-muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .converter-input,
@@ -3044,30 +2840,31 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
   opacity: 0.6;
 }
 
-.converter-pair-row {
+.converter-pair-row,
+.timestamp-input-row {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr) 38px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
   align-items: end;
   gap: 10px;
 }
 
+.timestamp-input-row {
+  grid-template-columns: minmax(0, 1fr) 122px;
+}
+
 .converter-swap-button {
   display: grid;
-  width: 38px;
+  width: 44px;
   height: 44px;
   place-items: center;
-  border: 1px solid rgba(15, 118, 110, 0.22);
+  border: 1px solid var(--converter-line);
   border-radius: 7px;
-  color: #0f766e;
-  background: #ecfdf5;
-  transition: color 160ms ease, background 160ms ease, transform 160ms ease;
+  color: var(--tool-accent);
 }
 
 .converter-swap-button:hover {
-  color: #ffffff;
-  background: #0f766e;
-  transform: translateY(-1px);
+  background: var(--tool-tint);
 }
 
 .converter-result-hero {
@@ -3113,38 +2910,20 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
 
 .converter-section-heading {
   display: flex;
-  min-height: 30px;
+  min-height: 32px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-}
-
-.converter-section-heading h3 {
-  font-size: 14px;
+  gap: 6px;
 }
 
 .converter-text-button,
 .converter-refresh-button {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
-  color: #0f766e;
-  font-size: 11px;
-  font-weight: 800;
+  flex: none;
 }
 
 .converter-refresh-button {
-  min-height: 32px;
-  border: 1px solid rgba(15, 118, 110, 0.22);
-  border-radius: 7px;
-  background: #ecfdf5;
-  padding: 0 10px;
-}
-
-.converter-refresh-button:disabled {
-  cursor: wait;
-  opacity: 0.6;
+  min-width: 94px;
+  border: 1px solid var(--converter-line);
 }
 
 .spinning {
@@ -3159,81 +2938,59 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
 
 .converter-result-list,
 .date-result-stack,
-.uppercase-results,
-.base-results {
+.converter-results {
   display: grid;
-  gap: 10px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.converter-result-list {
+  gap: 6px;
 }
 
 .converter-result-list button,
-.uppercase-results button,
-.base-results button {
+.date-result-stack > div {
   display: grid;
-  min-width: 0;
+  min-height: 44px;
+  grid-template-columns: 84px minmax(0, 1fr);
   align-items: center;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 7px;
-  color: #64748b;
-  background: #ffffff;
-  padding: 12px 14px;
-  text-align: left;
-  transition: border-color 160ms ease, background 160ms ease;
+  gap: 4px 8px;
+  padding: 8px 0;
 }
 
 .converter-result-list button {
-  grid-template-columns: 110px minmax(0, 1fr) 18px;
-  gap: 10px;
+  grid-template-columns: 84px minmax(0, 1fr) 16px;
+  border: 1px solid var(--converter-line);
+  border-radius: 6px;
+  color: var(--tool-accent);
+  padding-inline: 10px;
+  text-align: left;
 }
 
-.converter-result-list button:hover,
-.uppercase-results button:hover,
-.base-results button:hover {
-  border-color: rgba(15, 118, 110, 0.32);
-  background: #f0fdfa;
-}
-
-.converter-result-list span,
-.date-result-stack span,
-.uppercase-results span,
-.base-results span {
-  color: #64748b;
-  font-size: 11px;
-  font-weight: 800;
+.date-result-stack > div + div {
+  border-top: 1px solid var(--converter-line);
 }
 
 .converter-result-list strong,
 .date-result-stack strong,
-.uppercase-results strong,
-.base-results strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: #0f4f4a;
+.converter-mono-input,
+.base-layout .converter-results strong {
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", "Microsoft YaHei", monospace;
+}
+
+.converter-result-list strong,
+.date-result-stack strong {
+  overflow-wrap: anywhere;
+  color: var(--converter-value);
   font-size: 13px;
-  font-weight: 800;
-}
-
-.timestamp-input-row {
-  grid-template-columns: minmax(0, 1fr) minmax(120px, 0.42fr);
-}
-
-.date-result-stack > div {
-  display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
-  gap: 12px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-  padding: 4px 0 11px;
-}
-
-.date-result-stack > div:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
+  font-weight: 650;
 }
 
 .exchange-result-hero footer {
   display: flex;
   max-width: 100%;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
   gap: 6px 12px;
   margin-top: 22px;
@@ -3252,145 +3009,148 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
   color: #9a3412;
 }
 
-.converter-inline-error {
-  margin: 0;
-  color: #be123c;
-  font-size: 11px;
-  font-weight: 750;
+.converter-results {
+  grid-auto-rows: minmax(80px, auto);
+  overflow: hidden;
 }
 
-.uppercase-layout {
+.converter-results button {
   display: grid;
-  gap: 18px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  padding: 12px 18px;
 }
 
-.uppercase-input-field {
-  max-width: 560px;
+.converter-results button + button {
+  border-top: 1px solid var(--converter-line);
 }
 
-.uppercase-results {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.converter-results button:hover:enabled,
+.converter-result-list button:hover:enabled {
+  background: var(--tool-tint);
 }
 
-.lettercase-results {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.lettercase-input-field {
-  max-width: 720px;
-}
-
-.codec-input-field {
-  max-width: 780px;
-}
-
-.codec-form-card {
-  max-width: 820px;
-}
-
-.codec-textarea {
-  min-height: 138px;
-}
-
-.codec-results {
-  grid-template-columns: minmax(0, 820px);
-}
-
-.codec-results button {
-  min-height: 172px;
-}
-
-.codec-results button.has-error {
-  border-color: rgba(190, 18, 60, 0.22);
-  background: #fff7f9;
-}
-
-.codec-results strong {
-  max-height: 132px;
-  overflow: auto;
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", "Microsoft YaHei", monospace;
-  font-size: 14px;
-  line-height: 1.55;
-}
-
-.codec-results em {
-  padding-right: 20px;
-  color: #be123c;
+.converter-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: end;
+  gap: 5px;
+  min-width: 60px;
+  color: var(--tool-accent);
   font-size: 12px;
-  font-style: normal;
-  font-weight: 750;
-  line-height: 1.55;
+  font-weight: 650;
 }
 
-.uppercase-results button,
-.base-results button {
-  position: relative;
-  align-content: start;
-  gap: 10px;
-  min-height: 150px;
-  padding: 18px;
+.converter-results button:disabled .converter-copy {
+  visibility: hidden;
 }
 
-.uppercase-results button > svg,
-.base-results button > svg {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  color: #0f766e;
-}
-
-.uppercase-results strong,
-.base-results strong {
-  padding-right: 20px;
-  font-family: inherit;
+.converter-results strong {
+  min-width: 0;
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--converter-value);
   font-size: 18px;
   line-height: 1.65;
 }
 
-.converter-mono-input,
-.base-results strong {
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-}
-
-.base-results {
-  grid-template-columns: 1fr;
-}
-
-.base-results button {
-  min-height: 92px;
-}
-
-.base-results strong {
+.base-layout .converter-results strong {
   max-height: 100px;
   overflow: auto;
   font-size: 15px;
   line-height: 1.45;
 }
 
-@media (max-width: 1040px) {
-  .formatter-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 10px;
-  }
+.lettercase-layout .converter-textarea {
+  min-height: 160px;
+}
 
-  .formatter-actions {
-    justify-content: flex-end;
-  }
+.lettercase-layout .converter-results strong {
+  max-height: 12em;
+  overflow: auto;
+}
 
-  .converter-tool-tab {
-    justify-content: center;
-    text-align: center;
-  }
+.codec-textarea {
+  min-height: 138px;
+}
 
-  .converter-tool-tab small {
+.codec-layout .converter-results button {
+  min-height: 168px;
+  align-content: start;
+  padding-top: 18px;
+}
+
+.codec-layout .converter-results strong {
+  max-height: 280px;
+  overflow: auto;
+}
+
+/* 导航和分栏按侧栏之外的实际可用宽度切换。 */
+@container converter (max-width: 700px) {
+  .converter-tool-tab svg {
     display: none;
   }
 
-  .converter-two-column,
-  .time-converter-grid,
-  .base-layout {
-    gap: 18px;
+  .converter-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+@container converter (max-width: 520px) {
+  .converter-tool-tabs {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    padding: 4px;
+  }
+
+  .converter-tool-tab {
+    --tool-font: 12px;
+    grid-column: span 3;
+  }
+
+  .converter-tool-tab:nth-child(n + 5) {
+    grid-column: span 4;
+  }
+
+  .converter-form-card {
+    gap: 12px;
+    padding: 14px;
+  }
+
+  .converter-results button {
+    padding-inline: 14px;
+  }
+}
+
+@container converter-form (max-width: 390px) {
+  .converter-pair-row {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    align-items: center;
+  }
+
+  .converter-pair-row .converter-field {
+    grid-template-columns: 32px minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .converter-swap-button {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+
+  .converter-swap-button svg {
+    transform: rotate(90deg);
+  }
+}
+
+@container converter-form (max-width: 300px) {
+  .timestamp-input-row,
+  .date-result-stack > div {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -3606,11 +3366,15 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
   .sidebar.is-mobile-open {
     visibility: visible;
     transform: translateX(0);
+    /* 立即允许聚焦关闭按钮，只有位移需要进场动画。 */
+    transition-property: transform;
   }
 
   .sidebar-brand {
     flex: 0 0 auto;
     padding: 0 2px 12px;
+    /* 不能让减少动态效果的全局时长推迟关闭按钮继承 visibility。 */
+    transition-property: none;
   }
 
   .mobile-sidebar-close {
@@ -3833,6 +3597,12 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
     overflow: visible;
   }
 
+  /* 手机导航已显示页名，这两个工具的桌面标题栏没有其他操作。 */
+  .workspace > .topbar:has(+ .formatter-page),
+  .workspace > .topbar:has(+ .converter-page) {
+    display: none;
+  }
+
   .formatter-page {
     height: auto;
     min-height: 0;
@@ -3845,51 +3615,30 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
     overflow: visible;
   }
 
-  .converter-tool-tabs {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
   .converter-panel {
     overflow: visible;
-  }
-
-  .converter-two-column,
-  .time-converter-grid,
-  .base-layout {
-    grid-template-columns: 1fr;
   }
 
   .converter-result-hero {
     min-height: 220px;
   }
 
-  .uppercase-results {
-    grid-template-columns: 1fr;
-  }
-
-  .uppercase-results button {
-    min-height: 112px;
-  }
-
   .formatter-workbench {
-    grid-template-columns: 1fr;
-    overflow: visible;
+    grid-template-columns: minmax(0, 1fr);
+    flex: none;
   }
 
   .editor-panel {
     min-height: 390px;
   }
 
-  .format-direction {
-    min-height: 42px;
-    border-top: 1px solid rgba(148, 163, 184, 0.2);
-    border-right: 0;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  .output-panel {
+    border-top: 1px solid var(--formatter-line);
     border-left: 0;
   }
 
-  .format-direction svg {
-    transform: rotate(90deg);
+  .editor-header {
+    min-height: 52px;
   }
 
   .clock-card {
@@ -3978,110 +3727,51 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
     padding-inline: 8px;
   }
 
+  .formatter-toolbar {
+    padding: 4px;
+  }
+
+  .format-tabs,
   .formatter-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
   }
 
   .format-tabs {
-    justify-content: space-between;
-    gap: 2px;
-    overflow: hidden;
+    gap: 0;
   }
 
-  .converter-tool-tabs {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 2px;
-    overflow: hidden;
-    padding: 6px;
+  .format-tab {
+    flex: 1 0 auto;
+    padding: 0;
+    --tool-font: 12px;
   }
 
-  .converter-tool-tab {
-    min-height: 50px;
-    flex-direction: column;
-    gap: 4px;
-    padding: 7px 5px;
-  }
-
-  .converter-tool-tab strong {
-    font-size: 10px;
-    white-space: nowrap;
-  }
-
-  .converter-content {
-    padding: 16px;
-  }
-
-  .converter-panel-header {
-    padding: 14px 16px;
-  }
-
-  .converter-form-card {
-    gap: 15px;
-    padding: 16px;
-  }
-
-  .converter-pair-row {
-    grid-template-columns: 1fr;
-  }
-
-  .converter-swap-button {
-    width: 100%;
-    height: 36px;
-  }
-
-  .converter-swap-button svg {
-    transform: rotate(90deg);
-  }
-
-  .timestamp-input-row {
-    grid-template-columns: 1fr;
-  }
-
-  .converter-result-list button,
-  .date-result-stack > div {
-    grid-template-columns: 1fr 18px;
-  }
-
-  .converter-result-list button > svg {
-    grid-row: 1;
-    grid-column: 2;
-  }
-
-  .converter-result-list strong,
-  .date-result-stack strong {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-
-  .date-result-stack > div {
+  .formatter-actions {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: 1.15fr 0.85fr 1.35fr;
+    border-top: 1px solid var(--formatter-line);
+    padding-top: 4px;
+  }
+
+  .formatter-button {
+    --tool-gap: 4px;
+    padding: 0 4px;
+    --tool-font: 12px;
+  }
+
+  .formatter-button.primary {
+    min-width: 0;
   }
 
   .converter-result-hero > strong {
     font-size: 28px;
   }
 
-  .format-tab {
-    padding: 0 8px;
-    font-size: 11.5px;
-  }
-
-  .formatter-button.primary {
-    grid-column: 1 / -1;
-  }
-
   .editor-panel {
-    min-height: 340px;
+    min-height: 332px;
   }
 
-  .editor-header {
-    min-height: 62px;
-  }
-
-  .editor-title p,
-  .editor-footer span:last-child {
+  .format-shortcut {
     display: none;
   }
 
@@ -4193,12 +3883,13 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
 .app-shell.is-home-standby .clock-card {
   height: 100vh;
   grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
+  grid-template-rows: minmax(0, 1fr);
   gap: clamp(34px, 4vw, 72px);
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  padding: clamp(36px, 5vw, 76px);
+  padding: clamp(36px, 5vw, 76px) clamp(24px, 4vw, 76px) var(--home-pet-height);
 }
 
 .app-shell.is-home-standby .time-panel {
@@ -4226,13 +3917,14 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
   text-shadow: 0 4px 20px rgba(255, 255, 255, 0.65);
 }
 
-.app-shell.is-home-standby .pixel-pet-yard {
-  width: 100% !important;
-  max-width: none !important;
-  height: 100% !important;
-  margin-top: 0 !important;
-  border: none !important;
-  background: transparent !important;
+@media (min-width: 1001px) {
+  .app-shell.is-home-standby .clock-card :is(.calendar-panel, .time-panel) {
+    min-height: 0;
+    max-height: 100%;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+    align-content: safe center;
+  }
 }
 
 .app-shell.is-home-standby .calendar-panel {
@@ -4285,6 +3977,19 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
   color: #0f766e;
 }
 
+@media (min-width: 1001px) and (max-width: 1279px) {
+  .app-shell.is-home-standby .clock-card {
+    grid-template-columns: minmax(0, 1fr) clamp(310px, 32vw, 380px);
+    gap: 20px;
+    padding-inline: 20px;
+  }
+  .app-shell.is-home-standby .time-panel {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 16px;
+  }
+  .app-shell.is-home-standby .calendar-panel { padding-inline: 14px; }
+}
+
 @media (max-width: 1000px) {
   .app-shell.is-home-standby,
   .app-shell.is-home-standby .workspace,
@@ -4298,9 +4003,17 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
     min-height: 100vh;
     height: auto;
     grid-template-columns: 1fr;
-    gap: 44px;
+    grid-template-rows: auto;
+    gap: 32px;
     overflow: visible;
     padding: 54px clamp(24px, 6vw, 56px);
+  }
+
+  .app-shell.is-home-standby .pixel-pet-yard {
+    position: relative;
+    inset: auto;
+    height: 136px;
+    margin: 0;
   }
 
   .app-shell.is-home-standby .calendar-panel {
@@ -4326,11 +4039,6 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
 
   .app-shell.is-home-standby .digital-time {
     font-size: clamp(52px, 15vw, 74px);
-  }
-
-  .app-shell.is-home-standby .pixel-pet-yard {
-    height: 100% !important;
-    margin-top: 0 !important;
   }
 
   .app-shell.is-home-standby .calendar-panel {
@@ -4976,66 +4684,53 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
 }
 
 /* ==================== 宠物对话气泡 ==================== */
-.pet-bubble {
+.pixel-pet-yard .pet-bubble {
   position: absolute;
-  bottom: 64px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 50;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
   width: max-content;
-  max-width: 170px;
-  padding: 6px 10px;
+  box-sizing: border-box;
+  padding: 5px 6px;
+  overflow-wrap: anywhere;
+  /* 位置由每一帧的宠物坐标决定，不能再对它做过渡。 */
+  transition-property: none;
   background: #ffffff;
   border: 2px solid #111827;
   border-radius: 6px;
   box-shadow: 0 4px 12px rgba(17, 24, 39, 0.15);
   font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 650;
   color: #111827;
   line-height: 1.4;
-  text-align: center;
+  text-align: left;
   pointer-events: none;
-  animation: bubble-pop-in 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-}
-
-.pet-bubble::after {
-  content: "";
-  position: absolute;
-  bottom: -6px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 0;
-  height: 0;
-  border-left: 6px solid transparent;
-  border-right: 6px solid transparent;
-  border-top: 6px solid #ffffff;
-  z-index: 51;
+  animation: bubble-pop-in 160ms ease-out;
 }
 
 .pet-bubble::before {
   content: "";
   position: absolute;
-  bottom: -8px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 0;
-  height: 0;
-  border-left: 8px solid transparent;
-  border-right: 8px solid transparent;
-  border-top: 8px solid #111827;
-  z-index: 49;
+  top: 50%;
+  left: -6px;
+  width: 10px;
+  height: 10px;
+  transform: translateY(-50%) rotate(45deg);
+  background: inherit;
+  border-left: inherit;
+  border-bottom: inherit;
+}
+
+.pet-bubble.is-left::before {
+  left: auto;
+  right: -6px;
+  transform: translateY(-50%) rotate(225deg);
 }
 
 @keyframes bubble-pop-in {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, 8px) scale(0.85);
-  }
-  100% {
-    opacity: 1;
-    transform: translate(-50%, 0) scale(1);
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* ==================== 左侧时钟与看板面板 ==================== */
@@ -5604,12 +5299,6 @@ html.dark .num-highlight {
   -webkit-background-clip: text;
 }
 
-html.dark :is(.tenure-title-input-mini, .tenure-date-input-mini) {
-  color: var(--ma-dark-text);
-  border-color: var(--ma-dark-border-strong);
-  background: var(--ma-dark-surface-raised);
-}
-
 html.dark :is(.desktop-app-inline-item, .desktop-app-inline-manage, .desktop-app-dock-trigger) {
   color: #cbd5e1;
   border-color: var(--ma-dark-border);
@@ -5686,38 +5375,15 @@ html.dark .desktop-app-launch-toast.is-error {
 }
 
 /* 格式化与转换工具 */
-html.dark :is(.formatter-toolbar, .formatter-workbench, .converter-tool-tabs, .converter-panel) {
+html.dark :is(.formatter-toolbar, .formatter-workbench) {
   color: var(--ma-dark-text);
   border-color: var(--ma-dark-border);
   background: rgba(17, 24, 39, 0.94);
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
 }
 
-html.dark :is(.format-tab, .converter-tool-tab) {
-  color: var(--ma-dark-muted);
-}
-
-html.dark :is(.format-tab:hover, .converter-tool-tab:hover) {
-  color: #99f6e4;
-  background: #1e293b;
-}
-
-html.dark .formatter-button.secondary {
-  color: #cbd5e1;
-  border-color: var(--ma-dark-border-strong);
-  background: var(--ma-dark-surface-raised);
-}
-
-html.dark .formatter-button.secondary:hover {
-  color: #99f6e4;
-  background: rgba(15, 118, 110, 0.22);
-}
-
-html.dark .formatter-message,
-html.dark .codec-results button.has-error {
-  color: #fda4af;
-  border-color: rgba(244, 63, 94, 0.28);
-  background: rgba(127, 29, 29, 0.26);
+html.dark .formatter-page {
+  --formatter-line: var(--ma-dark-border);
 }
 
 html.dark :is(.editor-panel, .editor-footer) {
@@ -5730,11 +5396,11 @@ html.dark .output-panel {
   background: #0f1f22;
 }
 
-html.dark :is(.editor-title h2, .converter-panel-header h2, .converter-section-heading h3) {
+html.dark .editor-title {
   color: var(--ma-dark-text-strong);
 }
 
-html.dark :is(.editor-title p, .editor-footer, .converter-panel-header p, .converter-field > span, .converter-field > small) {
+html.dark :is(.editor-title svg, .editor-footer) {
   color: var(--ma-dark-muted);
 }
 
@@ -5762,21 +5428,12 @@ html.dark .result-editor {
   background-size: 24px 24px;
 }
 
-html.dark .format-direction {
-  color: #5eead4;
-  border-color: var(--ma-dark-border);
-  background: #13252a;
-}
-
-html.dark .format-direction svg {
-  background: var(--ma-dark-surface-raised);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
-}
-
-html.dark :is(.converter-form-card, .converter-result-list button, .uppercase-results button, .base-results button) {
-  color: var(--ma-dark-text);
-  border-color: var(--ma-dark-border);
-  background: var(--ma-dark-surface-soft);
+html.dark .converter-page {
+  --converter-surface: var(--ma-dark-surface);
+  --converter-line: var(--ma-dark-border);
+  --converter-text: var(--ma-dark-text-strong);
+  --converter-muted: #aabbd0;
+  --converter-value: #99f6e4;
 }
 
 html.dark :is(.converter-input, .converter-textarea, .converter-select) {
@@ -5790,13 +5447,22 @@ html.dark .converter-result-hero {
   background: linear-gradient(135deg, rgba(15, 118, 110, 0.18), rgba(15, 23, 42, 0.88)), #0f172a;
 }
 
-html.dark :is(.converter-result-hero > strong, .converter-result-list strong, .date-result-stack strong, .uppercase-results strong, .base-results strong) {
+html.dark .converter-result-hero > strong {
   color: #99f6e4;
 }
 
-html.dark :is(.converter-result-list button, .uppercase-results button, .base-results button):hover {
-  border-color: rgba(45, 212, 191, 0.34);
-  background: rgba(19, 78, 74, 0.25);
+html.dark .converter-result-hero > span,
+html.dark .exchange-result-hero footer {
+  color: var(--converter-muted);
+}
+
+html.dark .converter-result-hero > p,
+html.dark .exchange-result-hero footer a {
+  color: var(--tool-accent);
+}
+
+html.dark .stale-rate {
+  color: #fdba74;
 }
 
 /* Tailwind 实现页面的受控语义映射。限定页面根节点，避免影响天气、图片和语义色。 */
@@ -6599,14 +6265,6 @@ html.dark .standby-exit-button:hover {
   background: rgba(20, 184, 166, 0.22);
 }
 
-html.dark .pet-bubble::after {
-  border-top-color: #111827;
-}
-
-html.dark .pet-bubble::before {
-  border-top-color: rgba(148, 163, 184, 0.58);
-}
-
 /* 全页面移动端浏览器自查：统一补足触控热区，不改变 PC 尺寸与布局。 */
 @media (max-width: 820px),
   (hover: none) and (pointer: coarse) and
@@ -6646,12 +6304,7 @@ html.dark .pet-bubble::before {
   }
 
   .developer-guide-page :is(.guide-tab, .guide-search-trigger, .primary-action, .category-panel-header button),
-  .command-library-view :is(button, input, select),
-  .format-tab,
-  .formatter-button,
-  .copy-button,
-  .converter-refresh-button,
-  .converter-swap-button {
+  .command-library-view :is(button, input, select) {
     min-height: 44px;
     touch-action: manipulation;
   }
@@ -6665,12 +6318,7 @@ html.dark .pet-bubble::before {
     min-width: 44px;
   }
 
-  .converter-swap-button {
-    min-width: 44px;
-  }
-
-  .command-library-view button,
-  .format-tab {
+  .command-library-view button {
     min-width: 44px;
   }
 
@@ -6830,6 +6478,10 @@ html .weather-view.weather-local-night :is(input, textarea, select) {
   html.dark .sidebar { background: var(--mobile-surface); }
 
   /* 主页移动端：iOS Liquid Glass（液态透明玻璃）氛围画布与悬浮控制层 */
+  html:has(.app-shell.is-home-shell:not(.is-home-standby)) {
+    scrollbar-gutter: stable;
+  }
+
   .app-shell.is-home-shell {
     --home-glass-ctrl-bg: rgba(255, 255, 255, 0.3);
     --home-glass-ctrl-border: rgba(255, 255, 255, 0.72);
@@ -6884,6 +6536,7 @@ html .weather-view.weather-local-night :is(input, textarea, select) {
   }
 
   .app-shell.is-home-shell .workspace.is-home-workspace > .topbar .theme-switcher.is-icon-only {
+    height: auto;
     padding: 2px;
     gap: 2px;
   }

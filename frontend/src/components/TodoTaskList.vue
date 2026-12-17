@@ -59,7 +59,7 @@ const groups = computed(() => {
       </div>
       <template v-for="group in groups" :key="group.key">
       <header v-if="continuous" class="task-group-heading" :data-task-group="group.key">
-        <h3>{{ group.label }}<span>{{ group.items.length }}</span></h3>
+        <h3 :aria-label="`${group.label}，${group.items.length} 项`">{{ group.label }}<span>{{ group.items.length }}</span></h3>
       </header>
       <p v-if="continuous && !group.items.length" class="task-group-empty">{{ recent ? '近期没有未完成待办' : items.length ? '暂无新增待办' : '记下一件事，开始今天的安排' }}</p>
       <article v-for="todo in group.items" :key="todo.id" :data-todo-id="todo.id" class="task-list-row" :class="{ 'is-mobile-row': mobile, 'is-done': todo.completed }">

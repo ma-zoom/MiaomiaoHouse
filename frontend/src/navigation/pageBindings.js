@@ -11,6 +11,7 @@ export function createPageBindings(key, context) {
   }
   const props = {
     home: { ...scoped, ...agenda, canOpenTodos: canAccess("personal-todo"), canOpenCalendar: canAccess("calendar"), sessionIdleMinutes: context.sessionIdleMinutes,
+      canOpenReport: canAccess("doc-schedule"), canOpenWeather: canAccess("weather"), canOpenAiNews: canAccess("ai-news"),
       canReadOverrides: canAccess("home"), canReadTodos: canAccess("calendar") && canAccess("personal-todo"),
       currentUser, petSession: context.petSession, weatherSession: context.weatherSession, petActive: context.petActive },
     formatter: {},

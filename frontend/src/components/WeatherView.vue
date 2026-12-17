@@ -15,7 +15,6 @@ import {
   Compass, 
   Sunrise, 
   Sunset, 
-  Search, 
   MapPin, 
   LocateFixed,
   Loader2, 
@@ -31,7 +30,8 @@ import {
   ShieldCheck,
   Moon
 } from "@lucide/vue";
-import { searchCities, getWeatherForecast, getWeatherComparison, getWeatherLocation, getWeatherAddress, getWeatherInsights, updateCurrentUserWeatherCoords, getCurrentUser } from "../api/client.js";
+import { getWeatherForecast, getWeatherComparison, getWeatherLocation, getWeatherAddress, getWeatherInsights, updateCurrentUserWeatherCoords, getCurrentUser } from "../api/client.js";
+import WeatherCitySearch from "./WeatherCitySearch.vue";
 import WeatherTemperatureComparison from "./WeatherTemperatureComparison.vue";
 import WeatherHourlyTrend from "./WeatherHourlyTrend.vue";
 import WeatherLifeGuide from "./WeatherLifeGuide.vue";
@@ -200,10 +200,7 @@ async function detectLocation({ refresh = false } = {}) {
   }
 }
 
-const searchQuery = ref("");
-const searchResults = ref([]);
-const isSearching = ref(false);
-const showSearchResults = ref(false);
+const citySearch = ref(null);
 const isLoadingWeather = ref(false);
 const isRefreshingWeather = ref(false);
 const refreshSucceeded = ref(false);
@@ -213,7 +210,6 @@ const isMobileWeather = ref(false);
 const isCityPickerOpen = ref(false);
 const cityPickerDialog = ref(null);
 const cityPickerViewportStyle = ref({});
-const citySearchInput = ref(null);
 const cityToggleButton = ref(null);
 let mobileWeatherMedia;
 function syncMobileWeather(event) {
@@ -239,6 +235,17 @@ watch([() => props.storageScope, () => props.sessionToken, () => currentCity.val
 }, { flush: "sync" });
 watch(isLoadingWeather, loading => { if (loading) { refreshSucceeded.value = false; refreshFailed.value = false; } });
 const weatherData = ref(null);
+const weatherContent = ref(null);
+const loadingMinHeight = ref();
+
+// 切换地点时旧预报会先卸载。保持当前滚动范围，避免浏览器把工具栏拉回页顶。
+watch(weatherData, (data, previous) => {
+  const view = weatherContent.value?.parentElement;
+  loadingMinHeight.value = !data && previous && view?.scrollTop
+    ? `${view.clientHeight + view.scrollTop}px`
+    : undefined;
+});
+
 const weatherError = ref("");
 useAppToastSource(weatherError, {
   key: "weather-load",
@@ -314,49 +321,6 @@ const quickCities = [
   { name: "成都", latitude: 30.66, longitude: 104.06, admin1: "四川" },
   { name: "杭州", latitude: 30.27, longitude: 120.15, admin1: "浙江" }
 ];
-
-// 城市搜索防抖
-let debounceTimer = null;
-let searchRevision = 0;
-function handleSearchInput() {
-  const revision = ++searchRevision;
-  if (debounceTimer) clearTimeout(debounceTimer);
-  
-  const query = searchQuery.value.trim();
-  if (!query) {
-    searchResults.value = [];
-    showSearchResults.value = false;
-    isSearching.value = false;
-    return;
-  }
-
-  isSearching.value = true;
-  showSearchResults.value = true;
-
-  debounceTimer = setTimeout(async () => {
-    try {
-      const data = await searchCities(props.sessionToken, query);
-      if (disposed || revision !== searchRevision) return;
-      // 过滤和映射结果
-      if (data && data.results) {
-        searchResults.value = data.results.map(item => ({
-          name: item.name,
-          latitude: item.latitude,
-          longitude: item.longitude,
-          admin1: item.admin1 || item.admin2 || "",
-          country: item.country || "",
-          timezone: item.timezone || ""
-        }));
-      } else {
-        searchResults.value = [];
-      }
-    } catch (err) {
-      console.error("搜索城市失败:", err);
-    } finally {
-      if (!disposed && revision === searchRevision) isSearching.value = false;
-    }
-  }, 400);
-}
 
 // 选择城市
 async function selectCity(city) {
@@ -486,13 +450,13 @@ async function toggleCityPicker() {
   cityPickerDialog.value.showModal();
   syncWeatherDialogViewport();
   await nextTick();
-  if (isCityPickerOpen.value) citySearchInput.value?.focus({ preventScroll: true });
+  if (isCityPickerOpen.value) citySearch.value?.focus();
 }
 
 function closeCityPicker(returnFocus = false) {
   isCityPickerOpen.value = false;
   cityPickerDialog.value?.close();
-  clearCitySearch();
+  citySearch.value?.clear();
   if (returnFocus) cityToggleButton.value?.focus({ preventScroll: true });
 }
 
@@ -590,22 +554,6 @@ function openCoordsModal() {
     inputCoordinateSystem.value = manualCoordinateSystem(currentUser.value.weatherLat, currentUser.value.weatherLng);
   }
   showCoordsModal.value = true;
-}
-
-// 点击外部关闭搜索下拉菜单
-function clearCitySearch() {
-  searchRevision++;
-  clearTimeout(debounceTimer);
-  searchQuery.value = "";
-  searchResults.value = [];
-  showSearchResults.value = false;
-  isSearching.value = false;
-}
-
-function closeSearchDrop(e) {
-  if (!isCityPickerOpen.value && !e.target.closest(".search-container")) {
-    showSearchResults.value = false;
-  }
 }
 
 // WMO 天气代码映射
@@ -1500,7 +1448,6 @@ onMounted(() => {
     weatherClock.value = new Date();
   }, 30 * 1000);
   window.addEventListener("storage", weatherRefresh.reload);
-  window.addEventListener("click", closeSearchDrop);
   window.addEventListener("resize", updateContainerWidth);
   window.addEventListener("resize", syncWeatherDialogViewport);
   window.visualViewport?.addEventListener("resize", syncWeatherDialogViewport);
@@ -1515,7 +1462,6 @@ onUnmounted(() => {
   dismissAppToast("weather-location");
   dismissAppToast("weather-coords-save");
   weatherRevision++;
-  clearTimeout(debounceTimer);
   window.clearInterval(weatherClockTimerId);
   window.clearTimeout(refreshFeedbackTimerId);
   window.clearTimeout(refreshResultTimerId);
@@ -1523,7 +1469,6 @@ onUnmounted(() => {
   window.removeEventListener("storage", weatherRefresh.reload);
   weatherRefresh.dispose();
   trendResizeObserver?.disconnect();
-  window.removeEventListener("click", closeSearchDrop);
   window.removeEventListener("resize", updateContainerWidth);
   window.removeEventListener("resize", syncWeatherDialogViewport);
   window.visualViewport?.removeEventListener("resize", syncWeatherDialogViewport);
@@ -1594,7 +1539,11 @@ onUnmounted(() => {
     <div class="weather-readable-scrim absolute inset-0 pointer-events-none z-[1]"></div>
 
     <!-- 主内容区 -->
-    <div class="weather-content relative z-10 space-y-3.5 xl:space-y-3 flex flex-col xl:flex-1 xl:min-h-0 justify-between">
+    <div
+      ref="weatherContent"
+      class="weather-content relative z-10 space-y-3.5 xl:space-y-3 flex flex-col xl:flex-1 xl:min-h-0 justify-between"
+      :style="{ minHeight: loadingMinHeight }"
+    >
       <!-- 顶栏与城市搜索 -->
       <header class="weather-topbar flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div class="weather-location-summary flex items-center gap-2">
@@ -1614,7 +1563,7 @@ onUnmounted(() => {
             </h2>
             <p class="weather-location-detail" :title="[weatherPlace.address, weatherPlace.note, weatherPlace.accuracy, `纬度 ${currentCity.latitude.toFixed(6)}，经度 ${currentCity.longitude.toFixed(6)}`].filter(Boolean).join(' · ')">
               <span v-if="weatherPlace.address" class="weather-resolved-address">{{ weatherPlace.address }}</span>
-              <span class="weather-location-coords">纬度 {{ currentCity.latitude.toFixed(6) }}，经度 {{ currentCity.longitude.toFixed(6) }}</span>
+              <span class="weather-location-coords"><span>纬度 </span>{{ currentCity.latitude.toFixed(6) }}，<span>经度 </span>{{ currentCity.longitude.toFixed(6) }}</span>
               <span v-if="weatherPlace.accuracy" class="weather-location-accuracy">{{ weatherPlace.accuracy }}</span>
               <span v-if="weatherPlace.provider" class="weather-address-source" :title="weatherPlace.note">{{ weatherPlace.provider }}</span>
             </p>
@@ -1629,8 +1578,8 @@ onUnmounted(() => {
             title="获取当前设备所在位置的天气"
             @click="detectLocation"
           >
-            <Loader2 v-if="isLocating" :size="14" class="animate-spin" aria-hidden="true" />
-            <LocateFixed v-else :size="14" aria-hidden="true" />
+            <Loader2 v-if="isLocating" :size="16" class="animate-spin" aria-hidden="true" />
+            <LocateFixed v-else :size="16" aria-hidden="true" />
             <span class="weather-locate-label">
               <span :class="{ 'is-hidden': isLocating }" :aria-hidden="isLocating">使用当前位置</span>
               <span v-if="isLocating">正在定位…</span>
@@ -1638,106 +1587,42 @@ onUnmounted(() => {
           </button>
         </div>
   
-        <!-- 搜索框 -->
         <Teleport defer to="#weather-city-picker-dialog" :disabled="!isMobileWeather">
-        <div id="weather-city-search-panel" class="weather-search relative search-container w-full md:w-60" @keydown.esc.stop.prevent="closeCityPicker(true)">
-          <div class="relative">
-            <input
-              id="weather-city-search"
-              ref="citySearchInput"
-              v-model="searchQuery"
-              type="text"
-              placeholder="搜索国内城市..."
-              class="weather-search-input"
-              aria-label="搜索国内城市"
-              aria-autocomplete="list"
-              aria-controls="weather-city-results"
-              :aria-expanded="showSearchResults"
-              @input="handleSearchInput"
-              @focus="showSearchResults = true"
-            />
-            <Search class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" :size="14" />
+          <WeatherCitySearch
+            v-if="!isMobileWeather || isCityPickerOpen"
+            :key="isMobileWeather"
+            ref="citySearch"
+            :session-token="sessionToken"
+            :city="currentCity"
+            :mobile="isMobileWeather"
+            :night="isNightByTime"
+            @select="selectCity"
+            @close="closeCityPicker(true)"
+          />
+          <div id="weather-quick-cities" class="weather-quick-cities" role="group" aria-label="快捷城市">
             <button
-              v-if="searchQuery"
-              class="weather-search-clear"
+              v-for="qc in quickCities"
+              :key="qc.name"
               type="button"
-              aria-label="清除城市搜索内容"
-              @click="clearCitySearch"
+              class="weather-control weather-quick-chip"
+              :aria-pressed="currentCity.name === qc.name && !currentCity.isManual && !currentCity.isDeviceLocation"
+              @click="selectQuickCity(qc)"
             >
-              清除
+              {{ qc.name }}
+            </button>
+            <button
+              type="button"
+              class="weather-control weather-coords-button"
+              aria-label="手动输入坐标"
+              title="手动输入坐标"
+              :aria-pressed="!!currentCity.isManual && !currentCity.isLocationFallback"
+              @click="openCoordsModal"
+            >
+              <Map :size="14" aria-hidden="true" />
+              <span>坐标</span>
             </button>
           </div>
-  
-          <!-- 搜索结果下拉菜单 -->
-          <ul
-            v-if="showSearchResults && (isSearching || searchResults.length > 0)"
-            id="weather-city-results"
-            class="absolute left-0 right-0 mt-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/50 dark:border-slate-800/50 rounded-xl shadow-lg z-50 max-h-60 overflow-y-auto py-1"
-            role="listbox"
-            aria-label="城市搜索结果"
-          >
-            <li v-if="isSearching" class="flex items-center justify-center py-4 text-slate-400 gap-2">
-              <Loader2 class="animate-spin text-primary" :size="18" />
-              <span>正在检索城市...</span>
-            </li>
-            <template v-else>
-              <li
-                v-for="(city, index) in searchResults"
-                :key="index"
-                class="weather-search-result px-4 py-2.5 hover:bg-primary/5 cursor-pointer flex flex-col transition"
-                role="option"
-                tabindex="0"
-                :aria-selected="currentCity.name === city.name"
-                :aria-label="`${city.name}，${city.admin1} ${city.country}`"
-                @click="selectCity(city)"
-                @keydown.enter.prevent="selectCity(city)"
-                @keydown.space.prevent="selectCity(city)"
-              >
-                <span class="text-slate-800 dark:text-slate-200 font-medium text-sm">{{ city.name }}</span>
-                <span class="weather-search-result-detail">
-                  {{ city.admin1 }} · {{ city.country }} (纬度: {{ city.latitude.toFixed(2) }}, 经度: {{ city.longitude.toFixed(2) }})
-                </span>
-              </li>
-            </template>
-          </ul>
-          <div 
-            v-else-if="showSearchResults && searchQuery.trim() && searchResults.length === 0"
-            class="absolute left-0 right-0 mt-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/50 dark:border-slate-800/50 rounded-xl shadow-lg z-50 py-4 text-center text-slate-400 text-xs"
-            role="status"
-          >
-            未找到相关城市，请尝试拼音或简体字
-          </div>
-        </div>
         </Teleport>
-
-      <!-- 快捷城市导航 -->
-      <Teleport defer to="#weather-city-picker-dialog" :disabled="!isMobileWeather">
-      <div id="weather-quick-cities" class="weather-quick-cities flex flex-wrap items-center gap-2" aria-label="快捷城市">
-        <span class="weather-quick-cities-label text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">热门推荐:</span>
-        
-        <!-- 手动坐标按钮 -->
-        <button
-          type="button"
-          class="weather-control weather-quick-chip"
-          :aria-pressed="!!currentCity.isManual && !currentCity.isLocationFallback"
-          @click="openCoordsModal"
-        >
-          <Map :size="14" aria-hidden="true" />
-          <span>手动输入坐标</span>
-        </button>
-
-        <button
-          v-for="qc in quickCities"
-          :key="qc.name"
-          type="button"
-          class="weather-control weather-quick-chip"
-          :aria-pressed="currentCity.name === qc.name"
-          @click="selectQuickCity(qc)"
-        >
-          {{ qc.name }}
-        </button>
-      </div>
-      </Teleport>
       </header>
 
       <Teleport to="body">
@@ -1807,12 +1692,13 @@ onUnmounted(() => {
                     type="button"
                     class="weather-control weather-refresh-button"
                     :aria-busy="isLoadingWeather || isRefreshingWeather"
+                    :aria-disabled="isInitializingWeather || isLocating || isLoadingWeather || isRefreshingWeather"
                     :aria-label="refreshButtonTitle"
                     @click="refreshWeather"
                     :title="refreshButtonTitle"
                   >
                     <span class="weather-refresh-icon" :class="{ 'is-spinning': isLoadingWeather || isRefreshingWeather }" aria-hidden="true"><Check v-if="refreshSucceeded && !isLoadingWeather && !isRefreshingWeather" :size="13"/><CircleX v-else-if="refreshFailed && !isLoadingWeather && !isRefreshingWeather" :size="13"/><RotateCcw v-else :size="13" /></span>
-                    <span>{{ isLoadingWeather || isRefreshingWeather ? '刷新中' : refreshSucceeded ? '完成' : refreshFailed ? '重试' : '刷新' }}</span>
+                    <span>{{ refreshSucceeded ? '完成' : refreshFailed ? '重试' : '刷新' }}</span>
                   </button>
                 </div>
 
@@ -2496,7 +2382,9 @@ onUnmounted(() => {
 .weather-alert-pill[data-severity="yellow"] > svg { color: var(--weather-alert-yellow); }
 .weather-alert-pill[data-severity="orange"] > svg { color: var(--weather-alert-orange); }
 .weather-alert-pill[data-severity="red"] > svg { color: var(--weather-alert-red); }
-.weather-refresh-icon { display: inline-flex; flex-shrink: 0; }
+.weather-refresh-button { padding-inline: 4px; gap: 4px; }
+.weather-refresh-button[aria-busy="true"] { color: var(--weather-control-primary); cursor: progress; }
+.weather-refresh-icon { display: inline-flex; flex-shrink: 0; color: var(--weather-control-primary); }
 .weather-refresh-icon.is-spinning { animation: weather-refresh-spin 700ms linear infinite; }
 @keyframes weather-refresh-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
@@ -2518,7 +2406,7 @@ onUnmounted(() => {
   .weather-location-coords, .weather-location-accuracy { flex-shrink: 0; white-space: nowrap; }
   /* 桌面天空背景随当地昼夜变化，地址文字也需跟随实际背景。 */
   .weather-view:not(.weather-local-night) .weather-city-title { color: #1e293b !important; }
-  .weather-view:not(.weather-local-night) :is(.weather-location-detail, .weather-quick-cities-label) { color: #475569; }
+  .weather-view:not(.weather-local-night) .weather-location-detail { color: #475569; }
 }
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
   .weather-city-name-static { display: none; }
@@ -2534,7 +2422,8 @@ onUnmounted(() => {
     font-size: 18px;
     line-height: 1.2;
   }
-  .weather-city-toggle svg { flex-shrink: 0; }
+.weather-city-toggle svg { flex-shrink: 0; color: var(--weather-control-muted); }
+.weather-city-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
   .weather-hourly-heading::after { display: none; }
   .weather-live-comparison { display: block; margin-inline: 14px; padding: 10px 0 12px; border-top: 1px solid rgb(148 163 184 / .2); }
   .weather-live-content { flex: 0 0 auto; height: auto !important; }
@@ -2836,33 +2725,6 @@ onUnmounted(() => {
 .weather-mood-rain .weather-live-main-icon {
   filter: drop-shadow(0 8px 18px rgba(37, 99, 235, 0.24));
 }
-.weather-search-input {
-  width: 100%;
-  height: max(34px, var(--weather-control-touch-height));
-  padding: 0 42px 0 34px;
-  border: 1px solid var(--weather-control-border);
-  border-radius: var(--weather-control-radius);
-  background: var(--weather-control-bg);
-  color: var(--weather-control-text);
-  font: inherit;
-  font-size: 13px;
-}
-.weather-search-input::placeholder { color: var(--weather-control-muted); }
-.weather-search-input:focus-visible,
-.weather-search-clear:focus-visible {
-  outline: 2px solid var(--weather-control-focus);
-  outline-offset: 1px;
-}
-.weather-search-clear {
-  position: absolute;
-  inset: 0 3px 0 auto;
-  min-width: 38px;
-  border-radius: var(--weather-control-radius);
-  color: var(--weather-control-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-.weather-search-result-detail { font-size: 12px; color: var(--weather-control-muted); }
 .weather-metric-card {
   position: relative;
   overflow: hidden;
@@ -2977,10 +2839,38 @@ onUnmounted(() => {
   }
   .weather-view.is-desktop-layout .weather-location-detail { color: var(--weather-panel-muted); overflow: hidden; }
   .is-desktop-layout .weather-location-badge { flex-shrink: 0; white-space: nowrap; }
-  .is-desktop-layout .weather-locate-button { margin-inline-start: 0; }
-  .is-desktop-layout .weather-search { grid-area: search; width: 100%; min-width: 0; }
-  .is-desktop-layout .weather-quick-cities { grid-area: quick; gap: 5px; min-width: 0; }
-  .is-desktop-layout .weather-quick-cities-label { display: none; }
+  .is-desktop-layout .weather-location-copy { flex: 1; }
+  .is-desktop-layout .weather-location-detail { container-type: inline-size; }
+  @container (max-width: 300px) {
+    .weather-location-coords:has(~ .weather-location-accuracy) { display: none; }
+  }
+  @container (max-width: 200px) {
+    .weather-location-coords > span { display: none; }
+  }
+  .is-desktop-layout .weather-search { grid-area: search; }
+  .is-desktop-layout .weather-quick-cities {
+    grid-area: quick;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-right: 10px;
+    width: max-content;
+    max-width: 100%;
+  }
+  .is-desktop-layout .weather-quick-chip { padding-inline: 10px; }
+  .is-desktop-layout .weather-quick-chip[aria-pressed="false"]:not(:hover, :active) {
+    border-color: transparent;
+    background: transparent;
+    color: var(--weather-panel-muted);
+  }
+  .is-desktop-layout .weather-coords-button { position: relative; margin-left: 18px; }
+  .is-desktop-layout .weather-coords-button::before {
+    content: "";
+    position: absolute;
+    left: -11px;
+    height: 16px;
+    border-left: 1px solid var(--weather-panel-border);
+  }
 
   .is-desktop-layout .weather-main-grid {
     display: grid;
@@ -3251,8 +3141,9 @@ onUnmounted(() => {
 
 @media (min-width: 1440px) {
   .weather-view .weather-topbar {
-    grid-template: "location quick search" auto / minmax(0, 1fr) auto clamp(164px, 17vw, 304px);
+    grid-template: "location quick search" auto / minmax(0, 1fr) auto clamp(184px, 17vw, 304px);
   }
+  .is-desktop-layout .weather-quick-cities { padding-right: 0; }
 }
 
 @media (min-width: 821px) and (max-width: 1239px) {
@@ -3272,6 +3163,9 @@ onUnmounted(() => {
 }
 
 @media (min-width: 821px) and (max-width: 960px) {
+  .is-desktop-layout .weather-location-summary { gap: 7px; }
+  .is-desktop-layout .weather-page-title { padding-inline-end: 7px; }
+  .is-desktop-layout .weather-locate-button { padding-inline: 7px; }
   .is-desktop-layout .weather-main-grid {
     min-height: calc(910px + var(--weather-board-gap));
     grid-template-rows: minmax(0, 1fr) 450px;
@@ -3754,39 +3648,6 @@ onUnmounted(() => {
     overflow-wrap: anywhere;
   }
 
-  .weather-search {
-    width: 100% !important;
-  }
-
-  .weather-search-input {
-    height: 44px;
-    min-height: 44px;
-    padding-right: 52px;
-    font-size: 16px !important;
-    line-height: 1.4;
-  }
-
-  .search-container > ul,
-  .search-container > div:last-child:not(:first-child) {
-    max-height: min(50dvh, 320px);
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .weather-search-result {
-    min-height: 52px;
-    justify-content: center;
-    padding: 9px 12px;
-    outline: none;
-  }
-
-  .weather-search-result-detail { line-height: 1.4; overflow-wrap: anywhere; }
-  .weather-search-clear { min-width: 44px; }
-
-  .weather-quick-cities-label {
-    font-size: 11px;
-  }
-
   .weather-view button {
     min-height: 44px;
     touch-action: manipulation;
@@ -3903,7 +3764,6 @@ onUnmounted(() => {
 
   .weather-hourly-scroll:focus-visible,
   .weather-trend-scroll:focus-visible,
-  .weather-search-result:focus-visible,
   .weather-view button:focus-visible,
   .weather-view input:focus-visible {
     outline: 2px solid rgb(37 99 235);
@@ -4164,7 +4024,8 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 .weather-locate-button { --weather-control-height: 34px; margin-inline-start: auto; }
-.weather-locate-button:disabled { cursor: wait; }
+.weather-locate-button svg { color: var(--weather-control-primary); }
+.weather-locate-button:disabled { cursor: wait; opacity: 1; color: var(--weather-control-muted); }
 .weather-locate-label { display: grid; }
 .weather-locate-label > span { grid-area: 1 / 1; }
 .weather-locate-label > .is-hidden { visibility: hidden; }
@@ -4189,9 +4050,10 @@ onUnmounted(() => {
   .weather-location-icon { display: none; }
   .weather-location-copy { flex: 1 1 120px; }
   .weather-location-coords { display: none; }
-  .weather-location-badge { background: transparent; padding: 0; font-weight: 500; }
-  .weather-city-title { display: flex; flex-direction: column; align-items: flex-start; }
-  .weather-quick-cities-label { display: none; }
+  .weather-location-badge { background: transparent; padding: 0; font-weight: 500; color: var(--weather-control-muted); }
+  .weather-city-title { align-items: center; flex-wrap: nowrap; }
+  .weather-city-toggle { flex-shrink: 0; max-width: 70%; }
+  .weather-location-badge { min-width: 0; }
   .weather-main-grid { display: flex; flex-direction: column; gap: 12px; }
   .weather-hero-row, .weather-workspace-row, .weather-charts-stack, .weather-telemetry-stack { display: contents; }
   .weather-main-grid .weather-stage-card {
@@ -4488,13 +4350,15 @@ onUnmounted(() => {
 }
 .weather-city-picker-dialog::backdrop { background: rgb(15 23 42 / .52); }
 .weather-city-picker-dialog .insight-dialog-header { margin-bottom: 10px; }
-.weather-city-picker-dialog .weather-search .absolute[role] {
-  position: static;
-  max-height: min(42dvh, 280px);
-  box-shadow: none;
+.weather-city-picker-dialog .weather-search.has-query + .weather-quick-cities { display: none; }
+.weather-city-picker-dialog .weather-quick-cities {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
 }
-.weather-city-picker-dialog .weather-search:has(.absolute[role]) + .weather-quick-cities { display: none; }
-.weather-city-picker-dialog .weather-quick-cities { margin-top: 12px; }
+.weather-city-picker-dialog .weather-control:not(.weather-control--close) { padding-inline: 4px; }
+.weather-city-picker-dialog .weather-coords-button[aria-pressed="false"] { border-style: dashed; }
 :global(html.dark .weather-city-picker-dialog) {
   background: #172638;
   color: #e2e8f0;

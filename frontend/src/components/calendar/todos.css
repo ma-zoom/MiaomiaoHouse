@@ -76,13 +76,19 @@
   padding: 0 5px;
 }
 .calendar-page .ct-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  padding-inline: 10px;
+  background: var(--soft);
   color: var(--secondary);
   font-size: 13px;
   font-weight: 550;
-  margin: 12px 0 4px;
+  margin-top: 6px;
 }
 .calendar-page .ct-row {
-  min-height: 60px;
+  min-height: 48px;
   border-bottom: 1px solid var(--line);
   gap: 2px;
 }
@@ -90,8 +96,8 @@
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
-  padding: 9px 0;
+  gap: 1px;
+  padding: 4px 0;
   overflow-wrap: anywhere;
 }
 .calendar-page .ct-copy b {

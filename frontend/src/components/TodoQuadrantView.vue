@@ -378,43 +378,56 @@ function todoAttribution(todo) {
   return creator === updater ? `${creator}创建` : `${creator}创建 · ${updater}修改`;
 }
 
-const DEFAULT_LEFT_WIDTH = 296;
 const LEFT_WIDTH_STORAGE_KEY = "ma_personal_todo_left_width";
-const leftWidth = ref(DEFAULT_LEFT_WIDTH);
+// 未拖动时由 CSS 按可用宽度选择默认值，已保存的偏好仍受清单最小宽度约束。
+const leftWidth = ref(null);
 
 function restoreLeftWidth() {
   try {
     const cached = getScopedStorageItem(LEFT_WIDTH_STORAGE_KEY, props.storageScope);
     const parsed = Number.parseInt(cached, 10);
-    leftWidth.value = Number.isFinite(parsed) && parsed >= 260 && parsed <= 420
-      ? parsed
-      : DEFAULT_LEFT_WIDTH;
+    leftWidth.value = parsed >= 244 && parsed <= 420 ? parsed : null;
   } catch (error) {
-    leftWidth.value = DEFAULT_LEFT_WIDTH;
+    leftWidth.value = null;
   }
 }
 
 function startResizeLeft(e) {
+  if (e.button !== 0 || !e.isPrimary) return;
   e.preventDefault();
-  let isResizing = true;
+  const splitter = e.currentTarget;
+  const side = splitter.previousElementSibling;
+  const board = splitter.nextElementSibling;
   const startX = e.clientX;
-  const startWidth = leftWidth.value;
+  const startWidth = side.offsetWidth;
+  const savedWidth = leftWidth.value;
+  const minWidth = parseFloat(getComputedStyle(side).minWidth);
+  const boardMin = parseFloat(getComputedStyle(board).minWidth);
+  const maxWidth = Math.min(420, startWidth + board.clientWidth - boardMin);
 
-  const handleMouseMove = (moveEvent) => {
-    if (!isResizing) return;
-    const deltaX = moveEvent.clientX - startX;
-    leftWidth.value = Math.max(260, Math.min(420, startWidth + deltaX));
+  const resize = (event) => {
+    if (event.pointerId !== e.pointerId) return;
+    const width = Math.round(startWidth + event.clientX - startX);
+    const next = Math.max(minWidth, Math.min(maxWidth, width));
+    leftWidth.value = next === startWidth ? savedWidth : next;
   };
 
-  const handleMouseUp = () => {
-    isResizing = false;
-    document.removeEventListener("mousemove", handleMouseMove);
-    document.removeEventListener("mouseup", handleMouseUp);
-    setScopedStorageItem(LEFT_WIDTH_STORAGE_KEY, props.storageScope, leftWidth.value.toString());
+  const finish = (event) => {
+    if (event.pointerId !== e.pointerId) return;
+    splitter.removeEventListener("pointermove", resize);
+    splitter.removeEventListener("pointercancel", finish);
+    splitter.removeEventListener("lostpointercapture", finish);
+    if (event.type === "pointercancel") {
+      leftWidth.value = savedWidth;
+    } else if (leftWidth.value !== savedWidth) {
+      setScopedStorageItem(LEFT_WIDTH_STORAGE_KEY, props.storageScope, String(leftWidth.value));
+    }
   };
 
-  document.addEventListener("mousemove", handleMouseMove);
-  document.addEventListener("mouseup", handleMouseUp);
+  splitter.setPointerCapture(e.pointerId);
+  splitter.addEventListener("pointermove", resize);
+  splitter.addEventListener("pointercancel", finish);
+  splitter.addEventListener("lostpointercapture", finish);
 }
 
 const editing = ref({
@@ -2121,6 +2134,7 @@ onUnmounted(() => {
   <AgendaEditor v-if="agendaEditor" :key="agendaEditor.serial" :context="agendaEditor" :token="sessionToken" :can-locate="canOpenCalendar"
     @choose="editAgenda" @saved="agenda.changed" @refresh="fetchTodos({showLoading:false})" @close="agenda.close" @locate="locateCalendarEntry" />
   <div ref="todoPageRef" class="todo-page todo-modern relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-50/70 dark:bg-slate-950/30"
+    :class="{ 'is-simple': workMode === 'simple' }"
     :inert="quickAdd.visible || unclassifiedOpen || null">
     <!-- 移动端 iOS 灵动岛动态展开胶囊提示 -->
     <Teleport to="body">
@@ -2171,7 +2185,8 @@ onUnmounted(() => {
             class="inline-flex items-center rounded-full bg-rose-100 px-2 py-1 text-[11px] font-semibold text-rose-700 dark:bg-rose-950/70 dark:text-rose-300"
           >共享状态未知</span>
         </div>
-        <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+        <p v-if="workMode !== 'simple' || workspace.isShared || workspaceLoadStatus === 'error'"
+          class="mt-1 text-sm text-slate-500 dark:text-slate-400">
           {{ workspaceLoadStatus === "loading"
             ? "正在确认待办板状态…"
             : workspaceLoadStatus === "error"
@@ -2185,7 +2200,7 @@ onUnmounted(() => {
       <div class="todo-desktop-header-actions flex items-center gap-3">
         <div class="todo-desktop-summary text-right">
           <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ recent ? recentLabel : selectedDateLabel }}</p>
-          <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <p v-if="workMode !== 'simple'" class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             <template v-if="recent">未完成 {{ dayStats.total }} 项</template>
             <template v-else>已完成 {{ dayStats.done }}/{{ dayStats.total }} · {{ dayCompletionRate }}%</template>
           </p>
@@ -2333,7 +2348,7 @@ onUnmounted(() => {
         <button v-if="canOpenCalendar" type="button" @click="openCalendar()"><CalendarDays :size="15" />在日历查看这天</button>
       </div>
       <div class="todo-toolbar-secondary">
-        <div class="todo-view-options" role="group" aria-label="四象限视图" :inert="workMode !== 'quadrant' ? '' : null" :aria-hidden="workMode !== 'quadrant'" :style="{ visibility: workMode === 'quadrant' ? 'visible' : 'hidden' }">
+        <div v-if="workMode === 'quadrant'" class="todo-view-options" role="group" aria-label="四象限视图">
           <button type="button" :aria-pressed="viewMode === 'grid'" :disabled="modeSwitchDisabled" @click="switchViewMode('grid')"><LayoutGrid class="h-4 w-4" aria-hidden="true" />网格</button>
           <button type="button" :aria-pressed="viewMode === 'list'" :disabled="modeSwitchDisabled" @click="switchViewMode('list')"><ListIcon class="h-4 w-4" aria-hidden="true" />列表</button>
         </div>
@@ -2712,7 +2727,7 @@ onUnmounted(() => {
       </div>
 
       <!-- PC 端：可调宽月历侧栏 + 工作台 -->
-      <div class="todo-desktop-layout todo-desktop-only hidden min-h-0 flex-1 px-5 pb-5 md:flex" :style="{ '--todo-left-width': `${leftWidth}px` }">
+      <div class="todo-desktop-layout todo-desktop-only hidden min-h-0 flex-1 px-5 pb-5 md:flex" :style="{ '--todo-left-width': leftWidth ? `${leftWidth}px` : null }">
       <div class="todo-desktop-side">
       <aside class="todo-desktop-calendar shrink-0 self-start overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <div class="todo-calendar-month">
@@ -2859,8 +2874,8 @@ onUnmounted(() => {
         class="todo-desktop-splitter group/todo-splitter relative z-20 flex w-5 shrink-0 cursor-col-resize select-none items-center justify-center self-stretch"
         role="separator"
         aria-orientation="vertical"
-        title="拖动调整日历与四象限区域宽度"
-        @mousedown="startResizeLeft($event)"
+        title="拖动调整日历与待办区域宽度"
+        @pointerdown="startResizeLeft"
       >
         <div class="h-12 w-[3px] rounded-full bg-slate-200 transition-[height,background-color] duration-200 group-hover/todo-splitter:h-20 group-hover/todo-splitter:bg-indigo-400 group-active/todo-splitter:bg-indigo-500 dark:bg-slate-700"></div>
       </div>

@@ -1,5 +1,7 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
+import { dismissAppToast, showAppToast, useAppToastSource } from "../utils/appToast.js";
+import { useToolboxCopy } from "../utils/useToolboxCopy.js";
 import {
   ArrowLeftRight,
   Binary,
@@ -32,24 +34,42 @@ const props = defineProps({
 });
 
 const tools = [
-  { key: "exchange", label: "汇率", description: "实时外汇换算", icon: WalletCards },
-  { key: "weight", label: "重量", description: "公制、市制与英制", icon: Scale },
-  { key: "time", label: "时间戳", description: "日期时间双向转换", icon: CalendarClock },
-  { key: "uppercase", label: "数字大写", description: "中文与人民币大写", icon: Languages },
-  { key: "lettercase", label: "字母大小写", description: "英文文本大小写转换", icon: CaseSensitive },
-  { key: "codec", label: "解密解码", description: "Base64、URL 与乱码还原", icon: KeyRound },
-  { key: "base", label: "进制", description: "二、十、十六进制", icon: Binary }
+  { key: "exchange", label: "汇率", title: "汇率换算", icon: WalletCards },
+  { key: "weight", label: "重量", title: "重量换算", icon: Scale },
+  { key: "time", label: "时间戳", title: "日期与时间戳", icon: CalendarClock },
+  { key: "uppercase", label: "数字大写", title: "中文数字与人民币大写", icon: Languages },
+  { key: "lettercase", label: "字母大小写", title: "英文字母大小写", icon: CaseSensitive },
+  { key: "codec", label: "解密解码", title: "文本编码与解码", icon: KeyRound },
+  { key: "base", label: "进制", title: "整数进制转换", icon: Binary }
 ];
 
 const activeTool = ref("exchange");
-const copiedKey = ref("");
-let copiedTimerId = 0;
+const { copiedKey, copyText, resetCopy } = useToolboxCopy("conversion-copy");
 
 const activeToolItem = computed(() => {
   return tools.find((item) => item.key === activeTool.value) ?? tools[0];
 });
-const panelTitle = computed(() => {
-  return activeTool.value === "codec" ? activeToolItem.value.label : `${activeToolItem.value.label}转化`;
+
+const panel = ref(null);
+function navigateTools(event) {
+  const current = tools.indexOf(activeToolItem.value);
+  const targets = {
+    ArrowLeft: (current + tools.length - 1) % tools.length,
+    ArrowRight: (current + 1) % tools.length,
+    Home: 0,
+    End: tools.length - 1
+  };
+  const index = targets[event.key];
+  if (!Number.isInteger(index) || event.altKey || event.metaKey || event.ctrlKey) return;
+
+  event.preventDefault();
+  activeTool.value = tools[index].key;
+  event.currentTarget.children[index].focus();
+}
+
+watch(activeTool, () => {
+  if (panel.value) panel.value.scrollTop = 0;
+  resetCopy();
 });
 
 const weightAmount = ref("1");
@@ -112,6 +132,10 @@ const timestampSeconds = computed(() => {
 const timestampMilliseconds = computed(() => {
   return dateTimestamp.value === null ? "" : String(dateTimestamp.value);
 });
+const timestampResults = computed(() => [
+  { key: "seconds", label: "秒级时间戳", value: timestampSeconds.value },
+  { key: "milliseconds", label: "毫秒级时间戳", value: timestampMilliseconds.value }
+]);
 
 function parseTimestamp(value, unit) {
   const number = Number(String(value).trim());
@@ -149,6 +173,7 @@ const timestampUtcTime = computed(() => formatDateInZone(timestampDate.value, "U
 const timestampIsoTime = computed(() => timestampDate.value?.toISOString() || "");
 
 function useCurrentTime() {
+  resetCopy();
   const now = new Date();
   dateTimeInput.value = toDatetimeLocalValue(now);
   timestampInput.value = String(Math.floor(now.getTime() / 1000));
@@ -397,10 +422,6 @@ const activeCodecOperation = computed(() => {
 const codecResult = computed(() => activeCodecOperation.value.run(codecInput.value));
 const codecResultCopyKey = computed(() => `codec-${activeCodecOperation.value.key}`);
 
-function copyCodecResult() {
-  return copyText(codecResultCopyKey.value, codecResult.value.value);
-}
-
 const baseInput = ref("255");
 const sourceBase = ref(10);
 const baseResult = computed(() => convertIntegerBases(baseInput.value, sourceBase.value));
@@ -410,89 +431,91 @@ const baseOptions = [
   { value: 16, label: "十六进制" }
 ];
 
-async function copyText(key, value) {
-  if (!value) {
-    return;
+const textResults = computed(() => {
+  switch (activeTool.value) {
+    case "uppercase":
+      return [
+        { key: "common", label: "中文数字", value: commonChinese.value },
+        { key: "upper", label: "中文大写", value: upperChinese.value },
+        { key: "rmb", label: "人民币大写", value: rmbChinese.value }
+      ];
+    case "lettercase":
+      return [
+        { key: "letter-upper", label: "全部大写", value: letterUppercase.value },
+        { key: "letter-lower", label: "全部小写", value: letterLowercase.value },
+        { key: "letter-title", label: "单词首字母大写", value: letterTitleCase.value },
+        { key: "letter-swap", label: "大小写反转", value: letterSwapCase.value }
+      ];
+    case "codec":
+      return [{ key: codecResultCopyKey.value, label: activeCodecOperation.value.label, value: codecResult.value.value }];
+    case "base":
+      return [
+        { key: "binary", label: "二进制", value: baseResult.value?.binary },
+        { key: "decimal", label: "十进制", value: baseResult.value?.decimal },
+        { key: "hex", label: "十六进制", value: baseResult.value?.hexadecimal }
+      ];
+    default:
+      return [];
   }
+});
 
-  let success = false;
-  if (navigator.clipboard && window.isSecureContext) {
-    try {
-      await navigator.clipboard.writeText(value);
-      success = true;
-    } catch {
-      // Fallback to legacy execCommand if modern clipboard fails
-    }
-  }
+useAppToastSource(computed(() => activeTool.value === "exchange" ? exchangeError.value : ""), {
+  type: "error", key: "conversion-rates"
+});
 
-  if (!success) {
-    try {
-      const textarea = document.createElement("textarea");
-      textarea.value = value;
-      textarea.setAttribute("readonly", "");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      success = document.execCommand("copy");
-      textarea.remove();
-    } catch {
-      success = false;
-    }
-  }
+const inputError = computed(() => {
+  if (activeTool.value === "time" && !timestampDate.value) return "请输入有效时间戳。";
+  if (activeTool.value === "uppercase" && numberInput.value.trim() && !commonChinese.value) return "请输入有效数字。";
+  if (activeTool.value === "base" && baseInput.value.trim() && !baseResult.value) return "输入内容与所选进制不匹配。";
+  if (activeTool.value === "codec") return codecResult.value.error;
+  return "";
+});
 
-  if (success) {
-    copiedKey.value = key;
-    window.clearTimeout(copiedTimerId);
-    copiedTimerId = window.setTimeout(() => {
-      copiedKey.value = "";
-    }, 1600);
-  } else {
-    copiedKey.value = "";
-  }
-}
-
-onBeforeUnmount(() => {
-  window.clearTimeout(copiedTimerId);
+// 给负号、进制前缀和未完成的编码留出输入时间。
+watch(inputError, (message, previous, onCleanup) => {
+  if (!message) return;
+  const key = "conversion-input";
+  const timer = window.setTimeout(() => showAppToast(message, { type: "error", key }), 600);
+  onCleanup(() => {
+    window.clearTimeout(timer);
+    dismissAppToast(key);
+  });
 });
 </script>
 
 <template>
-  <section class="converter-page">
-    <div class="converter-tool-tabs" role="tablist" aria-label="转化类型">
+  <section class="converter-page toolbox-page">
+    <div class="converter-tool-tabs toolbox-tabs" role="tablist" aria-label="转化类型" @keydown="navigateTools">
       <button
         v-for="tool in tools"
+        :id="`conversion-tab-${tool.key}`"
         :key="tool.key"
         class="converter-tool-tab"
-        :class="{ active: activeTool === tool.key }"
         type="button"
         role="tab"
+        aria-controls="conversion-panel"
         :aria-selected="activeTool === tool.key"
+        :tabindex="activeTool === tool.key ? 0 : -1"
         @click="activeTool = tool.key"
       >
-        <component :is="tool.icon" :size="18" stroke-width="2" />
-        <span>
-          <strong>{{ tool.label }}</strong>
-          <small>{{ tool.description }}</small>
-        </span>
+        <component :is="tool.icon" :size="16" aria-hidden="true" />
+        <span>{{ tool.label }}</span>
       </button>
     </div>
 
-    <section class="converter-panel">
-      <header class="converter-panel-header">
-        <span class="converter-panel-icon">
-          <component :is="activeToolItem.icon" :size="22" stroke-width="2" />
-        </span>
-        <div>
-          <h2>{{ panelTitle }}</h2>
-          <p>{{ activeToolItem.description }}</p>
-        </div>
-      </header>
-
-      <div v-if="activeTool === 'weight'" class="converter-content converter-two-column">
+    <section
+      id="conversion-panel"
+      ref="panel"
+      class="converter-panel"
+      role="tabpanel"
+      :aria-labelledby="`conversion-tab-${activeTool}`"
+      @input="resetCopy"
+    >
+      <div v-if="activeTool === 'weight'" class="converter-content">
         <div class="converter-form-card">
+          <h2>{{ activeToolItem.title }}</h2>
           <label class="converter-field">
-            <span>数值</span>
+            <span>重量</span>
             <input v-model="weightAmount" class="converter-input" type="number" step="any" placeholder="请输入重量" />
           </label>
 
@@ -522,11 +545,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-else-if="activeTool === 'time'" class="converter-content time-converter-grid">
+      <div v-else-if="activeTool === 'time'" class="converter-content" :aria-label="activeToolItem.title" role="group">
         <section class="converter-form-card">
           <div class="converter-section-heading">
-            <h3>指定时间转时间戳</h3>
-            <button class="converter-text-button" type="button" @click="useCurrentTime">使用当前时间</button>
+            <h2>日期转时间戳</h2>
+            <button class="converter-text-button toolbox-inline" type="button" @click="useCurrentTime">使用当前时间</button>
           </div>
           <label class="converter-field">
             <span>日期与时间</span>
@@ -541,25 +564,30 @@ onBeforeUnmount(() => {
             </select>
           </label>
           <div class="converter-result-list">
-            <button type="button" @click="copyText('seconds', timestampSeconds)">
-              <span>秒级时间戳</span><strong>{{ timestampSeconds || "-" }}</strong>
-              <Check v-if="copiedKey === 'seconds'" :size="16" /><Copy v-else :size="16" />
-            </button>
-            <button type="button" @click="copyText('milliseconds', timestampMilliseconds)">
-              <span>毫秒级时间戳</span><strong>{{ timestampMilliseconds || "-" }}</strong>
-              <Check v-if="copiedKey === 'milliseconds'" :size="16" /><Copy v-else :size="16" />
+            <button
+              v-for="item in timestampResults"
+              :key="item.key"
+              type="button"
+              :disabled="!item.value"
+              :class="{ 'is-copied': copiedKey === item.key }"
+              @click="copyText(item.key, item.value)"
+            >
+              <span>{{ item.label }}</span><strong>{{ item.value || "-" }}</strong>
+              <span class="sr-only" aria-live="polite">{{ copiedKey === item.key ? "已复制" : "复制" }}</span>
+              <Check v-if="copiedKey === item.key" :size="16" aria-hidden="true" />
+              <Copy v-else :size="16" aria-hidden="true" />
             </button>
           </div>
         </section>
 
         <section class="converter-form-card">
-          <div class="converter-section-heading"><h3>时间戳转日期</h3></div>
-          <div class="converter-pair-row timestamp-input-row">
+          <div class="converter-section-heading"><h2>时间戳转日期</h2></div>
+          <div class="timestamp-input-row">
             <label class="converter-field">
               <span>时间戳</span>
-              <input v-model="timestampInput" class="converter-input" inputmode="numeric" placeholder="10 或 13 位时间戳" />
+              <input v-model="timestampInput" class="converter-input" inputmode="numeric" :aria-invalid="!!inputError" placeholder="10 或 13 位时间戳" />
             </label>
-            <label class="converter-field timestamp-unit-field">
+            <label class="converter-field">
               <span>单位</span>
               <select v-model="timestampUnit" class="converter-select">
                 <option value="auto">自动识别</option>
@@ -569,20 +597,20 @@ onBeforeUnmount(() => {
             </label>
           </div>
           <div class="date-result-stack">
-            <div><span>中国标准时间</span><strong>{{ timestampChinaTime || "请输入有效时间戳" }}</strong></div>
+            <div><span>中国标准时间</span><strong>{{ timestampChinaTime || "-" }}</strong></div>
             <div><span>UTC</span><strong>{{ timestampUtcTime || "-" }}</strong></div>
             <div><span>ISO 8601</span><strong>{{ timestampIsoTime || "-" }}</strong></div>
           </div>
         </section>
       </div>
 
-      <div v-else-if="activeTool === 'exchange'" class="converter-content converter-two-column">
+      <div v-else-if="activeTool === 'exchange'" class="converter-content">
         <div class="converter-form-card">
           <div class="converter-section-heading">
-            <h3>实时汇率换算</h3>
-            <button class="converter-refresh-button" type="button" :disabled="isLoadingRates" @click="loadExchangeRates(true)">
-              <RefreshCw :size="16" :class="{ spinning: isLoadingRates }" />
-              刷新汇率
+            <h2>{{ activeToolItem.title }}</h2>
+            <button class="converter-refresh-button toolbox-inline" type="button" :disabled="isLoadingRates" :aria-busy="isLoadingRates" @click="loadExchangeRates(true)">
+              <RefreshCw :size="15" :class="{ spinning: isLoadingRates }" />
+              {{ isLoadingRates ? "刷新中" : "刷新汇率" }}
             </button>
           </div>
           <label class="converter-field">
@@ -610,13 +638,11 @@ onBeforeUnmount(() => {
               </select>
             </label>
           </div>
-          <p v-if="exchangeError" class="converter-inline-error" role="alert">{{ exchangeError }}</p>
         </div>
 
-        <div class="converter-result-hero exchange-result-hero">
+        <div class="converter-result-hero exchange-result-hero" :aria-busy="isLoadingRates">
           <span>{{ exchangeAmount || "0" }} {{ exchangeFrom }}</span>
-          <strong v-if="isLoadingRates">正在获取最新汇率…</strong>
-          <strong v-else>{{ exchangeResult ? `${exchangeResult} ${exchangeTo}` : "等待汇率数据" }}</strong>
+          <strong>{{ exchangeResult ? `${exchangeResult} ${exchangeTo}` : "等待汇率数据" }}</strong>
           <p>{{ exchangeRateText }}</p>
           <footer v-if="exchangeData">
             <span>更新时间：{{ exchangeUpdatedText }}</span>
@@ -626,124 +652,76 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-else-if="activeTool === 'uppercase'" class="converter-content uppercase-layout">
-        <label class="converter-field uppercase-input-field">
-          <span>数字</span>
-          <input v-model="numberInput" class="converter-input" inputmode="decimal" placeholder="例如：12345.67" />
-          <small>支持负数与小数，整数部分最多 16 位；人民币大写不支持负数。</small>
-        </label>
-        <p v-if="!commonChinese" class="converter-inline-error">请输入有效数字。</p>
-        <div class="uppercase-results">
-          <button type="button" @click="copyText('common', commonChinese)">
-            <span>中文数字</span><strong>{{ commonChinese || "-" }}</strong>
-            <Check v-if="copiedKey === 'common'" :size="17" /><Copy v-else :size="17" />
-          </button>
-          <button type="button" @click="copyText('upper', upperChinese)">
-            <span>中文大写</span><strong>{{ upperChinese || "-" }}</strong>
-            <Check v-if="copiedKey === 'upper'" :size="17" /><Copy v-else :size="17" />
-          </button>
-          <button type="button" @click="copyText('rmb', rmbChinese)">
-            <span>人民币大写</span><strong>{{ rmbChinese || "-" }}</strong>
-            <Check v-if="copiedKey === 'rmb'" :size="17" /><Copy v-else :size="17" />
-          </button>
-        </div>
-      </div>
-
-      <div v-else-if="activeTool === 'lettercase'" class="converter-content uppercase-layout">
-        <label class="converter-field uppercase-input-field lettercase-input-field">
-          <span>英文文本</span>
-          <textarea
-            v-model="letterCaseInput"
-            class="converter-textarea"
-            spellcheck="false"
-            placeholder="请输入需要转换大小写的英文文本"
-          ></textarea>
-          <small>仅转换 A-Z / a-z，数字、中文、空格和标点会原样保留。</small>
-        </label>
-        <div class="uppercase-results lettercase-results">
-          <button type="button" @click="copyText('letter-upper', letterUppercase)">
-            <span>全部大写</span><strong>{{ letterUppercase || "-" }}</strong>
-            <Check v-if="copiedKey === 'letter-upper'" :size="17" /><Copy v-else :size="17" />
-          </button>
-          <button type="button" @click="copyText('letter-lower', letterLowercase)">
-            <span>全部小写</span><strong>{{ letterLowercase || "-" }}</strong>
-            <Check v-if="copiedKey === 'letter-lower'" :size="17" /><Copy v-else :size="17" />
-          </button>
-          <button type="button" @click="copyText('letter-title', letterTitleCase)">
-            <span>单词首字母大写</span><strong>{{ letterTitleCase || "-" }}</strong>
-            <Check v-if="copiedKey === 'letter-title'" :size="17" /><Copy v-else :size="17" />
-          </button>
-          <button type="button" @click="copyText('letter-swap', letterSwapCase)">
-            <span>大小写反转</span><strong>{{ letterSwapCase || "-" }}</strong>
-            <Check v-if="copiedKey === 'letter-swap'" :size="17" /><Copy v-else :size="17" />
-          </button>
-        </div>
-      </div>
-
-      <div v-else-if="activeTool === 'codec'" class="converter-content uppercase-layout codec-layout">
-        <div class="converter-form-card codec-form-card">
-          <label class="converter-field codec-input-field">
-            <span>操作类型</span>
-            <select v-model="codecOperation" class="converter-select">
-              <option v-for="option in codecOperationOptions" :key="option.key" :value="option.key">
-                {{ option.label }} · {{ option.description }}
-              </option>
-            </select>
-          </label>
-          <label class="converter-field codec-input-field">
-            <span>待处理文本</span>
-            <textarea
-              v-model="codecInput"
-              class="converter-textarea codec-textarea"
-              spellcheck="false"
-              :placeholder="activeCodecOperation.placeholder"
-            ></textarea>
-            <small>{{ activeCodecOperation.helper }}</small>
-          </label>
-        </div>
-        <div class="uppercase-results codec-results">
-          <button
-            type="button"
-            class="codec-result-card"
-            :class="{ 'has-error': codecResult.error && !codecResult.value }"
-            @click="copyCodecResult"
-          >
-            <span>{{ activeCodecOperation.label }}</span>
-            <strong v-if="codecResult.value">{{ codecResult.value }}</strong>
-            <em v-else>{{ codecResult.error || "等待输入" }}</em>
-            <Check v-if="copiedKey === codecResultCopyKey" :size="17" />
-            <Copy v-else :size="17" />
-          </button>
-        </div>
-      </div>
-
-      <div v-else class="converter-content base-layout">
+      <div v-else class="converter-content" :class="`${activeTool}-layout`">
         <div class="converter-form-card">
-          <label class="converter-field">
-            <span>原始进制</span>
-            <select v-model="sourceBase" class="converter-select">
-              <option v-for="option in baseOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
+          <h2>{{ activeToolItem.title }}</h2>
+          <label v-if="activeTool === 'uppercase'" class="converter-field">
+            <span>数字</span>
+            <input v-model="numberInput" class="converter-input" inputmode="decimal" :aria-invalid="!!inputError" placeholder="例如：12345.67" />
+            <small>支持负数与小数，整数部分最多 16 位。人民币大写不支持负数。</small>
           </label>
-          <label class="converter-field">
-            <span>整数</span>
-            <input v-model="baseInput" class="converter-input converter-mono-input" spellcheck="false" placeholder="请输入整数" />
-            <small>支持正负整数，可使用 0b、0x 前缀和下划线分隔。</small>
+          <label v-else-if="activeTool === 'lettercase'" class="converter-field">
+            <span>英文文本</span>
+            <textarea
+              v-model="letterCaseInput"
+              class="converter-textarea"
+              spellcheck="false"
+              placeholder="请输入需要转换大小写的英文文本"
+            ></textarea>
+            <small>仅转换 A-Z / a-z，数字、中文、空格和标点会原样保留。</small>
           </label>
-          <p v-if="!baseResult" class="converter-inline-error">输入内容与所选进制不匹配。</p>
+          <template v-else-if="activeTool === 'codec'">
+            <label class="converter-field">
+              <span>操作类型</span>
+              <select v-model="codecOperation" class="converter-select">
+                <option v-for="option in codecOperationOptions" :key="option.key" :value="option.key" :title="option.description">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+            <label class="converter-field">
+              <span>待处理文本</span>
+              <textarea
+                v-model="codecInput"
+                class="converter-textarea codec-textarea"
+                :aria-invalid="!!inputError"
+                spellcheck="false"
+                :placeholder="activeCodecOperation.placeholder"
+              ></textarea>
+              <small>{{ activeCodecOperation.helper }}</small>
+            </label>
+          </template>
+          <template v-else>
+            <label class="converter-field">
+              <span>原始进制</span>
+              <select v-model="sourceBase" class="converter-select">
+                <option v-for="option in baseOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+            </label>
+            <label class="converter-field">
+              <span>整数</span>
+              <input v-model="baseInput" class="converter-input converter-mono-input" :aria-invalid="!!inputError" spellcheck="false" placeholder="请输入整数" />
+              <small>支持正负整数，可使用 0b、0x 前缀和下划线分隔。</small>
+            </label>
+          </template>
         </div>
-        <div class="base-results">
-          <button type="button" @click="copyText('binary', baseResult?.binary)">
-            <span>二进制</span><strong>{{ baseResult?.binary || "-" }}</strong>
-            <Check v-if="copiedKey === 'binary'" :size="17" /><Copy v-else :size="17" />
-          </button>
-          <button type="button" @click="copyText('decimal', baseResult?.decimal)">
-            <span>十进制</span><strong>{{ baseResult?.decimal || "-" }}</strong>
-            <Check v-if="copiedKey === 'decimal'" :size="17" /><Copy v-else :size="17" />
-          </button>
-          <button type="button" @click="copyText('hex', baseResult?.hexadecimal)">
-            <span>十六进制</span><strong>{{ baseResult?.hexadecimal || "-" }}</strong>
-            <Check v-if="copiedKey === 'hex'" :size="17" /><Copy v-else :size="17" />
+
+        <div class="converter-results" aria-label="转化结果" role="group">
+          <button
+            v-for="item in textResults"
+            :key="item.key"
+            type="button"
+            :disabled="!item.value"
+            :class="{ 'is-copied': copiedKey === item.key }"
+            @click="copyText(item.key, item.value)"
+          >
+            <span class="converter-result-label">{{ item.label }}</span>
+            <span class="converter-copy" aria-live="polite">
+              <Check v-if="copiedKey === item.key" :size="15" />
+              <Copy v-else :size="15" />
+              {{ copiedKey === item.key ? "已复制" : "复制" }}
+            </span>
+            <strong>{{ item.value || (activeTool === "codec" && !codecInput ? "等待输入" : "-") }}</strong>
           </button>
         </div>
       </div>

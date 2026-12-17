@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock3,
   CircleHelp,
   LoaderCircle,
   ListChecks,
@@ -120,7 +121,8 @@ const bootstrapError = ref("");
 const dayLoading = ref(true);
 const dayError = ref("");
 const transactions = ref([]);
-const daySummary = ref({ expense: "0.00", income: "0.00", net: "0.00", count: 0 });
+const emptySummary = { expense: "0.00", income: "0.00", net: "0.00", count: 0 };
+const daySummary = ref(emptySummary);
 const calendarLoading = ref(true);
 const calendarError = ref("");
 const calendarDays = ref([]);
@@ -129,6 +131,7 @@ const holidayOverrides = ref([]);
 const holidayOverridesLoading = ref(true);
 const holidayOverridesError = ref("");
 useAppToastSource(bootstrapError, { type: "error", key: "accounting-bootstrap-error", actionLabel: "重新加载", onAction: loadBootstrap });
+useAppToastSource(dayError, { type: "error", key: "accounting-day-error", actionLabel: "重新加载", onAction: loadDay, duration: 0 });
 useAppToastSource(calendarError, { type: "error", key: "accounting-calendar-error", actionLabel: "重新加载", onAction: loadCalendar });
 useAppToastSource(holidayOverridesError, { type: "warning", key: "accounting-holiday-error", actionLabel: "重新加载", onAction: loadHolidayOverrides, duration: 0 });
 const kindFilter = ref("all");
@@ -245,9 +248,33 @@ const visibleCategories = computed(() => {
 });
 const hiddenCategoryCount = computed(() => Math.max(0, activeCategories.value.length - visibleCategories.value.length));
 const hasAdditionalExpenseCategories = computed(() => expenseCategories.value.length > quickExpenseCategories.value.length);
+const kindFilters = computed(() => {
+  const total = transactions.value.length;
+  const expenses = transactions.value.filter((item) => item.kind === "expense").length;
+  return [
+    { key: "all", label: "全部", count: total },
+    { key: "expense", label: "支出", count: expenses },
+    { key: "income", label: "收入", count: total - expenses }
+  ];
+});
 const filteredTransactions = computed(() => kindFilter.value === "all"
   ? transactions.value
   : transactions.value.filter((item) => item.kind === kindFilter.value));
+const transactionGroups = computed(() => {
+  const items = filteredTransactions.value;
+  if (!items.length) return [];
+  if (items.length < 5) return [{ label: "", items }];
+
+  // 沿用接口的时间和 ID 倒序，保留同一分钟内的先后顺序。
+  const groups = [];
+  for (const item of items) {
+    const hour = Number(item.transaction_time.slice(0, 2));
+    const label = hour >= 18 ? "晚上" : hour >= 12 ? "下午" : hour >= 6 ? "上午" : "凌晨";
+    if (groups.at(-1)?.label !== label) groups.push({ label, items: [] });
+    groups.at(-1).items.push(item);
+  }
+  return groups;
+});
 const calendarTotals = computed(() => new Map(calendarDays.value.map((item) => [item.date, item])));
 const holidayOverrideByDate = computed(() => new Map(
   holidayOverrides.value.map((item) => [item.date, item])
@@ -326,7 +353,8 @@ const calendarCells = computed(() => {
 });
 
 function money(value) {
-  return currencyFormatter.format(Number(value || 0));
+  // 接口以十进制字符串返回金额，直接交给 Intl 以保留大额账单的分位。
+  return currencyFormatter.format(value || 0);
 }
 
 function signedMoney(item) {
@@ -365,7 +393,7 @@ async function loadDay({ quiet = false } = {}) {
     const result = await getAccountingTransactions(props.sessionToken, selectedDate.value);
     if (requestId !== latestDayRequest) return;
     transactions.value = result.items || [];
-    daySummary.value = result.summary || { expense: "0.00", income: "0.00", net: "0.00", count: 0 };
+    daySummary.value = result.summary || emptySummary;
   } catch (error) {
     if (requestId !== latestDayRequest) return;
     dayError.value = error.message || "无法加载当天账单。";
@@ -672,7 +700,13 @@ watch(() => route.query.date, () => {
   }
 });
 
+watch([selectedDate, kindFilter], () => {
+  if (transactionListRef.value) transactionListRef.value.scrollTop = 0;
+});
+
 watch(selectedDate, () => {
+  transactions.value = [];
+  daySummary.value = emptySummary;
   void loadDay();
 });
 
@@ -759,6 +793,9 @@ onBeforeUnmount(() => {
         >
           <RefreshCw :size="17" :class="{ 'accounting-spin': dayLoading || calendarLoading || holidayOverridesLoading }" aria-hidden="true" />
         </button>
+        <button type="button" class="mobile-create-button" :disabled="bootstrapLoading || bootstrapError !== ''" @click="openCreateSheet">
+          <Plus :size="18" aria-hidden="true" />记一笔
+        </button>
       </div>
     </header>
 
@@ -841,14 +878,13 @@ onBeforeUnmount(() => {
         </section>
 
         <div class="ledger-heading">
-          <div>
-            <h2>{{ selectedDateLabel.primary }}账单</h2>
-            <p>{{ daySummary.count }} 笔记录</p>
-          </div>
+          <h2>{{ selectedDateLabel.primary }}<span>账单</span></h2>
           <div class="kind-filter" role="group" aria-label="账单类型筛选">
-            <button v-for="item in [{ key: 'all', label: '全部' }, { key: 'expense', label: '支出' }, { key: 'income', label: '收入' }]"
-              :key="item.key" type="button" :aria-pressed="kindFilter === item.key"
-              :class="{ active: kindFilter === item.key }" @click="kindFilter = item.key">{{ item.label }}</button>
+            <button v-for="item in kindFilters" :key="item.key" type="button"
+              :aria-pressed="kindFilter === item.key" :aria-label="`${item.label} ${item.count} 笔`"
+              :class="{ active: kindFilter === item.key }" @click="kindFilter = item.key">
+              {{ item.label }}<span>{{ item.count }}</span>
+            </button>
           </div>
         </div>
 
@@ -857,6 +893,7 @@ onBeforeUnmount(() => {
           class="transaction-list"
           :style="{ '--ptr-distance': `${transactionListPtr.state.distance}px` }"
           aria-live="polite"
+          :aria-busy="dayLoading"
         >
           <div class="ptr-indicator" aria-hidden="true">
             <RotateCcw :size="15" :class="{ 'is-spinning': transactionListPtr.state.refreshing }" />
@@ -865,42 +902,42 @@ onBeforeUnmount(() => {
           <div v-if="dayLoading && !transactions.length" class="transaction-skeletons" aria-label="正在加载账单">
             <div v-for="index in 4" :key="index" class="transaction-skeleton"></div>
           </div>
-          <div v-else-if="dayError" class="accounting-state is-error" role="alert">
-            <RotateCcw :size="28" aria-hidden="true" />
-            <strong>账单暂时加载失败</strong>
-            <p>{{ dayError }}</p>
-            <button type="button" @click="loadDay()">重新加载</button>
-          </div>
-          <div v-else-if="!filteredTransactions.length" class="accounting-state">
+          <div v-else-if="!filteredTransactions.length && !dayError" class="accounting-state">
             <ReceiptText :size="32" aria-hidden="true" />
             <strong>{{ transactions.length ? "没有符合筛选的账单" : "这一天还没有账单" }}</strong>
             <p>{{ transactions.length ? "切换筛选条件查看其他记录。" : "现在记下一笔，日常开销会更清楚。" }}</p>
             <button v-if="!transactions.length" type="button" :disabled="bootstrapLoading || bootstrapError !== ''" @click="openCreateSheet">记一笔</button>
           </div>
           <template v-else>
-            <button
-              v-for="item in filteredTransactions"
-              :key="item.id"
-              type="button"
-              class="transaction-row"
-              :aria-label="`${item.category_name}，${item.note || '无备注'}，${signedMoney(item)}，${item.transaction_time}`"
-              @click="openEditSheet(item, $event)"
-            >
-              <span class="transaction-icon" :data-color="item.category_color_token">
-                <component :is="iconComponent(item.category_icon)" :size="19" aria-hidden="true" />
-              </span>
-              <span class="transaction-main">
-                <strong>{{ item.category_name }}</strong>
-                <small>
-                  {{ item.note || "无备注" }}
-                  <template v-if="bootstrap.book?.isShared"> · {{ item.created_by_display_name || "未知成员" }}记录</template>
-                </small>
-              </span>
-              <span class="transaction-meta">
-                <strong :class="item.kind === 'income' ? 'is-income' : 'is-expense'">{{ signedMoney(item) }}</strong>
-                <small>{{ item.transaction_time }}<template v-if="item.account_name"> · {{ item.account_name }}</template></small>
-              </span>
-            </button>
+            <section v-for="group in transactionGroups" :key="group.label" class="transaction-group">
+              <h3 v-if="transactionGroups.length > 1" class="transaction-period">
+                <Clock3 :size="14" aria-hidden="true" />{{ group.label }}<span>{{ group.items.length }} 笔</span>
+              </h3>
+              <button
+                v-for="item in group.items"
+                :key="item.id"
+                type="button"
+                class="transaction-row"
+                :class="{ 'has-long-amount': item.amount.length > 10 }"
+                @click="openEditSheet(item, $event)"
+              >
+                <span class="transaction-icon" :data-color="item.category_color_token">
+                  <component :is="iconComponent(item.category_icon)" :size="17" aria-hidden="true" />
+                </span>
+                <span class="transaction-main">
+                  <span class="transaction-category">
+                    <strong>{{ item.category_name }}</strong>
+                    <small v-if="bootstrap.book?.isShared">{{ item.created_by_display_name || "未知成员" }}记录</small>
+                  </span>
+                  <small :title="item.note || undefined">{{ item.note || "无备注" }}</small>
+                </span>
+                <span class="transaction-meta">
+                  <span class="sr-only">{{ item.kind === "income" ? "收入" : "支出" }}</span>
+                  <strong :class="item.kind === 'income' ? 'is-income' : 'is-expense'">{{ signedMoney(item) }}</strong>
+                  <small>{{ item.transaction_time }}<template v-if="item.account_name"> · {{ item.account_name }}</template></small>
+                </span>
+              </button>
+            </section>
           </template>
         </div>
       </main>
@@ -922,15 +959,14 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <button type="button" class="mobile-create-button" :disabled="bootstrapLoading || bootstrapError !== ''" @click="openCreateSheet">
-      <Plus :size="20" aria-hidden="true" />记一笔
-    </button>
-
-    <Transition name="accounting-toast">
-      <div v-if="toast.visible" class="accounting-toast" :class="`is-${toast.type}`" role="status" aria-live="polite">
-        {{ toast.message }}
-      </div>
-    </Transition>
+    <Teleport to="body">
+      <p v-if="formError" id="accounting-form-error" class="accounting-toast is-error" role="alert">{{ formError }}</p>
+      <Transition name="accounting-toast">
+        <div v-if="toast.visible" class="accounting-toast" :class="`is-${toast.type}`" role="status" aria-live="polite">
+          {{ toast.message }}
+        </div>
+      </Transition>
+    </Teleport>
 
     <Transition name="accounting-sheet">
       <div v-if="sheetOpen" class="accounting-sheet-backdrop" :style="sheetViewportStyle" role="presentation" @click.self="closeSheet()">
@@ -989,8 +1025,6 @@ onBeforeUnmount(() => {
               <label><span>时间</span><input v-model="draft.transactionTime" type="time" /></label>
               <label class="note-field"><span>备注（可选）</span><input v-model.trim="draft.note" type="text" maxlength="500" enterkeyhint="done" autocomplete="off" autocapitalize="sentences" autocorrect="on" spellcheck="true" placeholder="例如：午餐、地铁" @keydown.enter="finishAccountingInput" /></label>
             </div>
-
-            <p v-if="formError" id="accounting-form-error" class="form-error" role="alert">{{ formError }}</p>
 
             <div v-if="discardConfirming" class="delete-confirm" role="alertdialog" aria-label="确认放弃未保存修改">
               <p>当前内容还没有保存，确定放弃这些修改吗？</p>
@@ -1101,7 +1135,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .accounting-heading-icon { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; border-radius: 13px; background: var(--accounting-primary-soft); color: var(--accounting-primary); }
 .accounting-heading h1, .ledger-heading h2, .side-hero h2, .sheet-heading h2 { margin: 0; color: var(--accounting-text); font-weight: 800; }
 .accounting-heading h1 { font-size: 18px; }
-.accounting-heading p, .ledger-heading p, .side-hero p, .side-note p, .sheet-heading p { margin: 2px 0 0; color: var(--accounting-muted); font-size: 12px; }
+.accounting-heading p, .side-hero p, .side-note p, .sheet-heading p { margin: 2px 0 0; color: var(--accounting-muted); font-size: 12px; }
 .accounting-date-button { min-height: 48px; gap: 9px; border: 1px solid var(--accounting-border); border-radius: 14px; background: var(--accounting-surface-soft); color: var(--accounting-text-soft); padding: 5px 11px; text-align: left; }
 .accounting-date-button span { display: grid; }
 .accounting-date-button strong { color: var(--accounting-text); font-size: 14px; }
@@ -1113,7 +1147,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .accounting-icon-button:hover:not(:disabled), .accounting-today-button:hover:not(:disabled), .accounting-page-switch:hover:not(:disabled) { border-color: var(--accounting-primary); background: var(--accounting-primary-soft); color: var(--accounting-primary); }
 button:disabled { cursor: not-allowed; opacity: 0.52; }
 
-.accounting-layout { display: grid; min-height: 0; flex: 1 1 0; grid-template-columns: minmax(244px, 0.78fr) minmax(420px, 1.7fr) minmax(230px, 0.72fr); gap: 12px; padding: 12px; overflow: hidden; }
+.accounting-layout { display: grid; min-height: 0; flex: 1 1 0; grid-template-columns: minmax(244px, 0.78fr) minmax(0, 1.7fr) minmax(230px, 0.72fr); gap: 12px; padding: 12px; overflow: hidden; }
 .bootstrap-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid color-mix(in srgb, var(--accounting-danger) 30%, transparent); background: color-mix(in srgb, var(--accounting-danger) 9%, var(--accounting-surface)); color: var(--accounting-danger); padding: 8px 16px; font-size: 12px; }
 .bootstrap-alert button { min-height: 36px; flex: 0 0 auto; border: 1px solid currentColor; border-radius: 9px; background: transparent; color: inherit; padding: 0 10px; font-weight: 750; }
 .accounting-calendar-panel, .accounting-ledger-panel, .accounting-side-panel { min-height: 0; border: 1px solid var(--accounting-border); border-radius: 16px; background: var(--accounting-surface); }
@@ -1157,21 +1191,51 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 .month-mini-summary small { color: var(--accounting-muted); font-size: 10px; }
 .month-mini-summary strong { overflow: hidden; color: var(--accounting-text); font-size: 12px; text-overflow: ellipsis; }
 
-.accounting-ledger-panel { display: flex; flex-direction: column; overflow: hidden; }
+.accounting-ledger-panel { container-type: inline-size; display: flex; min-width: 0; flex-direction: column; overflow: hidden; }
 .day-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 12px 0; }
 .summary-item { display: grid; gap: 4px; min-width: 0; border-radius: 13px; padding: 10px 12px; background: var(--accounting-surface-soft); }
 .summary-item span { gap: 5px; color: var(--accounting-muted); font-size: 11px; font-weight: 700; }
-.summary-item strong { overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.summary-item strong { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
 .summary-item.is-expense { background: var(--accounting-expense-soft); }
 .summary-item.is-expense strong { color: var(--accounting-expense); }
 .summary-item.is-income { background: var(--accounting-income-soft); }
 .summary-item.is-income strong { color: var(--accounting-income); }
-.ledger-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 14px 14px 10px; border-bottom: 1px solid var(--accounting-border); }
-.ledger-heading h2 { font-size: 16px; }
-.kind-filter { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--accounting-raised); }
-.kind-filter button { min-height: 40px; border: 0; border-radius: 8px; background: transparent; color: var(--accounting-muted); padding: 0 10px; font-size: 11px; font-weight: 750; }
-.kind-filter button.active { background: var(--accounting-surface); color: var(--accounting-primary); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); }
-.transaction-list { min-height: 0; flex: 1 1 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 8px 12px; }
+.ledger-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 12px; }
+.ledger-heading h2 { font-size: 16px; white-space: nowrap; }
+.kind-filter { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--accounting-raised); }
+.kind-filter button {
+  display: inline-flex;
+  min-height: 40px;
+  min-width: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--accounting-text-soft);
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.kind-filter span { font-variant-numeric: tabular-nums; font-weight: 600; }
+.kind-filter button.active { background: var(--accounting-surface); color: var(--accounting-primary); box-shadow: 0 1px 5px rgb(15 23 42 / .1); }
+.transaction-list { min-height: 0; flex: 1 1 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 12px; }
+.transaction-group { overflow: hidden; border: 1px solid var(--accounting-border); border-radius: 12px; background: var(--accounting-surface); }
+.transaction-group + .transaction-group { margin-top: 8px; }
+.transaction-period {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  background: var(--accounting-primary-soft);
+  color: var(--accounting-primary);
+  font-size: 12px;
+  font-weight: 750;
+}
+.transaction-period span { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* 下拉刷新指示器：高度跟随拉动位移增长，把列表内容自然推下去。 */
 .ptr-indicator {
@@ -1190,31 +1254,66 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 .ptr-indicator .is-spinning { animation: ptr-spin 900ms linear infinite; }
 
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
-.transaction-row { display: grid; width: 100%; min-height: 62px; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 10px; border: 0; border-bottom: 1px solid var(--accounting-border); background: transparent; color: var(--accounting-text); padding: 7px 6px; text-align: left; transition: background 160ms ease; }
-.transaction-row:hover { border-radius: 11px; background: var(--accounting-surface-soft); }
+.transaction-row {
+  display: grid;
+  width: 100%;
+  min-height: 48px;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--accounting-text);
+  padding: 5px 10px;
+  text-align: left;
+  transition: background 160ms ease;
+}
+.transaction-row + .transaction-row { border-top: 1px solid var(--accounting-border); }
+.transaction-row:hover { background: var(--accounting-surface-soft); }
+.transaction-row:focus-visible { outline-offset: -2px; border-radius: 8px; }
 .transaction-row:active, .category-grid button:active, .accounting-icon-button:active:not(:disabled), .accounting-today-button:active:not(:disabled) { background: var(--accounting-raised); }
 .transaction-icon, .category-grid button span { display: grid; place-items: center; border-radius: 12px; background: var(--accounting-raised); color: var(--accounting-text-soft); }
-.transaction-icon { width: 40px; height: 40px; }
+.transaction-icon { width: 32px; height: 32px; border-radius: 10px; }
 [data-color="orange"], [data-color="amber"] { background: #fff1dc !important; color: #b45309 !important; }
 [data-color="blue"], [data-color="cyan"] { background: #e8f4ff !important; color: #0369a1 !important; }
 [data-color="violet"], [data-color="indigo"] { background: #f0edff !important; color: #6d28d9 !important; }
 [data-color="pink"], [data-color="rose"], [data-color="red"] { background: #fff0f3 !important; color: #be123c !important; }
 [data-color="emerald"], [data-color="green"], [data-color="teal"] { background: #e8faf3 !important; color: #047857 !important; }
 :global(html.dark [data-color]) { filter: saturate(0.9) brightness(0.88); }
-.transaction-main, .transaction-meta { display: grid; min-width: 0; gap: 3px; }
-.transaction-main strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.transaction-main small, .transaction-meta small { overflow: hidden; color: var(--accounting-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.transaction-meta { justify-items: end; }
-.transaction-meta strong { font-size: 13px; font-variant-numeric: tabular-nums; }
+.transaction-main, .transaction-meta { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 1px; line-height: 1.3; }
+.transaction-category { display: flex; align-items: baseline; gap: 6px; }
+.transaction-category strong { flex-shrink: 0; font-size: 14px; }
+.transaction-main small, .transaction-meta small { overflow: hidden; color: var(--accounting-text-soft); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.transaction-meta { text-align: right; font-variant-numeric: tabular-nums; }
+.transaction-meta strong { font-size: 15px; white-space: nowrap; }
+@container (max-width: 400px) {
+  .kind-filter button { padding: 0 7px; }
+  .transaction-row { gap: 7px; padding-inline: 8px; }
+  .transaction-row.has-long-amount { grid-template-columns: 32px minmax(0, 1fr); }
+  .has-long-amount .transaction-meta { grid-column: 1 / -1; display: flex; flex-flow: row-reverse wrap; justify-content: space-between; align-items: center; gap: 4px; }
+}
+@container (max-width: 350px) {
+  .ledger-heading h2 { font-size: 14px; }
+  .ledger-heading h2 span { display: none; }
+  .kind-filter button { padding: 0 5px; gap: 3px; }
+  .transaction-meta strong { font-size: 14px; }
+}
+@media (min-width: 821px) {
+  @container (max-width: 350px) {
+    .day-summary { gap: 4px; padding-inline: 6px; }
+    .summary-item { padding-inline: 4px; }
+    .summary-item strong { font-size: 13px; }
+    .ledger-heading, .transaction-list { padding-inline: 6px; }
+  }
+}
 .is-expense { color: var(--accounting-expense); }
 .is-income { color: var(--accounting-income); }
 .transaction-skeletons { display: grid; gap: 8px; padding: 8px; }
-.transaction-skeleton { height: 58px; border-radius: 12px; background: linear-gradient(90deg, var(--accounting-raised), var(--accounting-surface-soft), var(--accounting-raised)); background-size: 200% 100%; animation: accounting-shimmer 1.2s linear infinite; }
+.transaction-skeleton { height: 48px; border-radius: 12px; background: linear-gradient(90deg, var(--accounting-raised), var(--accounting-surface-soft), var(--accounting-raised)); background-size: 200% 100%; animation: accounting-shimmer 1.2s linear infinite; }
 .accounting-state { display: grid; min-height: 260px; place-items: center; align-content: center; gap: 8px; color: var(--accounting-muted); padding: 24px; text-align: center; }
 .accounting-state strong { color: var(--accounting-text); font-size: 14px; }
 .accounting-state p { max-width: 320px; margin: 0; font-size: 12px; }
 .accounting-state button { min-height: 44px; margin-top: 4px; border: 0; border-radius: 12px; background: var(--accounting-primary); color: #fff; padding: 0 18px; font-weight: 750; }
-.accounting-state.is-error { color: var(--accounting-danger); }
 
 .accounting-side-panel { display: flex; flex-direction: column; justify-content: space-between; padding: 16px; }
 .side-hero-icon { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 15px; background: var(--accounting-primary-soft); color: var(--accounting-primary); }
@@ -1257,7 +1356,6 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 .form-grid select, .form-grid input { width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--accounting-border); border-radius: 11px; background: var(--accounting-surface-soft); color: var(--accounting-text); padding: 0 10px; outline: 0; }
 .form-grid select:focus, .form-grid input:focus { border-color: var(--accounting-primary); }
 .note-field { grid-column: 1 / -1; }
-.form-error { margin: -4px 0 0; border-radius: 10px; background: color-mix(in srgb, var(--accounting-danger) 10%, transparent); color: var(--accounting-danger); padding: 9px 11px; font-size: 12px; }
 .delete-confirm { display: grid; gap: 10px; border: 1px solid color-mix(in srgb, var(--accounting-danger) 34%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--accounting-danger) 8%, transparent); padding: 11px; }
 .delete-confirm p { margin: 0; color: var(--accounting-text-soft); font-size: 12px; line-height: 1.5; }
 .delete-confirm div { justify-content: flex-end; gap: 8px; }
@@ -1270,6 +1368,7 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 .cancel-button { border: 1px solid var(--accounting-border); background: var(--accounting-surface); color: var(--accounting-text-soft); }
 .save-button { display: flex; min-width: 98px; align-items: center; justify-content: center; gap: 6px; border: 0; background: var(--accounting-primary); color: #fff; }
 .accounting-toast { position: fixed; z-index: 60; left: 50%; bottom: max(24px, calc(12px + env(safe-area-inset-bottom))); max-width: calc(100vw - 32px); transform: translateX(-50%); border-radius: 12px; background: #0f766e; color: #fff; padding: 11px 16px; font-size: 13px; font-weight: 750; box-shadow: 0 14px 30px rgba(2, 6, 23, 0.25); }
+.accounting-toast.is-error { top: max(12px, env(safe-area-inset-top)); bottom: auto; margin: 0; width: max-content; background: #9f1239; pointer-events: none; }
 .accounting-spin { animation: accounting-spin 0.8s linear infinite; }
 
 .accounting-sheet-enter-active, .accounting-sheet-leave-active, .accounting-toast-enter-active, .accounting-toast-leave-active { transition: opacity 180ms ease; }
@@ -1280,10 +1379,24 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 @keyframes accounting-shimmer { to { background-position: -200% 0; } }
 
 @media (max-width: 1180px) {
-  .accounting-layout { grid-template-columns: minmax(230px, 0.8fr) minmax(410px, 1.6fr); }
+  .accounting-layout { grid-template-columns: minmax(230px, 0.8fr) minmax(0, 1.6fr); }
   .accounting-side-panel { display: none; }
   .accounting-page-switch { width: 44px; padding: 0; }
   .accounting-page-switch span { display: none; }
+}
+
+@media (min-width: 821px) and (max-width: 1180px) {
+  .mobile-create-button { display: inline-flex; height: 44px; padding: 0 12px; border-radius: 12px; color: var(--accounting-on-primary); font-size: 13px; white-space: nowrap; }
+  .accounting-toolbar { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .accounting-heading p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (min-width: 821px) and (max-width: 980px) {
+  .accounting-toolbar { gap: 6px; padding-inline: 10px; }
+  .accounting-heading-icon { display: none; }
+  .accounting-heading h1 { font-size: 16px; }
+  .accounting-date-actions { gap: 3px; }
+  .accounting-date-button { padding-inline: 5px; gap: 4px; }
+  .accounting-today-button, .mobile-create-button { padding-inline: 6px; }
 }
 
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
@@ -1307,14 +1420,9 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
   .summary-item { padding: 8px 9px; }
   .summary-item span { font-size: 10px; }
   .summary-item strong { font-size: 13px; }
-  .ledger-heading { align-items: center; padding: 10px 10px 8px; }
-  .ledger-heading h2 { font-size: 14px; }
-  .ledger-heading p { font-size: 10px; }
-  .kind-filter button { min-width: 44px; min-height: 44px; padding: 0 9px; }
-  .transaction-list { padding: 4px max(8px, env(safe-area-inset-right)) calc(76px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
-  .transaction-row { min-height: 62px; border-radius: 12px; border-bottom: 0; background: var(--accounting-surface); margin: 7px 0; padding: 8px 10px; box-shadow: 0 3px 12px rgba(15, 23, 42, 0.05); }
-  .transaction-main strong, .transaction-meta strong { font-size: 14px; }
-  .transaction-main small, .transaction-meta small { font-size: 12px; }
+  .kind-filter button { min-height: 44px; }
+  .transaction-list { padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right)); }
+  .transaction-row { min-height: 51px; }
   .bootstrap-alert button { min-height: 44px; }
   .mobile-create-button { position: fixed; z-index: 24; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, calc(10px + env(safe-area-inset-bottom))); display: flex; min-width: 132px; min-height: 50px; border-radius: 16px; }
   .accounting-toast { bottom: max(82px, calc(70px + env(safe-area-inset-bottom))); }
@@ -1360,19 +1468,15 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
   .summary-item { min-width: 0; padding: 12px 10px; border: 1px solid var(--accounting-border); border-radius: 16px; box-shadow: var(--mobile-card-shadow); }
   .summary-item.is-expense { background: linear-gradient(145deg, var(--accounting-expense-soft), var(--accounting-surface)); }
   .summary-item.is-income { background: linear-gradient(145deg, var(--accounting-income-soft), var(--accounting-surface)); }
-  .summary-item span, .ledger-heading p, .accounting-date-button small { font-size: 12px; }
+  .summary-item span, .accounting-date-button small { font-size: 12px; }
   .summary-item strong { font-size: clamp(16px, 4.5vw, 20px); line-height: 1.4; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .ledger-heading { padding: 12px; gap: 8px; flex-wrap: wrap; }
-  .ledger-heading h2 { font-size: 16px; }
-  .transaction-main strong, .transaction-meta strong { font-size: 15px; }
-  .transaction-row { border: 1px solid var(--accounting-border); border-radius: 16px; box-shadow: var(--mobile-card-shadow); }
   .mobile-create-button { background: linear-gradient(135deg, #0f766e, #115e59); color: #fff; box-shadow: 0 8px 24px rgb(15 118 110 / .28); }
   html.dark .mobile-create-button { background: linear-gradient(135deg, #5eead4, #99f6e4); color: #042f2e; }
   .accounting-sheet { border-top: 1px solid var(--accounting-border); }
 }
 @media (max-width: 820px) and (max-height: 650px) {
   .accounting-state { min-height: 150px; padding: 16px; }
-  .accounting-state:not(.is-error) button { display: none; }
+  .accounting-state button { display: none; }
 }
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
   .accounting-page, html.dark .accounting-page {

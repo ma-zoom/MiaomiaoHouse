@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { ChevronRight, CalendarDays, Sun } from "@lucide/vue";
 import { dateFacts, lunarYear } from "../../utils/calendarAlmanac.js";
 import CalendarStrip from "./CalendarStrip.vue";
+import CalendarMonthStats from "./CalendarMonthStats.vue";
 import landscape from "../../assets/calendar-landscape.png";
 const props = defineProps({ view: String, day: Object, days: Array, info: Object });
 const emit = defineEmits(["go", "policy", "holidays"]);
@@ -66,14 +67,18 @@ const visibleDays = computed(() => props.days?.filter(Boolean) ?? []);
         <div class="alm-line">
           <span>年度进度</span><b>第 {{ facts.number }} 天 · 还剩 {{ facts.remaining }} 天</b>
         </div>
-        <section v-if="facts.month.length" class="alm-group">
-          <h3><Sun :size="15" />本月节气<small v-if="facts.month[0].estimated">推算</small></h3>
+        <section v-if="facts.month.length" class="alm-group alm-season">
+          <h3>
+            <Sun :size="15" />本月节气<small v-if="facts.month[0].estimated">推算</small>
+            <span>共 {{ facts.month.length }} 个</span>
+          </h3>
           <div class="alm-terms">
             <button
               v-for="term in facts.month"
               :key="term.date"
               type="button"
               :class="{ selected: term.date === day.date }"
+              :aria-pressed="term.date === day.date"
               @click="emit('go', view, term.date)"
             >
               {{ term.name }} <b>{{ Number(term.date.slice(-2)) }} 日</b>
@@ -81,22 +86,19 @@ const visibleDays = computed(() => props.days?.filter(Boolean) ?? []);
           </div>
         </section>
         <section class="alm-group alm-month-stats">
-          <h3><CalendarDays :size="15" />本月班休<small v-if="info.estimated">预计</small></h3>
+          <h3>
+            <CalendarDays :size="15" />本月班休<small v-if="info.estimated">预计</small>
+            <span>共 {{ info.month.days.length }} 天</span>
+          </h3>
           <div class="alm-stats">
-            <span
-              >工作 <b>{{ info.month.work }}</b> 天</span
-            ><span
-              >休息 <b>{{ info.month.rest }}</b> 天</span
-            >
-            <span
-              >补班 <b>{{ info.month.shifts.length }}</b> 天</span
-            >
+            <CalendarMonthStats :month="info.month" />
           </div>
         </section>
         <section v-if="next" class="alm-group alm-break">
           <h3>
             <CalendarDays :size="15" />{{ next.daysLeft ? "下次放假" : "假期中" }}
             <small v-if="next.estimated || info.estimated">预计</small>
+            <span>{{ next.daysLeft ? "距所选日 " + next.daysLeft + " 天" : "还剩 " + next.remaining + " 天" }}</span>
           </h3>
           <button type="button" class="alm-line alm-next" @click="emit('go', view, next.start)">
             <span>{{ next.name }} · 连休 {{ next.rest }} 天</span>

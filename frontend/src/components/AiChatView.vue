@@ -5,28 +5,28 @@ import {
   Bot,
   Check,
   Copy,
+  Ellipsis,
   ExternalLink,
   Globe2,
   History,
   Loader2,
-  MessageSquareText,
   Pencil,
   Plus,
+  Search,
   Send,
   Square,
-  Trash2,
   X
 } from "@lucide/vue";
 import {
   createAiChatConversation,
-  deleteAiChatConversation,
   getAiChatConversations,
   getAiChatMessages,
   getAiChatModels,
-  renameAiChatConversation,
   streamAiChatReply
 } from "../api/client.js";
 import { useAppToastSource } from "../utils/appToast.js";
+import { groupChatHistory } from "../utils/aiChatHistory.js";
+import AiChatConversationDialog from "./AiChatConversationDialog.vue";
 
 const props = defineProps({
   sessionToken: { type: String, required: true }
@@ -57,6 +57,16 @@ const isThinking = ref(false);
 const isSearching = ref(false);
 const webSearchEnabled = ref(false);
 const isHistoryOpen = ref(false);
+const historyQuery = ref("");
+const historyToday = ref(new Date());
+const history = computed(() => groupChatHistory(conversations.value, historyQuery.value, historyToday.value));
+const historyListRef = ref(null);
+const historySearchRef = ref(null);
+const historyTriggerRef = ref(null);
+const historyCloseRef = ref(null);
+const editingConversation = ref(null);
+let midnightTimer;
+let drawerMediaQuery;
 const errorMessage = ref("");
 useAppToastSource(errorMessage, { type: "error", key: "ai-chat-error" });
 const copiedMessageId = ref(null);
@@ -160,12 +170,37 @@ function renderMessage(content) {
   return markdown.render(String(content || ""));
 }
 
+function updateHistoryDay() {
+  const now = new Date();
+  historyToday.value = now;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  window.clearTimeout(midnightTimer);
+  midnightTimer = window.setTimeout(updateHistoryDay, tomorrow - now);
+}
+
+function closeHistory() {
+  isHistoryOpen.value = false;
+}
+
+watch(isHistoryOpen, (open) => {
+  const target = open ? historyCloseRef.value : historyTriggerRef.value;
+  target?.focus({ preventScroll: true });
+}, { flush: "post" });
+
+watch(historyQuery, () => {
+  if (historyListRef.value) historyListRef.value.scrollTop = 0;
+});
+
+function clearHistorySearch() {
+  historyQuery.value = "";
+  historySearchRef.value?.focus({ preventScroll: true });
+}
+
 function formatConversationTime(value) {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  const today = new Date();
-  if (date.toDateString() === today.toDateString()) {
+  if (date.toDateString() === historyToday.value.toDateString()) {
     return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
   }
   return date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
@@ -239,6 +274,8 @@ async function createConversation() {
       title: "新对话"
     });
     conversations.value = [result.item, ...conversations.value];
+    historyQuery.value = "";
+    if (historyListRef.value) historyListRef.value.scrollTop = 0;
     activeConversation.value = result.item;
     messages.value = [];
     draft.value = "";
@@ -263,36 +300,18 @@ async function selectConversation(conversation) {
   await loadMessages(conversation);
 }
 
-async function renameConversation(conversation) {
-  if (!conversation || isGenerating.value) return;
-  const title = window.prompt("修改会话标题", conversation.title);
-  if (title === null || !title.trim() || title.trim() === conversation.title) return;
-  try {
-    const result = await renameAiChatConversation(props.sessionToken, conversation.id, {
-      title,
-      revision: conversation.revision
-    });
-    if (activeConversation.value?.id === result.item.id) activeConversation.value = result.item;
-    conversations.value = conversations.value.map((item) => item.id === result.item.id ? result.item : item);
-  } catch (error) {
-    errorMessage.value = error.message || "重命名失败。";
-  }
+function onConversationRenamed(item) {
+  if (activeConversation.value?.id === item.id) activeConversation.value = item;
+  // 重命名会更新 updatedAt，立即与下次加载时的顺序保持一致。
+  conversations.value = [item, ...conversations.value.filter((entry) => entry.id !== item.id)];
 }
 
-async function removeConversation(conversation) {
-  if (isGenerating.value) return;
-  if (!window.confirm(`确定删除“${conversation.title}”吗？`)) return;
-  try {
-    await deleteAiChatConversation(props.sessionToken, conversation.id);
-    conversations.value = conversations.value.filter((item) => item.id !== conversation.id);
-    if (activeConversation.value?.id === conversation.id) {
-      activeConversation.value = null;
-      messages.value = [];
-      if (conversations.value[0]) await loadMessages(conversations.value[0]);
-    }
-  } catch (error) {
-    errorMessage.value = error.message || "删除会话失败。";
-  }
+async function onConversationDeleted(id) {
+  conversations.value = conversations.value.filter((item) => item.id !== id);
+  if (activeConversation.value?.id !== id) return;
+  activeConversation.value = null;
+  messages.value = [];
+  if (conversations.value[0]) await loadMessages(conversations.value[0]);
 }
 
 function createClientRequestId() {
@@ -472,6 +491,9 @@ function useSuggestion(text) {
 }
 
 onMounted(() => {
+  updateHistoryDay();
+  drawerMediaQuery = window.matchMedia("(max-width: 1100px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 1180px) and (max-height: 500px)");
+  drawerMediaQuery.addEventListener?.("change", closeHistory);
   mobileInputMediaQuery = window.matchMedia("(max-width: 820px), (hover: none) and (pointer: coarse)");
   syncMobileInputMode(mobileInputMediaQuery);
   mobileInputMediaQuery.addEventListener?.("change", syncMobileInputMode);
@@ -480,6 +502,8 @@ onMounted(() => {
   void initialize();
 });
 onBeforeUnmount(() => {
+  window.clearTimeout(midnightTimer);
+  drawerMediaQuery?.removeEventListener?.("change", closeHistory);
   streamController?.abort();
   mobileInputMediaQuery?.removeEventListener?.("change", syncMobileInputMode);
   window.visualViewport?.removeEventListener("resize", handleViewportChange);
@@ -498,7 +522,9 @@ onBeforeUnmount(() => {
     ></button>
 
     <aside
+      id="ai-chat-history"
       class="ai-chat-history"
+      aria-label="历史会话与新建对话"
       :class="{ 'is-open': isHistoryOpen }"
       @touchstart.passive="handleDrawerTouchStart"
       @touchmove.passive="handleDrawerTouchMove"
@@ -508,28 +534,27 @@ onBeforeUnmount(() => {
       @pointerup="handleDrawerPointerUp"
     >
       <div class="ai-chat-history-heading">
-        <div>
-          <p class="ai-chat-eyebrow">AI WORKSPACE</p>
-          <h1>AI 对话</h1>
-        </div>
-        <button type="button" class="ai-chat-icon-button ai-chat-history-close" aria-label="关闭对话历史" @click="isHistoryOpen = false">
+        <h1><Bot :size="20" aria-hidden="true" />{{ providers.length ? "新对话设置" : "AI 对话" }}</h1>
+        <button ref="historyCloseRef" type="button" class="ai-chat-icon-button ai-chat-history-close" aria-label="关闭对话历史" @click="closeHistory">
           <X :size="19" />
         </button>
       </div>
 
-      <div v-if="providers.length" class="ai-chat-model-picker">
-        <label>
-          <span>服务商</span>
-          <select v-model="selectedProviderKey" :disabled="isGenerating || isCreatingConversation">
-            <option v-for="provider in providers" :key="provider.key" :value="provider.key">{{ provider.label }}</option>
-          </select>
-        </label>
-        <label>
-          <span>模型</span>
-          <select v-model="selectedModelKey" :disabled="isGenerating || isCreatingConversation">
-            <option v-for="model in availableModels" :key="model.key" :value="model.key">{{ model.label }}</option>
-          </select>
-        </label>
+      <div v-if="providers.length" class="ai-chat-model-picker" role="group" aria-label="新对话使用的服务商和模型">
+        <div class="ai-chat-model-fields">
+          <label>
+            <span>服务商</span>
+            <select v-model="selectedProviderKey" :disabled="isGenerating || isCreatingConversation">
+              <option v-for="provider in providers" :key="provider.key" :value="provider.key">{{ provider.label }}</option>
+            </select>
+          </label>
+          <label>
+            <span>模型</span>
+            <select v-model="selectedModelKey" :disabled="isGenerating || isCreatingConversation">
+              <option v-for="model in availableModels" :key="model.key" :value="model.key">{{ model.label }}</option>
+            </select>
+          </label>
+        </div>
         <button
           type="button"
           class="ai-chat-new-button"
@@ -542,53 +567,74 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="ai-chat-history-label">
-        <span>历史记录</span>
-        <span>{{ conversations.length }}</span>
+      <div class="ai-chat-history-search" role="search">
+        <Search :size="16" aria-hidden="true" />
+        <input
+          ref="historySearchRef"
+          v-model="historyQuery"
+          type="text"
+          placeholder="搜索历史会话"
+          aria-label="搜索历史会话标题"
+          @keydown.esc.stop="historyQuery ? clearHistorySearch() : closeHistory()"
+        />
+        <span aria-live="polite">{{ history.count }}<span class="sr-only"> 条会话</span></span>
+        <button v-if="historyQuery" type="button" aria-label="清空搜索" @click="clearHistorySearch">
+          <X :size="16" aria-hidden="true" />
+        </button>
       </div>
-      <div class="ai-chat-conversation-list" role="list">
-        <p v-if="!conversations.length && !isBooting" class="ai-chat-history-empty">还没有对话记录</p>
-        <article
-          v-for="conversation in conversations"
-          :key="conversation.id"
-          class="ai-chat-conversation-item"
-          :class="{ active: activeConversation?.id === conversation.id }"
-          role="listitem"
-        >
-          <button type="button" class="ai-chat-conversation-open" :disabled="isGenerating" @click="selectConversation(conversation)">
-            <MessageSquareText :size="17" aria-hidden="true" />
-            <span>
-              <strong>{{ conversation.title }}</strong>
-              <small>{{ conversation.modelKey }} · {{ formatConversationTime(conversation.updatedAt) }}</small>
-            </span>
-          </button>
-          <button
-            type="button"
-            class="ai-chat-conversation-action ai-chat-conversation-rename"
-            :disabled="isGenerating"
-            :aria-label="`重命名对话：${conversation.title}`"
-            title="重命名对话"
-            @click="renameConversation(conversation)"
-          >
-            <Pencil :size="15" />
-          </button>
-          <button
-            type="button"
-            class="ai-chat-conversation-action ai-chat-conversation-delete"
-            :disabled="isGenerating"
-            :aria-label="`删除对话：${conversation.title}`"
-            title="删除对话"
-            @click="removeConversation(conversation)"
-          >
-            <Trash2 :size="15" />
-          </button>
-        </article>
+      <div ref="historyListRef" class="ai-chat-conversation-list">
+        <p v-if="!history.count && !isBooting" class="ai-chat-history-empty">
+          {{ historyQuery.trim() ? "未找到匹配的会话" : "还没有对话记录" }}
+        </p>
+        <section v-for="group in history.groups" :key="group.label" class="ai-chat-history-group">
+          <h2>{{ group.label }}<span>{{ group.items.length }}</span></h2>
+          <ul>
+            <li v-for="conversation in group.items" :key="conversation.id"
+              class="ai-chat-conversation-item" :class="{ active: activeConversation?.id === conversation.id }">
+              <button
+                type="button"
+                class="ai-chat-conversation-open"
+                :disabled="isGenerating || isCreatingConversation"
+                :aria-current="activeConversation?.id === conversation.id ? 'true' : undefined"
+                :title="conversation.title"
+                @click="selectConversation(conversation)"
+              >
+                <strong>{{ conversation.title }}</strong>
+                <small>
+                  <span>{{ conversation.modelKey }}</span>
+                  <time v-if="conversation.updatedAt" :datetime="conversation.updatedAt">{{ formatConversationTime(conversation.updatedAt) }}</time>
+                </small>
+              </button>
+              <button
+                type="button"
+                class="ai-chat-conversation-action"
+                :disabled="isGenerating || isCreatingConversation || isLoadingMessages"
+                :aria-label="`管理对话：${conversation.title}`"
+                aria-haspopup="dialog"
+                title="重命名或删除"
+                @click="editingConversation = conversation"
+              >
+                <Ellipsis :size="18" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+        </section>
       </div>
     </aside>
 
-    <main class="ai-chat-main">
+    <AiChatConversationDialog
+      v-if="editingConversation"
+      :conversation="editingConversation"
+      :session-token="sessionToken"
+      @renamed="onConversationRenamed"
+      @deleted="onConversationDeleted"
+      @close="editingConversation = null"
+    />
+
+    <main class="ai-chat-main" :inert="isHistoryOpen">
       <header class="ai-chat-main-header">
-        <button type="button" class="ai-chat-icon-button ai-chat-history-trigger" aria-label="打开对话历史" @click="isHistoryOpen = true">
+        <button ref="historyTriggerRef" type="button" class="ai-chat-icon-button ai-chat-history-trigger"
+          aria-label="打开对话历史" aria-controls="ai-chat-history" :aria-expanded="isHistoryOpen" @click="isHistoryOpen = true">
           <History :size="19" />
         </button>
         <div class="ai-chat-title-block">
@@ -602,10 +648,11 @@ onBeforeUnmount(() => {
           v-if="activeConversation"
           type="button"
           class="ai-chat-icon-button"
-          :disabled="isGenerating"
+          :disabled="isGenerating || isCreatingConversation || isLoadingMessages"
           aria-label="修改会话标题"
+          aria-haspopup="dialog"
           title="修改标题"
-          @click="renameConversation(activeConversation)"
+          @click="editingConversation = activeConversation"
         >
           <Pencil :size="17" />
         </button>
@@ -804,18 +851,25 @@ onBeforeUnmount(() => {
 }
 
 .ai-chat-history {
+  --history-surface: #fff;
+  --history-ink: #243449;
+  --history-secondary: #52657a;
+  --history-accent: #0f766e;
+  --history-tint: #e5f5f1;
+  --history-hover: #edf2f6;
+  --history-control-height: 36px;
+  overflow-anchor: none;
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
   border-right: 1px solid var(--chat-border);
   background: rgba(248, 250, 252, 0.92);
-  padding: 18px 14px 12px;
+  padding: 12px 10px 10px;
 }
 
 .ai-chat-history-heading,
 .ai-chat-main-header,
-.ai-chat-history-label,
 .ai-chat-composer-label,
 .ai-chat-message-meta {
   display: flex;
@@ -824,10 +878,19 @@ onBeforeUnmount(() => {
 }
 
 .ai-chat-history-heading h1 {
-  margin: 2px 0 0;
-  color: #0f172a;
-  font-size: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 0 4px;
+  color: var(--history-ink);
+  font-size: 17px;
+  font-weight: 750;
   line-height: 1.2;
+}
+
+.ai-chat-history-heading h1 svg {
+  color: var(--history-accent);
 }
 
 .ai-chat-eyebrow {
@@ -876,6 +939,7 @@ onBeforeUnmount(() => {
 
 .ai-chat-icon-button:disabled,
 .ai-chat-new-button:disabled,
+.ai-chat-conversation-action:disabled,
 .ai-chat-conversation-open:disabled {
   cursor: not-allowed;
   opacity: 0.5;
@@ -889,32 +953,47 @@ onBeforeUnmount(() => {
 
 .ai-chat-model-picker {
   display: grid;
-  gap: 9px;
-  margin-top: 18px;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ai-chat-model-fields,
+.ai-chat-history-search {
+  border: 1px solid var(--chat-border);
+  border-radius: 11px;
+  background: var(--history-surface);
+  color: var(--history-secondary);
 }
 
 .ai-chat-model-picker label {
   display: grid;
-  gap: 5px;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: center;
+  padding: 0 6px 0 10px;
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.ai-chat-model-picker label > span,
-.ai-chat-composer-label,
-.ai-chat-history-label {
-  color: var(--chat-muted);
-  font-size: 11px;
-  font-weight: 750;
-}
+.ai-chat-model-picker label + label { border-top: 1px solid var(--chat-border); }
 
 .ai-chat-model-picker select {
   width: 100%;
-  min-height: 40px;
-  border: 1px solid var(--chat-border);
-  border-radius: 9px;
-  background: #fff;
-  color: #1e293b;
-  padding: 0 10px;
+  min-width: 0;
+  min-height: var(--history-control-height);
+  border: 0;
+  border-radius: 6px;
+  background: var(--history-surface);
+  color: var(--history-ink);
+  padding-inline: 3px;
+  text-overflow: ellipsis;
   font-size: 13px;
+  cursor: pointer;
+}
+
+.ai-chat-composer-label {
+  color: var(--chat-muted);
+  font-size: 11px;
+  font-weight: 750;
 }
 
 .ai-chat-new-button,
@@ -939,106 +1018,154 @@ onBeforeUnmount(() => {
   background: #115e59;
 }
 
-.ai-chat-history-label {
-  margin: 20px 4px 8px;
+.ai-chat-history-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: var(--history-control-height);
+  padding-inline: 10px 6px;
+  margin: 12px 0 8px;
+}
+
+.ai-chat-history-search:focus-within,
+.ai-chat-model-fields:focus-within {
+  border-color: var(--history-accent);
+  box-shadow: 0 0 0 2px var(--history-tint);
+}
+
+.ai-chat-history-search input {
+  min-width: 0;
+  flex: 1;
+  height: calc(var(--history-control-height) - 2px);
+  border: 0;
+  padding: 0;
+  outline: none;
+  color: var(--history-ink);
+  background: transparent;
+  font-size: 13px;
+}
+
+.ai-chat-history-search input::placeholder { color: var(--history-secondary); }
+.ai-chat-history-search > span, .ai-chat-history-group h2 span {
+  padding-inline: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .ai-chat-conversation-list {
   min-height: 0;
   flex: 1 1 auto;
   overflow-y: auto;
+  overflow-anchor: none;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--chat-border) transparent;
 }
 
 .ai-chat-history-empty {
   margin: 28px 6px;
-  color: #94a3b8;
+  color: var(--history-secondary);
   font-size: 13px;
   text-align: center;
 }
 
+.ai-chat-history-group + .ai-chat-history-group { margin-top: 6px; }
+.ai-chat-history-group h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  margin: 0;
+  padding-inline: 10px 6px;
+  border-radius: 7px;
+  color: var(--history-secondary);
+  background: var(--history-hover);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ai-chat-history-group ul { padding: 0; margin: 0; list-style: none; }
+
 .ai-chat-conversation-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 32px 32px;
+  grid-template-columns: minmax(0, 1fr) var(--history-control-height);
   align-items: center;
-  gap: 2px;
-  margin-bottom: 4px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  transition: background-color 160ms ease, border-color 160ms ease;
+  border-radius: 9px;
+  transition: background-color 160ms ease;
 }
 
-.ai-chat-conversation-item:hover,
+.ai-chat-conversation-item:hover { background: var(--history-hover); }
 .ai-chat-conversation-item.active {
-  border-color: rgba(15, 118, 110, 0.18);
-  background: #ecfdf5;
+  background: var(--history-tint);
+  box-shadow: inset 3px 0 var(--history-accent);
 }
 
 .ai-chat-conversation-open {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 2px;
   min-width: 0;
-  min-height: 54px;
-  align-items: center;
-  gap: 9px;
+  min-height: 46px;
+  padding: 4px 2px 4px 10px;
   border: 0;
+  border-radius: inherit;
   background: transparent;
-  color: #64748b;
-  padding: 7px 5px 7px 9px;
   text-align: left;
+  color: var(--history-secondary);
   cursor: pointer;
 }
 
-.ai-chat-conversation-open > span {
-  min-width: 0;
-}
-
 .ai-chat-conversation-open strong,
-.ai-chat-conversation-open small {
-  display: block;
+.ai-chat-conversation-open small span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .ai-chat-conversation-open strong {
-  color: #334155;
+  color: var(--history-ink);
   font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.ai-chat-conversation-item.active .ai-chat-conversation-open strong { color: var(--history-accent); font-weight: 750; }
+.ai-chat-conversation-open small {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px;
+  font-size: 11px;
   line-height: 1.35;
 }
 
-.ai-chat-conversation-open small {
-  margin-top: 3px;
-  color: #94a3b8;
-  font-size: 10px;
-}
+.ai-chat-conversation-open time { flex: none; font-variant-numeric: tabular-nums; }
 
-.ai-chat-conversation-action {
+.ai-chat-conversation-action,
+.ai-chat-history-search button {
   display: grid;
-  width: 32px;
-  height: 44px;
   place-items: center;
+  width: var(--history-control-height);
+  height: var(--history-control-height);
+  padding: 0;
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #94a3b8;
+  color: var(--history-secondary);
   cursor: pointer;
-  opacity: 0;
 }
 
-.ai-chat-conversation-item:hover .ai-chat-conversation-action,
-.ai-chat-conversation-action:focus-visible {
-  opacity: 1;
+.ai-chat-conversation-action { height: 44px; }
+.ai-chat-history-search button { margin: -1px -6px -1px 0; }
+.ai-chat-conversation-action:hover:not(:disabled),
+.ai-chat-history-search button:hover {
+  background: var(--history-surface);
+  color: var(--history-accent);
 }
-
-.ai-chat-conversation-rename:hover {
-  background: #f0fdfa;
-  color: var(--chat-primary);
-}
-
-.ai-chat-conversation-delete:hover {
-  background: #fff1f2;
-  color: #be123c;
-}
+.ai-chat-conversation-open:focus-visible,
+.ai-chat-conversation-action:focus-visible,
+.ai-chat-history-search button:focus-visible { outline: 2px solid var(--history-accent); outline-offset: -2px; }
 
 .ai-chat-main {
   display: grid;
@@ -1530,11 +1657,6 @@ onBeforeUnmount(() => {
 @media (min-width: 821px) and (max-height: 720px) {
   .ai-chat-history { padding-block: 12px 8px; }
   .ai-chat-history-heading h1 { font-size: 18px; }
-  .ai-chat-model-picker { gap: 6px; margin-top: 10px; }
-  .ai-chat-model-picker select { min-height: 36px; }
-  .ai-chat-new-button { min-height: 40px; }
-  .ai-chat-history-label { margin-block: 10px 6px; }
-  .ai-chat-conversation-open { min-height: 48px; }
   .ai-chat-main-header { min-height: 56px; padding-block: 6px; }
   .ai-chat-message-stack { padding-block: 16px 20px; }
   .ai-chat-message { margin-bottom: 18px; }
@@ -1546,8 +1668,6 @@ onBeforeUnmount(() => {
   .ai-chat-eyebrow,
   .ai-chat-composer-label,
   .ai-chat-composer-shell > p { display: none; }
-  .ai-chat-model-picker { margin-top: 8px; }
-  .ai-chat-history-label { margin-top: 8px; }
   .ai-chat-main-header { min-height: 52px; }
   .ai-chat-composer textarea { max-height: 104px; }
 }
@@ -1578,6 +1698,7 @@ onBeforeUnmount(() => {
   }
 
   .ai-chat-history {
+    --history-control-height: 44px;
     position: fixed;
     z-index: 92;
     inset: 0 auto 0 0;
@@ -1585,7 +1706,7 @@ onBeforeUnmount(() => {
     height: 100dvh;
     visibility: hidden;
     transform: translateX(-105%);
-    padding: calc(14px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));
+    padding: calc(8px + env(safe-area-inset-top)) 12px calc(8px + env(safe-area-inset-bottom));
     border-radius: 0 22px 22px 0;
     -webkit-backdrop-filter: blur(25px) saturate(180%);
     backdrop-filter: blur(25px) saturate(180%);
@@ -1611,12 +1732,15 @@ onBeforeUnmount(() => {
 
   .ai-chat-history-close,
   .ai-chat-history-trigger { display: inline-grid; }
-  .ai-chat-model-picker select { min-height: 44px; border-radius: 11px; }
+  .ai-chat-model-picker { margin-top: 6px; }
+  .ai-chat-history-search { margin-top: 10px; }
+  .ai-chat-history-search input { font-size: 16px; }
+  .ai-chat-history-search input::placeholder { font-size: 14px; }
+  .ai-chat-conversation-open { min-height: 48px; }
+  .ai-chat-conversation-open strong { font-size: 14px; }
+  .ai-chat-conversation-open small { font-size: 12px; }
   .ai-chat-new-button { border-radius: 12px; font-weight: 700; min-height: 44px; }
   .ai-chat-new-button:active:not(:disabled) { transform: scale(0.97); }
-  .ai-chat-conversation-item { border-radius: 12px; transition: transform 0.15s ease, background-color 0.15s ease; }
-  .ai-chat-conversation-item:active { transform: scale(0.98); }
-  .ai-chat-conversation-action { width: 44px; opacity: 1; }
   .ai-chat-error button,
   .ai-chat-message-meta button { min-width: 44px; min-height: 44px; border-radius: 8px; }
 
@@ -1857,9 +1981,15 @@ onBeforeUnmount(() => {
   }
 
   .ai-chat-history {
-    width: min(42%, 330px);
+    width: min(100%, clamp(285px, 42%, 330px));
     height: 100%;
   }
+}
+
+@media (max-height: 520px) {
+  .ai-chat-history { overflow-y: auto; }
+  .ai-chat-conversation-list { flex: none; overflow: visible; }
+  .ai-chat-history-search, .ai-chat-history-heading { flex-shrink: 0; }
 }
 
 :global(html.dark .ai-chat-view),
@@ -1894,7 +2024,6 @@ onBeforeUnmount(() => {
 :global(html.dark .ai-chat-empty-state h2),
 :global(html.dark .ai-chat-welcome h2),
 :global(html.dark .ai-chat-config-state h2) { color: #f8fafc; }
-:global(html.dark .ai-chat-model-picker select),
 :global(html.dark .ai-chat-icon-button),
 :global(html.dark .ai-chat-suggestions button),
 :global(html.dark .ai-chat-source-list a) { background: #1e293b; color: #e2e8f0; }
@@ -1924,9 +2053,6 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 10px rgba(45, 212, 191, 0.4);
 }
 
-:global(html.dark .ai-chat-conversation-item:hover),
-:global(html.dark .ai-chat-conversation-item.active) { background: rgba(13, 148, 136, 0.16); }
-:global(html.dark .ai-chat-conversation-open strong),
 :global(html.dark .ai-chat-markdown),
 :global(html.dark .ai-chat-suggestions button),
 :global(html.dark .ai-chat-composer textarea) { color: #e2e8f0 !important; }
@@ -1951,6 +2077,13 @@ onBeforeUnmount(() => {
 }
 :global(html.dark .ai-chat-history),
 :global([data-theme="maDark"] .ai-chat-history) {
+  --history-surface: #182638;
+  --history-ink: #f1f5f9;
+  --history-secondary: #b4c4d6;
+  --history-accent: #5eead4;
+  --history-tint: #143c3e;
+  --history-hover: #213044;
+  color-scheme: dark;
   background: rgba(15, 23, 42, 0.9) !important;
   border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
   box-shadow: 10px 0 35px rgba(0, 0, 0, 0.4);

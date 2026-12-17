@@ -1,8 +1,9 @@
 <script setup>
 import { computed, nextTick, ref } from "vue";
-import { ArrowRight, Check, Copy, FileCode2, Play, Sparkles, Trash2 } from "@lucide/vue";
+import { AlignLeft, Check, Copy, FileCode2, Play, Sparkles, Trash2 } from "@lucide/vue";
 import { formatCode } from "../utils/formatCode.js";
 import { useAppToastSource } from "../utils/appToast.js";
+import { useToolboxCopy } from "../utils/useToolboxCopy.js";
 
 const formatTypes = [
   { key: "html", label: "HTML", extension: ".html" },
@@ -28,9 +29,9 @@ const result = ref("");
 const errorMessage = ref("");
 useAppToastSource(errorMessage, { type: "error", key: "formatter-error" });
 const isFormatting = ref(false);
-const copied = ref(false);
+const { copiedKey, copyText, resetCopy } = useToolboxCopy("formatter-copy");
+const copied = computed(() => copiedKey.value === "result");
 const sourceEditor = ref(null);
-let copiedTimerId = 0;
 
 const activeFormat = computed(() => {
   return formatTypes.find((item) => item.key === activeType.value) ?? formatTypes[0];
@@ -44,7 +45,7 @@ function selectType(type) {
   source.value = "";
   result.value = "";
   errorMessage.value = "";
-  copied.value = false;
+  resetCopy();
   void nextTick(() => sourceEditor.value?.focus());
 }
 
@@ -52,7 +53,7 @@ function fillSample() {
   source.value = samples[activeType.value];
   result.value = "";
   errorMessage.value = "";
-  copied.value = false;
+  resetCopy();
   void nextTick(() => sourceEditor.value?.focus());
 }
 
@@ -60,7 +61,7 @@ function clearContent() {
   source.value = "";
   result.value = "";
   errorMessage.value = "";
-  copied.value = false;
+  resetCopy();
   void nextTick(() => sourceEditor.value?.focus());
 }
 
@@ -71,16 +72,16 @@ function getFriendlyError(error) {
 }
 
 async function handleFormat() {
+  resetCopy();
   if (!source.value.trim()) {
     result.value = "";
-    errorMessage.value = "请先在左侧输入需要格式化的内容。";
+    errorMessage.value = "请先输入需要格式化的内容。";
     sourceEditor.value?.focus();
     return;
   }
 
   isFormatting.value = true;
   errorMessage.value = "";
-  copied.value = false;
 
   try {
     result.value = await formatCode(activeType.value, source.value);
@@ -92,48 +93,9 @@ async function handleFormat() {
   }
 }
 
-async function writeClipboard(text) {
-  if (navigator.clipboard && window.isSecureContext) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch {
-      // 部分内嵌浏览器会拒绝剪贴板权限，继续使用兼容方案。
-    }
-  }
-
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.select();
-  const copiedSuccessfully = document.execCommand("copy");
-  textarea.remove();
-
-  if (!copiedSuccessfully) {
-    throw new Error("浏览器未允许复制操作。");
-  }
-}
-
-async function copyResult() {
-  if (!result.value) {
-    errorMessage.value = "请先完成格式化，再复制结果。";
-    return;
-  }
-
-  try {
-    await writeClipboard(result.value);
-    errorMessage.value = "";
-    copied.value = true;
-    window.clearTimeout(copiedTimerId);
-    copiedTimerId = window.setTimeout(() => {
-      copied.value = false;
-    }, 1800);
-  } catch {
-    errorMessage.value = "复制失败，请选中右侧内容后手动复制。";
-  }
+function copyResult() {
+  errorMessage.value = "";
+  void copyText("result", result.value);
 }
 
 function handleEditorKeydown(event) {
@@ -145,24 +107,23 @@ function handleEditorKeydown(event) {
 </script>
 
 <template>
-  <section class="formatter-page">
+  <section class="formatter-page toolbox-page">
     <div class="formatter-toolbar">
-      <div class="format-tabs" role="tablist" aria-label="格式类型">
+      <div class="format-tabs toolbox-tabs" role="group" aria-label="格式类型">
         <button
           v-for="item in formatTypes"
           :key="item.key"
           class="format-tab"
           :class="{ active: activeType === item.key }"
           type="button"
-          role="tab"
-          :aria-selected="activeType === item.key"
+          :aria-pressed="activeType === item.key"
           @click="selectType(item.key)"
         >
           {{ item.label }}
         </button>
       </div>
 
-      <div class="formatter-actions">
+      <div class="formatter-actions toolbox-actions">
         <button class="formatter-button secondary" type="button" @click="fillSample">
           <Sparkles :size="16" stroke-width="2" />
           填充示例
@@ -171,7 +132,14 @@ function handleEditorKeydown(event) {
           <Trash2 :size="16" stroke-width="2" />
           清空
         </button>
-        <button class="formatter-button primary" type="button" :disabled="isFormatting" @click="handleFormat">
+        <button
+          class="formatter-button primary toolbox-primary"
+          type="button"
+          :disabled="isFormatting"
+          :aria-busy="isFormatting"
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          @click="handleFormat"
+        >
           <span v-if="isFormatting" class="loading loading-spinner loading-xs"></span>
           <Play v-else :size="16" fill="currentColor" stroke-width="2" />
           {{ isFormatting ? "格式化中" : "开始格式化" }}
@@ -182,14 +150,11 @@ function handleEditorKeydown(event) {
     <div class="formatter-workbench">
       <section class="editor-panel">
         <header class="editor-header">
-          <div class="editor-title">
-            <span class="editor-icon source"><FileCode2 :size="17" stroke-width="2" /></span>
-            <div>
-              <h2>格式化前</h2>
-              <p>输入原始 {{ activeFormat.label }} 内容</p>
-            </div>
-          </div>
-          <span class="file-extension">{{ activeFormat.extension }}</span>
+          <h2 class="editor-title">
+            <FileCode2 :size="17" aria-hidden="true" />
+            原始内容
+            <span class="file-extension">{{ activeFormat.extension }}</span>
+          </h2>
         </header>
 
         <textarea
@@ -204,28 +169,22 @@ function handleEditorKeydown(event) {
 
         <footer class="editor-footer">
           <span>{{ sourceCount.toLocaleString() }} 个字符</span>
-          <span>Ctrl / ⌘ + Enter 格式化</span>
+          <span class="format-shortcut">Ctrl / ⌘ + Enter 格式化</span>
         </footer>
       </section>
 
-      <div class="format-direction" aria-hidden="true">
-        <ArrowRight :size="18" stroke-width="2.2" />
-      </div>
-
       <section class="editor-panel output-panel">
         <header class="editor-header">
-          <div class="editor-title">
-            <span class="editor-icon result"><Check :size="17" stroke-width="2.2" /></span>
-            <div>
-              <h2>格式化后</h2>
-              <p>规整、清晰，可直接使用</p>
-            </div>
-          </div>
+          <h2 class="editor-title">
+            <AlignLeft :size="17" aria-hidden="true" />
+            格式化结果
+          </h2>
           <button
-            class="copy-button"
-            :class="{ copied }"
+            class="copy-button toolbox-inline"
+            :class="{ 'is-copied': copied }"
             type="button"
             :disabled="!result"
+            aria-live="polite"
             @click="copyResult"
           >
             <Check v-if="copied" :size="16" stroke-width="2.4" />
@@ -245,7 +204,7 @@ function handleEditorKeydown(event) {
 
         <footer class="editor-footer">
           <span>{{ resultCount.toLocaleString() }} 个字符</span>
-          <span>{{ result ? "格式化完成" : "等待格式化" }}</span>
+          <span role="status" :class="{ 'result-ready': result }">{{ result ? "格式化完成" : "等待格式化" }}</span>
         </footer>
       </section>
     </div>

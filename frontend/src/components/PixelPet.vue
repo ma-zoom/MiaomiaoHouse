@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import ClassicPetSprite from "./ClassicPetSprite.vue";
 import {CLASSIC_PETS} from "../utils/petClassicCompanions.js";
 import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
@@ -29,7 +29,11 @@ const petY = ref(13);
 const petType = ref(getScopedStorageItem("ma_selected_pet", props.storageScope) || "pony");
 
 // 💬 宠物气泡逻辑
+const yard = ref(null);
+const mover = ref(null);
+const bubble = ref(null);
 const petBubbleText = ref("");
+let bubbleFrame = 0;
 let bubbleHideTimerId = 0;
 let idleBubbleTimerId = 0;
 
@@ -223,11 +227,32 @@ const PET_INTERACTION_PHRASES = {
   ]
 };
 
+// 过渡途中按钮尚未走到目标位置。只在说话时跟随实际位置，把气泡放在余量较大的一侧。
+function positionBubble() {
+  const node = bubble.value;
+  if (!node || !yard.value || !mover.value) return;
+  const width = yard.value.clientWidth;
+  // 按钮使用 translateX(-50%) 居中，offsetLeft 是锚点而非可见左边界。
+  const start = mover.value.offsetLeft - mover.value.offsetWidth / 2;
+  const end = start + mover.value.offsetWidth;
+  const onLeft = start > width - end;
+  const inset = (onLeft ? width - start : end) + 10;
+  node.classList.toggle("is-left", onLeft);
+  node.style.left = onLeft ? "auto" : `${inset}px`;
+  node.style.right = onLeft ? `${inset}px` : "auto";
+  node.style.maxWidth = `${Math.max(0, Math.min(188, width - inset - 6))}px`;
+  bubbleFrame = window.requestAnimationFrame(positionBubble);
+}
+
 function showBubble(text) {
   window.clearTimeout(bubbleHideTimerId);
   petBubbleText.value = text;
-  // 4秒后自动消失
+  nextTick(() => {
+    window.cancelAnimationFrame(bubbleFrame);
+    positionBubble();
+  });
   bubbleHideTimerId = window.setTimeout(() => {
+    window.cancelAnimationFrame(bubbleFrame);
     petBubbleText.value = "";
   }, 4000);
 }
@@ -278,24 +303,25 @@ function cyclePet() {
   showBubble(cycleHello[petType.value]);
 }
 
+// 用实际活动区约束跳跃、漫步与拖动。旋转屏幕或切换待机时 CSS 也会即时收紧边界。
 const petStyle = computed(() => {
-  const jumpBonus = (action.value === "jumping" && !isDragging.value) ? 28 : 0;
+  const jump = action.value === "jumping" && !isDragging.value ? 28 : 0;
   return {
-    left: `${petX.value}%`,
-    bottom: `${petY.value + jumpBonus}px`
+    left: `clamp(44px, ${petX.value}%, calc(100% - 44px))`,
+    bottom: `clamp(10px, ${petY.value + jump}px, calc(100% - 74px))`
   };
 });
+
+function roamingHeight() {
+  const limit = (yard.value?.clientHeight || 96) - (mover.value?.offsetHeight || 62);
+  return randomBetween(10, Math.max(10, limit - 26));
+}
 
 function scheduleMove(delay = randomBetween(3200, 6500)) {
   window.clearTimeout(moveTimerId);
   moveTimerId = window.setTimeout(() => {
-    const yard = document.querySelector(".pixel-pet-yard");
-    let maxHeight = 75;
-    if (yard) {
-      maxHeight = Math.max(75, yard.getBoundingClientRect().height - 85);
-    }
     const nextX = randomBetween(10, 90);
-    const nextY = randomBetween(10, maxHeight);
+    const nextY = roamingHeight();
     pose.value = nextX >= petX.value ? "side-right" : "side-left";
     action.value = Math.random() > 0.78 ? "jumping" : "walking";
     petX.value = nextX;
@@ -327,13 +353,8 @@ function scheduleBlink() {
 }
 
 function interactWithPet() {
-  const yard = document.querySelector(".pixel-pet-yard");
-  let maxHeight = 65;
-  if (yard) {
-    maxHeight = Math.max(65, yard.getBoundingClientRect().height - 95);
-  }
   const nextX = randomBetween(18, 82);
-  const nextY = randomBetween(10, maxHeight);
+  const nextY = roamingHeight();
   pose.value = nextInteractionPose();
   action.value = "jumping";
   petX.value = nextX;
@@ -361,12 +382,9 @@ function handleDragStart(e) {
   if (e.cancelable) e.preventDefault();
 
   // 抱起正在走动的宠物时，从屏幕上的当前位置接手，避免跳到尚未到达的目标。
-  const mover = e.currentTarget;
-  const yard = mover?.closest(".pixel-pet-yard");
-  if (yard) {
-    const rendered = window.getComputedStyle(mover);
-    const width = yard.getBoundingClientRect().width;
-    if (width > 0) petX.value = parseFloat(rendered.left) / width * 100;
+  if (yard.value?.clientWidth) {
+    const rendered = window.getComputedStyle(e.currentTarget);
+    petX.value = parseFloat(rendered.left) / yard.value.clientWidth * 100;
     petY.value = parseFloat(rendered.bottom);
   }
   isDragging.value = true;
@@ -417,17 +435,11 @@ function handleDragMove(e) {
 
   if (!hasDragged) return;
 
-  const yard = document.querySelector(".pixel-pet-yard");
-  if (!yard) return;
-  const yardRect = yard.getBoundingClientRect();
-
-  const deltaXPercent = (deltaX / yardRect.width) * 100;
-  let nextPetX = startPetX + deltaXPercent;
-  nextPetX = Math.max(5, Math.min(95, nextPetX));
-
-  let nextPetY = startPetY - deltaY;
-  const maxPetY = yardRect.height - 70;
-  nextPetY = Math.max(10, Math.min(maxPetY, nextPetY));
+  if (!yard.value?.clientWidth) return;
+  const margin = 44 / yard.value.clientWidth * 100;
+  const deltaXPercent = deltaX / yard.value.clientWidth * 100;
+  const nextPetX = Math.max(margin, Math.min(100 - margin, startPetX + deltaXPercent));
+  const nextPetY = Math.max(10, Math.min(yard.value.clientHeight - 74, startPetY - deltaY));
 
   petX.value = nextPetX;
   petY.value = nextPetY;
@@ -465,12 +477,7 @@ function handleDragEnd() {
     if (targetX < 10) targetX = randomBetween(15, 30);
     if (targetX > 90) targetX = randomBetween(70, 85);
     
-    const yard = document.querySelector(".pixel-pet-yard");
-    let maxHeight = 60;
-    if (yard) {
-      maxHeight = Math.max(60, yard.getBoundingClientRect().height - 95);
-    }
-    const targetY = randomBetween(10, maxHeight);
+    const targetY = roamingHeight();
     
     pose.value = targetX >= petX.value ? "side-right" : "side-left";
     petX.value = targetX;
@@ -516,6 +523,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.cancelAnimationFrame(bubbleFrame);
   window.clearTimeout(moveTimerId);
   window.clearTimeout(actionTimerId);
   window.clearTimeout(blinkTimerId);
@@ -535,7 +543,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="pixel-pet-yard" aria-label="像素宠物活动区域">
+  <div ref="yard" class="pixel-pet-yard" aria-label="像素宠物活动区域">
     <span class="pixel-cloud cloud-one"></span>
     <span class="pixel-cloud cloud-two"></span>
     <span class="pixel-star star-one"></span>
@@ -555,6 +563,7 @@ defineExpose({
     </div>
 
     <button
+      ref="mover"
       class="pixel-pet-mover"
       :class="[`is-${action}`, { 'is-dragging': isDragging }]"
       :style="petStyle"
@@ -563,17 +572,17 @@ defineExpose({
       title="拖拽宠物移动或点击拍打"
       @mousedown="handleDragStart"
       @touchstart="handleDragStart"
+      @click="$event.detail === 0 && interactWithPet()"
     >
-      <!-- 💬 宠物气泡 -->
-      <div v-if="petBubbleText" class="pet-bubble" aria-live="polite">
-        {{ petBubbleText }}
-      </div>
-
       <span class="pixel-pet-shadow"></span>
       <ClassicPetSprite :character="petType" :pose="pose" :blinking="isBlinking" />
 
       <span v-if="action === 'sleeping'" class="pixel-sleep" aria-hidden="true">z</span>
     </button>
+
+    <Teleport v-if="yard && petBubbleText" :to="yard">
+      <div ref="bubble" class="pet-bubble" role="status">{{ petBubbleText }}</div>
+    </Teleport>
 
     <div class="pixel-ground" aria-hidden="true">
       <span v-for="index in 16" :key="index" class="pixel-grass"></span>
