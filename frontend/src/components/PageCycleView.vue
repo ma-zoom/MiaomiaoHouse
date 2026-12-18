@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Eye, Globe, HelpCircle, Link2, Play, Repeat2, Save, Settings2, SkipForward, Square, Timer, X } from "@lucide/vue";
 import { formatPageCycleTime, createPageCycleRunner, DEFAULT_PAGE_CYCLE_CONFIG, PAGE_CYCLE_STORAGE_KEY, resolvePageCycleUrl, validatePageCycleConfig } from "../utils/pageCycle.js";
-import { getScopedStorageItem, normalizeStorageScope, setScopedStorageItem } from "../utils/userStorage.js";
+import { getScopedStorageItem, normalizeStorageScope, removeScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
 import { showAppToast, useAppToastSource } from "../utils/appToast.js";
 
 const props = defineProps({
@@ -20,6 +20,64 @@ const entries = ref([]);
 const inputRef = ref(null);
 const detailsRef = ref(null);
 const detailKind = ref("help");
+
+const widthKey = `${PAGE_CYCLE_STORAGE_KEY}_panel_width`;
+const minPanelWidth = 278;
+const dividerWidth = 16;
+const layoutRef = ref(null);
+const layoutWidth = ref(0);
+const preferredWidth = ref(null);
+const drag = ref(null);
+let layoutObserver;
+const maxPanelWidth = computed(() => {
+  const minPreview = Math.min(300, Math.max(224, Math.round(layoutWidth.value * 0.4)));
+  return Math.max(minPanelWidth, layoutWidth.value - dividerWidth - minPreview);
+});
+const defaultWidth = computed(() => Math.min(340, Math.round(layoutWidth.value * 0.3)));
+const panelWidth = computed(() => clampWidth(drag.value?.width ?? preferredWidth.value ?? defaultWidth.value));
+
+function clampWidth(width) {
+  return Math.min(maxPanelWidth.value, Math.max(minPanelWidth, Math.round(width)));
+}
+
+// 窗口变窄时只约束当前显示宽度，保留用户在宽屏上的选择。
+watch(() => props.storageScope, scope => {
+  drag.value = null;
+  const saved = Number(getScopedStorageItem(widthKey, scope));
+  preferredWidth.value = Number.isSafeInteger(saved) && saved >= minPanelWidth ? saved : null;
+}, { immediate: true });
+
+function savePanelWidth(width) {
+  preferredWidth.value = width;
+  if (width === null) removeScopedStorageItem(widthKey, props.storageScope);
+  else setScopedStorageItem(widthKey, props.storageScope, String(width));
+}
+
+function startResize(event) {
+  if (event.button !== 0 || !event.isPrimary || drag.value) return;
+  event.currentTarget.setPointerCapture(event.pointerId);
+  drag.value = { id: event.pointerId, x: event.clientX, start: panelWidth.value, width: panelWidth.value };
+}
+
+function moveResize(event) {
+  const current = drag.value;
+  if (current?.id !== event.pointerId) return;
+  current.width = clampWidth(current.start + event.clientX - current.x);
+}
+
+function finishResize(event) {
+  if (drag.value?.id !== event.pointerId) return;
+  if (event.type === "pointerup" && panelWidth.value !== drag.value.start) savePanelWidth(panelWidth.value);
+  drag.value = null;
+}
+
+function resizeByKey(event) {
+  const widths = { ArrowLeft: panelWidth.value - 16, ArrowRight: panelWidth.value + 16, Home: minPanelWidth, End: maxPanelWidth.value };
+  if (!Object.hasOwn(widths, event.key)) return;
+  event.preventDefault();
+  savePanelWidth(clampWidth(widths[event.key]));
+}
+
 const timingKeys = ["timingMode", "dwellSeconds", "intervalSeconds", "dwellMinSeconds", "dwellMaxSeconds", "intervalMinSeconds", "intervalMaxSeconds"];
 const timingDraft = reactive(Object.fromEntries(timingKeys.map(key => [key, form[key]])));
 const timingErrors = ref({});
@@ -171,10 +229,15 @@ try {
   if (result.valid) Object.assign(form, result.config);
 } catch { /* A damaged local draft must not prevent opening the tool. */ }
 onMounted(() => {
+  layoutObserver = new ResizeObserver(([entry]) => {
+    layoutWidth.value = Math.floor(entry.contentRect.width);
+  });
+  layoutObserver.observe(layoutRef.value);
   window.addEventListener("offline", handleOffline);
   window.addEventListener("pagehide", handlePageHide);
 });
 onBeforeUnmount(() => {
+  layoutObserver?.disconnect();
   disposed = true;
   requestId++;
   runner.dispose();
@@ -195,8 +258,9 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="cycle-layout">
-      <section class="cycle-panel cycle-settings" aria-labelledby="cycle-config-heading">
+    <div ref="layoutRef" class="cycle-layout" :class="{ 'is-resizing': drag }"
+         :style="{ '--panel-width': panelWidth + 'px', '--divider-width': dividerWidth + 'px' }">
+      <section id="cycle-config" class="cycle-panel cycle-settings" aria-labelledby="cycle-config-heading">
         <div class="cycle-panel-heading"><h2 id="cycle-config-heading"><Link2 :size="16" aria-hidden="true" />访问配置</h2><span>当前账号 · 本机保存</span></div>
         <form novalidate @submit.prevent="start('cycle')">
           <fieldset :disabled="busy">
@@ -227,6 +291,15 @@ onBeforeUnmount(() => {
         </form>
         <div class="cycle-settings-tip"><p>周期结束后等待间隔，再开始下一轮。</p><p>切换菜单继续；退出登录或关闭网页时停止。</p></div>
       </section>
+
+      <div class="cycle-divider" role="separator" aria-orientation="vertical" aria-controls="cycle-config"
+           aria-label="调整访问配置宽度" title="拖动或按左右方向键调整宽度，双击恢复默认"
+           :tabindex="maxPanelWidth > minPanelWidth ? 0 : -1"
+           :aria-valuemin="minPanelWidth" :aria-valuemax="maxPanelWidth" :aria-valuenow="panelWidth"
+           :aria-valuetext="`${panelWidth} 像素`"
+           @pointerdown="startResize" @pointermove="moveResize" @pointerup="finishResize"
+           @pointercancel="finishResize" @lostpointercapture="finishResize"
+           @keydown="resizeByKey" @dblclick="savePanelWidth(null)"></div>
 
       <div class="cycle-main">
         <section class="cycle-panel cycle-monitor" aria-label="当前执行进度">
@@ -304,7 +377,29 @@ onBeforeUnmount(() => {
 .cycle-badge { padding: 5px 10px; flex-shrink: 0; border-radius: 20px; background: var(--cy-surface); color: var(--cy-muted); border: 1px solid var(--cy-line); font-size: 12px; }
 .cycle-badge.is-running { color: var(--cy-accent); border-color: var(--cy-accent); }
 .cycle-badge.is-error, .cycle-error { color: var(--cy-error); }
-.cycle-layout { display: grid; grid-template-columns: clamp(278px, 27vw, 340px) minmax(0, 1fr); gap: 12px; min-height: 0; }
+.cycle-layout { display: grid; grid-template-columns: var(--panel-width) var(--divider-width) minmax(0, 1fr); row-gap: 12px; min-height: 0; }
+.cycle-divider {
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  background: linear-gradient(var(--cy-line), var(--cy-line)) center / 1px 100% no-repeat;
+}
+.cycle-divider[tabindex="-1"] { visibility: hidden; }
+.cycle-divider::after {
+  content: "";
+  width: 5px;
+  height: 42px;
+  border-radius: 4px;
+  background: var(--cy-muted);
+  opacity: .55;
+}
+.cycle-divider:is(:hover, :focus-visible)::after,
+.is-resizing .cycle-divider::after { background: var(--cy-accent); opacity: 1; }
+.cycle-divider:focus-visible { outline: 2px solid var(--cy-accent); outline-offset: -2px; }
+.is-resizing { cursor: col-resize; user-select: none; }
+.is-resizing iframe { pointer-events: none; }
 .cycle-panel { min-width: 0; min-height: 0; background: var(--cy-surface); border: 1px solid var(--cy-line); border-radius: 10px; overflow: hidden; }
 .cycle-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 8px 12px; border-bottom: 1px solid var(--cy-line); }
 .cycle-panel-heading h2 { display: flex; flex-shrink: 0; align-items: center; gap: 6px; margin: 0; font-size: 14px; font-weight: 650; }
@@ -407,7 +502,8 @@ onBeforeUnmount(() => {
   .cycle-main { display: contents; }
   .cycle-monitor { grid-column: 1; grid-row: 1; }
   .cycle-settings { grid-column: 1; grid-row: 2; }
-  .cycle-preview { grid-column: 2; grid-row: 1 / span 2; }
+  .cycle-divider { grid-column: 2; grid-row: 1 / span 2; }
+  .cycle-preview { grid-column: 3; grid-row: 1 / span 2; }
   .cycle-stats { gap: 6px; }
   .cycle-stats > div + div { padding-left: 6px; }
   .cycle-stats dd { font-size: 20px; overflow-wrap: anywhere; }
@@ -415,7 +511,7 @@ onBeforeUnmount(() => {
   .cycle-monitor-bottom { flex-direction: column; gap: 2px; }
   .cycle-monitor-bottom > span { overflow-wrap: anywhere; }
 }
-@media (max-width: 1100px) { .cycle-layout { grid-template-columns: 278px minmax(0, 1fr); gap: 8px; } .cycle-stats > div + div { padding-left: 6px; } }
+@media (max-width: 1100px) { .cycle-layout { row-gap: 8px; } .cycle-stats > div + div { padding-left: 6px; } }
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
   :global(.app-shell.is-viewport-workbench-shell .workspace.is-page-cycle-workspace) { height: auto; min-height: 0; overflow: hidden; padding: 8px max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
   .page-cycle { gap: 8px; }
@@ -428,6 +524,7 @@ onBeforeUnmount(() => {
   .cycle-help-button span { display: none; }
   .cycle-log { grid-area: 2 / 1; }
   .cycle-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
+  .cycle-divider { display: none; }
   .cycle-title h1 { font-size: 17px; } .cycle-title > svg { display: none; }
   .cycle-header-actions { gap: 6px; } .cycle-help-button { padding-inline: 8px; }
   .cycle-settings .cycle-panel-heading, .cycle-settings-tip { display: none; }

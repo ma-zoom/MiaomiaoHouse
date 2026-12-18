@@ -970,6 +970,54 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(container.querySelector("#diff-source-a")).toBeNull();
   });
 
+  it("周期访问按账号记住拖动后的栏宽，窄屏临时收窄，取消拖动不覆盖保存值", async () => {
+    let resize;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback) { this.callback = callback; }
+      observe(target) {
+        if (!target.matches(".cycle-layout")) return;
+        resize = width => this.callback([{ target, contentRect: { width } }]);
+        resize(1100);
+      }
+      disconnect() {}
+    });
+    const { container, currentUser } = await mountShell("/page-cycle");
+    // AppShell 在账号切换时会重新挂载周期访问页面。
+    const divider = () => container.querySelector('.cycle-layout [role="separator"]');
+    const width = () => Number(divider().getAttribute("aria-valuenow"));
+    const original = width();
+    divider().setPointerCapture = vi.fn();
+    const pointer = async (type, clientX) => {
+      const event = new MouseEvent(type, { clientX, button: 0 });
+      Object.assign(event, { pointerId: 1, isPrimary: true });
+      divider().dispatchEvent(event);
+      await nextTick();
+    };
+    await pointer("pointerdown", 400);
+    await pointer("pointermove", 485);
+    await pointer("pointerup", 485);
+    expect(width()).toBe(original + 85);
+    resize(565);
+    await nextTick();
+    expect(width()).toBeLessThan(original + 85);
+    resize(1100);
+    await nextTick();
+    expect(width()).toBe(original + 85);
+    await pointer("pointerdown", 485);
+    await pointer("pointermove", 400);
+    await pointer("pointercancel", 400);
+    expect(width()).toBe(original + 85);
+    currentUser.value = user({ username: "other-user" });
+    await flush();
+    expect(width()).toBe(original);
+    currentUser.value = user();
+    await flush();
+    expect(width()).toBe(original + 85);
+    divider().dispatchEvent(new MouseEvent("dblclick"));
+    await nextTick();
+    expect(width()).toBe(original);
+  });
+
   it("周期访问切走后保留同一 iframe 和后台进度，可在侧栏停止", async () => {
     const { router, container } = await mountShell("/page-cycle");
     container.querySelector('[aria-label="单次预览"]').click();
