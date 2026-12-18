@@ -479,6 +479,9 @@ defineExpose({ canLeave, refresh });
 .mc-empty { display:grid; justify-items:center; gap:12px; padding:40px 20px; text-align:center; color:var(--mc-muted); font-size:14px; line-height:1.7; }
 .mc-page > .mc-empty { margin:auto; }
 .mc-empty h2,.mc-empty h3 { color:var(--mc-text); }
+/* 仅在启用卡片独占内容区时平分余量。空间不足时从顶部自然滚动。 */
+.mc-page-scroll:has(> .mc-welcome:only-child) { display:flex; flex-direction:column; }
+.mc-page-scroll > .mc-welcome:only-child { flex:none; width:100%; margin-block:auto; }
 .mc-welcome { max-width:580px; margin:24px auto; padding:28px; border:1px solid var(--mc-border); border-radius:16px; background:var(--mc-bg); }
 .mc-welcome > svg { color:var(--mc-brand); }
 .mc-welcome h2 { margin:16px 0 12px; font-size:24px; }
