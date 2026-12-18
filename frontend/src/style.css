@@ -2746,12 +2746,18 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
 }
 
 .converter-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
   overflow: auto;
 }
 
+/* 内容放得下时平分上下余量，超高时从顶部开始滚动。 */
 .converter-content {
   display: grid;
+  flex: none;
+  margin-block: auto;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
@@ -3609,9 +3615,14 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
     overflow: visible;
   }
 
+  .workspace:has(> .converter-page) {
+    min-height: calc(100dvh - 56px - env(safe-area-inset-top) - var(--mobile-top-clearance));
+    grid-template-rows: auto;
+  }
+
   .converter-page {
     height: auto;
-    min-height: 0;
+    min-height: auto;
     overflow: visible;
   }
 
