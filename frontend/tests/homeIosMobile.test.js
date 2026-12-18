@@ -5,7 +5,8 @@ import IosBottomSheet from "../src/components/IosBottomSheet.vue";
 import ClockHome from "../src/components/ClockHome.vue";
 import CalendarHolidays from "../src/components/calendar/CalendarHolidays.vue";
 import { dayOffset, shanghaiToday } from "../src/utils/calendarDates.js";
-import { getAgenda, updateCurrentUserTimeEvents } from "../src/api/client.js";
+import { createPersonalTodo, getAgenda, getPersonalTodoWorkspace, updateCurrentUserTimeEvents } from "../src/api/client.js";
+import { clearAppToasts, useAppToasts } from "../src/utils/appToast.js";
 import { createPageBindings } from "../src/navigation/pageBindings.js";
 
 const apiMocks = vi.hoisted(() => ({
@@ -77,6 +78,7 @@ vi.mock("../src/api/client.js", () => ({
   deleteDesktopApp: vi.fn(async () => ({ ok: true })),
   createAccountingTransaction: vi.fn(async () => ({ ok: true })),
   getAccountingBootstrap: vi.fn(async () => ({ categories: [] })),
+  getPersonalTodoWorkspace: vi.fn(async () => ({ workspace: { id: 6, name: "个人待办" } })),
   createPersonalTodo: vi.fn(async () => ({ ok: true }))
 }));
 
@@ -159,6 +161,7 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
     document.body.style.overflow = "";
     window.visualViewport = savedVisualViewport;
     window.requestAnimationFrame = savedRaf;
+    clearAppToasts();
     setMobileMatchMedia(false);
   });
 
@@ -304,6 +307,54 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
     expect(!!host.querySelector(".todo-add")).toBe(allowed.includes("personal-todo"));
     for (const link of links) link.click();
     expect(navigate.mock.calls.map(([key]) => key).sort()).toEqual([...allowed].sort());
+  });
+
+  it("主页待办加载错误在全局提示，提交错误留在浮层内，重试复用原请求", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp(ClockHome, { sessionToken: "test-token", canOpenTodos: true });
+    app.mount(host);
+    mountedApps.push({ app, host });
+    await flushUi();
+
+    const trigger = host.querySelector(".todo-add");
+    const { toasts } = useAppToasts();
+    getPersonalTodoWorkspace.mockRejectedValueOnce(new Error("读取清单失败"));
+    trigger.click();
+    await flushUi();
+    expect(toasts).toContainEqual(expect.objectContaining({ placement: "global", message: "读取清单失败" }));
+    trigger.click();
+    await flushUi();
+    const dialog = document.querySelector(".quick-todo-dialog");
+    const input = dialog.querySelector("textarea");
+    const submit = dialog.querySelector('[type="submit"]');
+    const alert = () => dialog.querySelector('[role="alert"]');
+    input.value = "   ";
+    input.dispatchEvent(new Event("input"));
+    submit.click();
+    await flushUi();
+    expect(alert().textContent).toContain("请输入待办内容");
+    expect(createPersonalTodo).not.toHaveBeenCalled();
+    alert().querySelector(".app-toast-close").click();
+    await flushUi();
+    expect(document.activeElement).toBe(submit);
+
+    input.value = "确认场地";
+    input.dispatchEvent(new Event("input"));
+    createPersonalTodo.mockRejectedValueOnce(new Error("保存失败"));
+    submit.click();
+    await flushUi();
+    expect(alert().textContent).toContain("保存失败");
+    expect(input.value).toBe("确认场地");
+    expect(toasts.filter(t => t.type === "error")).toHaveLength(1);
+    submit.click();
+    await flushUi();
+    expect(createPersonalTodo).toHaveBeenCalledTimes(2);
+    expect(createPersonalTodo.mock.calls[1][1]).toEqual(createPersonalTodo.mock.calls[0][1]);
+    expect(toasts.some(t => t.type === "error")).toBe(false);
+    expect(toasts).toContainEqual(expect.objectContaining({ placement: "global", type: "success" }));
+    expect(document.activeElement).toBe(trigger);
+    expect(document.body.style.overflow).toBe("");
   });
 
   it("纪念日编辑在独立弹层内完成，失败保留输入，重试成功后归还焦点", async () => {

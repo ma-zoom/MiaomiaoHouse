@@ -50,6 +50,7 @@ import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage
 import { DEFAULT_WORK_SCHEDULE, WORK_SALARY_MODES, cloneWorkSchedule, validateWorkSchedule, normalizeWorkSchedule } from "../../../shared/workPreferences.mjs";
 import { todoRequestId } from "../utils/todoBridge.js";
 import { dismissAppToast, showAppToast } from "../utils/appToast.js";
+import AppToastHost from "./AppToastHost.vue";
 import { useMobileVisualViewport } from "../utils/useMobileVisualViewport.js";
 import { calculateWorkEarnings, formatWorkMoney, formatWorkedDuration } from "../utils/workEarnings.js";
 import { calculateWorkProgressSegments } from "../utils/workProgress.js";
@@ -1859,6 +1860,7 @@ const quickTodoSaving = ref(false);
 const quickTodoLoading = ref(false);
 const quickTodoTrigger = ref(null);
 const quickTodoInput = ref(null);
+const quickTodoSubmit = ref(null);
 const quickTodoForm = ref({ content: "", quadrant: 4 });
 const TODO_QUADRANTS = [
   { key: 2, label: "重要且紧急", tag: "火急", colorClass: "quadrant-iu" },
@@ -1900,11 +1902,23 @@ function closeQuickTodo() {
   nextTick(() => quickTodoTrigger.value?.focus({ preventScroll: true }));
 }
 
+function showQuickTodoError(message) {
+  showAppToast(message, { type: "error", key: "home-todo-error", placement: "quick-todo" });
+}
+
+function focusQuickTodoRetry() {
+  quickTodoSubmit.value?.focus({ preventScroll: true });
+}
+
 async function handleQuickTodoSubmit() {
   if (!isQuickTodoOpen.value || quickTodoSaving.value) return;
   const draft = quickTodoForm.value;
   const content = draft.content.trim();
-  if (!content) return showAppToast("请输入待办内容", "error");
+  if (!content) {
+    showQuickTodoError("请输入待办内容");
+    quickTodoInput.value?.focus({ preventScroll: true });
+    return;
+  }
   const { quadrant, expectedWorkspaceId, requestId, todo_date } = draft;
   dismissAppToast("home-todo-error");
   quickTodoSaving.value = true;
@@ -1920,7 +1934,10 @@ async function handleQuickTodoSubmit() {
     closeQuickTodo();
     showAppToast("已添加到待办清单", "success");
   } catch (error) {
-    if (!quickTodoRequest.signal.aborted) showAppToast(error.message || "添加待办失败，请稍后重试", { type: "error", key: "home-todo-error" });
+    if (token !== props.sessionToken || quickTodoRequest.signal.aborted) return;
+    showQuickTodoError(error.message || "添加待办失败，请稍后重试");
+    // 提交期间按钮被禁用，浏览器可能已经把焦点移回页面。
+    if (document.activeElement === document.body) nextTick(focusQuickTodoRetry);
   } finally {
     quickTodoSaving.value = false;
   }
@@ -2980,10 +2997,15 @@ watch([workPreferencesSyncError, isWorkScheduleModalOpen], ([message, inDialog])
     <IosBottomSheet
       :open="isQuickTodoOpen"
       title-id="quick-todo-modal-title"
+      backdrop-class="quick-todo-layer"
+      dialog-class="quick-todo-sheet"
       max-width="440px"
       @close="closeQuickTodo"
     >
       <div class="home-quick-dialog is-embedded-sheet quick-todo-dialog" @keydown="trapDialogFocus">
+        <div class="quick-todo-feedback" @click="focusQuickTodoRetry">
+          <AppToastHost placement="quick-todo" />
+        </div>
         <header class="quick-dialog-header">
           <div>
             <h3 id="quick-todo-modal-title">新建待办</h3>
@@ -3041,7 +3063,7 @@ watch([workPreferencesSyncError, isWorkScheduleModalOpen], ([message, inDialog])
               前往四象限清单
               <ArrowRight :size="13" />
             </button>
-            <button type="submit" class="btn-primary" :disabled="quickTodoSaving">
+            <button ref="quickTodoSubmit" type="submit" class="btn-primary" :disabled="quickTodoSaving">
               <LoaderCircle v-if="quickTodoSaving" class="animate-spin" :size="14" />
               <Check v-else :size="14" />
               {{ quickTodoSaving ? '正在添加...' : '确认添加' }}
@@ -7497,6 +7519,33 @@ html.dark .countdown-hint {
 @media (prefers-reduced-motion: reduce) {
   .home-weather-card {
     transition: none !important;
+  }
+}
+/* 提示定位到已传送的面板，短屏滚动表单时仍留在可视范围内。 */
+:global(.ios-sheet-backdrop.quick-todo-layer) { container: quick-todo / size; }
+:global(.ios-sheet-panel.quick-todo-sheet) { overflow: visible; }
+.home-quick-dialog.quick-todo-dialog { position: static; }
+.quick-todo-feedback {
+  position: absolute;
+  inset: 2px 68px auto 12px;
+}
+.quick-todo-feedback :deep(.app-toast-region--anchored) {
+  top: 0;
+  bottom: auto;
+  width: 100%;
+}
+@container quick-todo (height < 550px) {
+  .quick-todo-feedback :deep(.app-toast) {
+    min-height: 46px;
+    padding-block: 1px;
+  }
+}
+@container quick-todo (min-height: 550px) {
+  .quick-todo-feedback { inset: auto 12px 100%; }
+  .quick-todo-feedback :deep(.app-toast-region--anchored) {
+    top: auto;
+    bottom: 12px;
+    width: max-content;
   }
 }
 .quick-todo-dialog .quick-dialog-header p { overflow-wrap: anywhere; }
