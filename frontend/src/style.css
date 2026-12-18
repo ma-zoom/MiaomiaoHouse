@@ -1,5 +1,6 @@
 @import "./styles/toolboxControls.css";
 @import "./styles/boardGames.css";
+@import "./styles/gameDark.css";
 
 @tailwind base;
 @tailwind components;

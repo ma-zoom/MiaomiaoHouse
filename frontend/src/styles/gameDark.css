@@ -1,0 +1,162 @@
+/* 导航、反应力测试和六个棋盘游戏共用深色表面。棋盘与牌面继续使用各游戏的配色。 */
+html.dark :is(.game-dock, .reaction-page, .board-game-page) {
+  --game-panel: #111d2e;
+  --game-raised: #1d2d42;
+  --game-line: #34475d;
+  --game-tint: #113637;
+  --game-edge: #307c77;
+  --game-ink: #edf4ff;
+  --game-muted: #b4c4d8;
+  --game-mint: #5eead4;
+}
+
+html.dark .game-dock .game-dock-button {
+  border-color: var(--game-line);
+  background: var(--game-panel);
+  color: var(--game-muted);
+}
+
+html.dark .game-dock .game-dock-divider { background: var(--game-line); }
+html.dark .game-dock .game-dock-caption { color: var(--game-muted); }
+
+html.dark .board-game-page .difficulty-card {
+  border-color: var(--game-line);
+  background: var(--game-panel);
+}
+
+html.dark .game-dock-button:hover:not(:disabled):not(.active),
+html.dark .board-game-page .difficulty-card:hover {
+  border-color: var(--game-edge);
+  background: var(--game-raised);
+  color: var(--game-ink);
+}
+
+html.dark .game-dock .game-dock-button.active,
+html.dark .board-game-page .difficulty-card.active {
+  border-color: var(--game-edge);
+  background: var(--game-tint);
+  color: var(--game-mint);
+  box-shadow: none;
+}
+
+html.dark .board-game-page .difficulty-card.active::before { background: var(--game-mint); }
+html.dark .board-game-page .difficulty-name { color: var(--game-ink); }
+html.dark .board-game-page .active .difficulty-name { color: var(--game-mint); }
+
+/* 保留控制台细竖纹，降低纹理与底色的反差。 */
+html.dark :is(.board-game-page, .reaction-page) article:has(> .console-header) {
+  border-color: var(--game-line);
+  background: repeating-linear-gradient(90deg, rgb(148 177 200 / 5%) 0 1px, transparent 1px 8px), #0c1726;
+  box-shadow: 0 14px 36px rgb(0 0 0 / 20%);
+}
+
+html.dark :is(.board-game-page, .reaction-page) :is(.console-header, .console-footer, .personal-record-card, .leaderboard-card, .private-record-note) {
+  border-color: var(--game-line);
+  background: var(--game-panel);
+  color: var(--game-ink);
+  box-shadow: none;
+}
+
+html.dark :is(.board-game-page, .reaction-page) :is(.meter-block, .status-lamp, .stat-row div, .best-list > div, .rank-list li) {
+  border-color: var(--game-line);
+  background: var(--game-raised);
+  color: var(--game-ink);
+}
+
+html.dark :is(.board-game-page, .reaction-page) :is(.console-mark, .rank-list li.current, .best-readout) {
+  border-color: var(--game-edge);
+  background: var(--game-tint);
+  color: var(--game-mint);
+  box-shadow: inset 0 0 0 1px rgb(94 234 212 / 12%);
+}
+
+html.dark :is(.board-game-page, .reaction-page) :is(
+  .console-brand h2, .meter-block strong, .panel-heading h3, .best-list b,
+  .stat-row b, .attempt-list b, .rank-name, .private-record-note strong
+) {
+  color: var(--game-ink);
+}
+
+html.dark :is(.board-game-page, .reaction-page) :is(
+  .difficulty-spec, .difficulty-best, .board-loading, .arena-loading,
+  .console-brand p, .meter-block span, .progress-hint, .next-caption, .footer-tip, .console-footer p,
+  .eyebrow, .best-readout span, .best-readout small, .best-list span, .stat-row span,
+  .attempt-list span, .rank-number, .rank-loading, .empty-rank, .private-record-note, .private-record-note p
+) {
+  color: var(--game-muted);
+}
+
+html.dark :is(.board-game-page, .reaction-page) :is(
+  .meter-time strong, .save-indicator, .panel-heading, .best-readout strong,
+  .attempt-list b.record, .rank-list strong, .rank-list li.current .rank-number
+) {
+  color: var(--game-mint);
+}
+
+html.dark .board-game-page .next-panel {
+  border-color: var(--game-line);
+  background: var(--game-raised);
+}
+
+html.dark .reaction-page .attempt-list div { border-color: var(--game-line); }
+
+html.dark .board-game-page .board-empty {
+  border-color: var(--game-edge);
+  background: linear-gradient(145deg, #123937, #102939);
+  color: var(--game-mint);
+}
+
+html.dark .board-game-page .board-empty strong { color: var(--game-ink); }
+html.dark .board-game-page .board-empty p { color: var(--game-muted); }
+html.dark .board-game-page .board-empty:is(:hover, :focus-visible) {
+  border-color: var(--game-mint);
+  background: #184340;
+}
+
+html.dark .board-game-page :is(.reset-switch, .pause-button, .dpad button, .touch-btn, .digit-button, .erase-button, .end-button) {
+  border-color: #465d75;
+  background: var(--game-raised);
+  color: var(--game-ink);
+}
+
+html.dark .board-game-page .digit-button small { color: var(--game-muted); }
+html.dark .board-game-page :is(.end-button, .touch-btn.touch-primary),
+html.dark .board-game-page :is(.reset-switch, .pause-button, .dpad button, .touch-btn, .digit-button, .end-button):is(:hover, :active):enabled {
+  border-color: var(--game-edge);
+  background: var(--game-tint);
+  color: var(--game-mint);
+}
+
+html.dark .board-game-page .erase-button:hover:enabled {
+  border-color: #be5868;
+  color: #fda4af;
+}
+
+html.dark .board-game-page .won-badge {
+  border-color: #94662b;
+  background: #422c15;
+  color: #fcd34d;
+}
+
+html.dark :is(.board-game-page, .game-dock) :is(.game-dock-button, .reset-switch, .dpad button, .touch-btn, .digit-button, .erase-button, .end-button):disabled {
+  opacity: 1;
+  border-color: var(--game-line);
+  background: #142132;
+  color: #8396ad;
+}
+
+html.dark :is(.game-dock, .reaction-page, .board-game-page) :is(button, .reaction-arena):focus-visible {
+  outline: 2px solid var(--game-mint);
+  outline-offset: -3px;
+}
+
+/* 只改变待开始区域，等待、开始、抢跑与成绩状态保留原有信号色。 */
+html.dark .reaction-page .arena-idle {
+  border-color: var(--game-edge);
+  background: linear-gradient(155deg, #143f3e, #13283a);
+}
+
+html.dark .reaction-page .arena-idle .arena-icon { color: var(--game-mint); }
+html.dark .reaction-page .arena-idle .arena-label { color: var(--game-ink); }
+html.dark .reaction-page .arena-idle .arena-hint { color: var(--game-muted); }
+html.dark .reaction-page .save-indicator { --mint: var(--game-mint); }
