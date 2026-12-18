@@ -100,7 +100,14 @@ describe("weekly todo weekday scheduling", () => {
   it.each(["weekday:7", "wd:135", "wd:1234567"])("persists %s through the MySQL transaction", async (value) => {
     const connection = {
       beginTransaction: vi.fn(),
-      query: vi.fn().mockResolvedValueOnce([[{ ...weekly, user_id: 7 }]]).mockResolvedValueOnce([{ affectedRows: 1 }]),
+      query: vi.fn(async (sql) => {
+        if (sql.includes("FROM doc_schedule_blocks") && sql.includes("FOR UPDATE")) return [[{ ...weekly, user_id: 7 }]];
+        if (sql.includes("FROM doc_schedule_category_meta")) return [[]];
+        if (sql.includes("INSERT INTO doc_schedule_report_events") || sql.includes("UPDATE doc_schedule_blocks")) {
+          return [{ affectedRows: 1 }];
+        }
+        throw new Error(`Unexpected weekly save query: ${sql}`);
+      }),
       commit: vi.fn(),
       rollback: vi.fn(),
       release: vi.fn()
@@ -108,7 +115,13 @@ describe("weekly todo weekday scheduling", () => {
     const store = new MySqlDocScheduleStore({ getConnection: async () => connection });
     const result = await store.saveWithExpected(7, weekly.id, { todo_time: value }, { todo_time: null });
     expect(result.item.todo_time).toBe(value);
-    expect(connection.query.mock.calls[1][1]).toMatchObject({ id: weekly.id, userId: 7, todo_time: value });
+    const updates = connection.query.mock.calls.filter(([sql]) => sql.includes("UPDATE doc_schedule_blocks"));
+    expect(updates).toHaveLength(1);
+    expect(updates[0][1]).toMatchObject({ id: weekly.id, userId: 7, todo_time: value });
+    const events = connection.query.mock.calls.filter(([sql]) => sql.includes("INSERT INTO doc_schedule_report_events"));
+    expect(events.map(([, params]) => [params.kind, params.date, JSON.parse(params.snapshot).block.todo_time]))
+      .toEqual([["before_edit", null, null], ["edit", null, value]]);
+    expect(connection.rollback).not.toHaveBeenCalled();
     expect(connection.commit).toHaveBeenCalledOnce();
     expect(connection.release).toHaveBeenCalledOnce();
   });
