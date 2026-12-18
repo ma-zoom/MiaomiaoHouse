@@ -12,6 +12,8 @@ backend/tests*.zip
 coverage/
 *.log
 *.md
+!/AGENTS.md
+!/DESIGN.md
 
 .DS_Store
 Thumbs.db
