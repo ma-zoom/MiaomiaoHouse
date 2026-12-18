@@ -57,6 +57,8 @@ const isThinking = ref(false);
 const isSearching = ref(false);
 const webSearchEnabled = ref(false);
 const isHistoryOpen = ref(false);
+const usesHistoryDrawer = ref(false);
+const historyLayer = ref(null);
 const historyQuery = ref("");
 const historyToday = ref(new Date());
 const history = computed(() => groupChatHistory(conversations.value, historyQuery.value, historyToday.value));
@@ -182,7 +184,25 @@ function closeHistory() {
   isHistoryOpen.value = false;
 }
 
+function syncHistoryLayout(media) {
+  usesHistoryDrawer.value = media.matches;
+  closeHistory();
+}
+
+function trapHistoryTab(event) {
+  if (!isHistoryOpen.value) return;
+  const controls = [...event.currentTarget.querySelectorAll("button:enabled, input:enabled, select:enabled")]
+    .filter(control => control.getClientRects().length);
+  const first = controls[0];
+  const last = controls.at(-1);
+  if (event.target === (event.shiftKey ? first : last)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
+
 watch(isHistoryOpen, (open) => {
+  if (!usesHistoryDrawer.value) return;
   const target = open ? historyCloseRef.value : historyTriggerRef.value;
   target?.focus({ preventScroll: true });
 }, { flush: "post" });
@@ -493,7 +513,8 @@ function useSuggestion(text) {
 onMounted(() => {
   updateHistoryDay();
   drawerMediaQuery = window.matchMedia("(max-width: 1100px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 1180px) and (max-height: 500px)");
-  drawerMediaQuery.addEventListener?.("change", closeHistory);
+  syncHistoryLayout(drawerMediaQuery);
+  drawerMediaQuery.addEventListener?.("change", syncHistoryLayout);
   mobileInputMediaQuery = window.matchMedia("(max-width: 820px), (hover: none) and (pointer: coarse)");
   syncMobileInputMode(mobileInputMediaQuery);
   mobileInputMediaQuery.addEventListener?.("change", syncMobileInputMode);
@@ -503,7 +524,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.clearTimeout(midnightTimer);
-  drawerMediaQuery?.removeEventListener?.("change", closeHistory);
+  drawerMediaQuery?.removeEventListener?.("change", syncHistoryLayout);
   streamController?.abort();
   mobileInputMediaQuery?.removeEventListener?.("change", syncMobileInputMode);
   window.visualViewport?.removeEventListener("resize", handleViewportChange);
@@ -512,20 +533,29 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="ai-chat-view" :aria-busy="isBooting || isLoadingMessages || isGenerating" @keydown.esc="isHistoryOpen = false">
+  <section class="ai-chat-view" :aria-busy="isBooting || isLoadingMessages || isGenerating">
+    <!-- 平板上的浮层以对话工作区为边界，桌面历史栏保留原来的栅格位置。 -->
+    <div ref="historyLayer" class="ai-chat-history-layer"></div>
+    <Teleport :to="historyLayer || 'body'" :disabled="!usesHistoryDrawer">
     <button
       v-if="isHistoryOpen"
       type="button"
       class="ai-chat-history-backdrop"
-      aria-label="关闭对话历史"
-      @click="isHistoryOpen = false"
+      tabindex="-1"
+      aria-hidden="true"
+      @click="closeHistory"
     ></button>
 
     <aside
       id="ai-chat-history"
       class="ai-chat-history"
       aria-label="历史会话与新建对话"
+      :role="isHistoryOpen ? 'dialog' : undefined"
+      :aria-modal="isHistoryOpen || undefined"
+      :inert="usesHistoryDrawer && !isHistoryOpen ? true : undefined"
       :class="{ 'is-open': isHistoryOpen }"
+      @keydown.esc.stop="closeHistory"
+      @keydown.tab="trapHistoryTab"
       @touchstart.passive="handleDrawerTouchStart"
       @touchmove.passive="handleDrawerTouchMove"
       @touchend.passive="handleDrawerTouchEnd"
@@ -621,6 +651,7 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </aside>
+    </Teleport>
 
     <AiChatConversationDialog
       v-if="editingConversation"
@@ -631,7 +662,7 @@ onBeforeUnmount(() => {
       @close="editingConversation = null"
     />
 
-    <main class="ai-chat-main" :inert="isHistoryOpen">
+    <main class="ai-chat-main" :inert="isHistoryOpen || undefined">
       <header class="ai-chat-main-header">
         <button ref="historyTriggerRef" type="button" class="ai-chat-icon-button ai-chat-history-trigger"
           aria-label="打开对话历史" aria-controls="ai-chat-history" :aria-expanded="isHistoryOpen" @click="isHistoryOpen = true">
@@ -849,6 +880,8 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.94);
   box-shadow: 0 16px 45px rgba(15, 23, 42, 0.08);
 }
+
+.ai-chat-history-layer { display: contents; }
 
 .ai-chat-history {
   --history-surface: #fff;
@@ -1717,7 +1750,13 @@ onBeforeUnmount(() => {
     transition: transform 220ms cubic-bezier(0.4, 0, 0.2, 1), visibility 220ms ease;
   }
 
-  .ai-chat-history.is-open { visibility: visible; transform: translateX(0); }
+  /* 先让关闭按钮可聚焦，滑入动画只过渡位移。 */
+  .ai-chat-history.is-open {
+    visibility: visible;
+    transform: translateX(0);
+    transition-property: transform;
+  }
+  .ai-chat-history-heading { transition-property: none; }
 
   .ai-chat-history-backdrop {
     position: fixed;
