@@ -1128,9 +1128,33 @@ html.dark .app-shell.is-home-shell.is-fluid-bg-disabled.is-home-standby {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-left: 8px;
-  margin-right: 8px;
-  margin-bottom: 8px;
+  margin: 0 8px 8px;
+  white-space: nowrap;
+  container: game-dock / inline-size;
+}
+
+/* 只让游戏列表换行或滚动，主页始终留在可见区。 */
+.game-dock-items {
+  position: relative;
+  /* 切换布局时立即确定滚动区宽度，避免定位当前游戏时读到过渡中的零宽度。 */
+  transition-property: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+
+@container game-dock (max-width: 810px) {
+  .game-dock-caption { display: none; }
+}
+
+@container game-dock (max-width: 760px) {
+  .game-dock-items {
+    display: grid;
+    flex: 1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .game-dock-caption {
@@ -1144,6 +1168,8 @@ html.dark .app-shell.is-home-shell.is-fluid-bg-disabled.is-home-standby {
 
 .game-dock-button {
   display: inline-flex;
+  flex: none;
+  justify-content: center;
   align-items: center;
   gap: 5px;
   border: 1px solid rgba(100, 116, 139, 0.24);
@@ -6343,16 +6369,16 @@ html.dark .standby-exit-button:hover {
     align-items: center;
   }
 
-  .game-dock {
-    max-width: 100%;
+  .game-dock-items {
+    display: flex;
+    flex-wrap: nowrap;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
-    scroll-behavior: smooth;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
 
-  .game-dock::-webkit-scrollbar {
+  .game-dock-items::-webkit-scrollbar {
     display: none;
   }
 

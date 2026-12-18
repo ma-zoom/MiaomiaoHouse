@@ -543,7 +543,7 @@ async function revealActiveGameDockItem() {
   }
 
   await nextTick();
-  const dock = appShellRef.value?.querySelector(".game-dock");
+  const dock = appShellRef.value?.querySelector(".game-dock-items");
   const activeButton = dock?.querySelector(".game-dock-button.active");
   if (!dock || !activeButton) {
     return;
@@ -1080,19 +1080,21 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
     >
       <nav v-if="isGameActive" class="game-dock" aria-label="小游戏切换">
         <span class="game-dock-caption">休息一下</span>
-        <button
-          v-for="game in gameDockItems"
-          :key="game.key"
-          class="game-dock-button"
-          :class="{ active: activeKey === game.key }"
-          type="button"
-          :disabled="!game.enabled"
-          :aria-pressed="activeKey === game.key"
-          @click="setActiveRoute(game.key)"
-        >
-          <component :is="game.icon" :size="14" stroke-width="2" />
-          {{ game.label }}
-        </button>
+        <div class="game-dock-items">
+          <button
+            v-for="game in gameDockItems"
+            :key="game.key"
+            class="game-dock-button"
+            :class="{ active: activeKey === game.key }"
+            type="button"
+            :disabled="!game.enabled"
+            :aria-pressed="activeKey === game.key"
+            @click="setActiveRoute(game.key)"
+          >
+            <component :is="game.icon" :size="14" stroke-width="2" />
+            {{ game.label }}
+          </button>
+        </div>
         <span class="game-dock-divider" aria-hidden="true"></span>
         <button
           class="game-dock-button game-dock-home"
