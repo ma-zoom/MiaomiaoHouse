@@ -802,7 +802,7 @@ watch(() => props.canViewLeaderboard, (allowed) => {
 </script>
 
 <template>
-  <section class="tetris-page" aria-labelledby="tetris-title">
+  <section class="tetris-page board-game-page" aria-labelledby="tetris-title">
     <div ref="difficultyDeckRef" class="difficulty-deck" aria-label="俄罗斯方块难度">
       <button
         v-for="preset in presets"

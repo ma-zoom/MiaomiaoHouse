@@ -1,4 +1,5 @@
 @import "./styles/toolboxControls.css";
+@import "./styles/boardGames.css";
 
 @tailwind base;
 @tailwind components;
@@ -6318,6 +6319,11 @@ html.dark .standby-exit-button:hover {
     min-width: 44px;
     min-height: 44px;
     touch-action: manipulation;
+  }
+
+  .board-game-page .console-footer .dpad {
+    grid-template-columns: repeat(4, 44px);
+    gap: 6px;
   }
 
   .workspace > .topbar .topbar-icon-button,

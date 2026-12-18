@@ -442,7 +442,7 @@ watch(() => props.canViewLeaderboard, (allowed) => {
 </script>
 
 <template>
-  <section class="sudoku-page" aria-labelledby="sudoku-title">
+  <section class="sudoku-page board-game-page" aria-labelledby="sudoku-title">
     <div ref="difficultyDeckRef" class="difficulty-deck" aria-label="数独难度">
       <button
         v-for="preset in presets"
@@ -1014,8 +1014,10 @@ watch(() => props.canViewLeaderboard, (allowed) => {
 .sudoku-board {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(9, min(44px, min(5.2vw, 44px)));
-  grid-auto-rows: min(44px, min(5.2vw, 44px));
+  /* 右侧键盘宽 150px，另留 14px 间距与棋盘两侧边框。 */
+  --square: min(44px, calc((100cqi - 150px - 14px - 4px) / 9));
+  grid-template-columns: repeat(9, var(--square));
+  grid-auto-rows: var(--square);
   border: 2px solid #3d5049;
   border-radius: 6px;
   background: #fdfefc;
@@ -1029,7 +1031,8 @@ watch(() => props.canViewLeaderboard, (allowed) => {
   background: #fdfefc;
   color: #1d6fa8;
   font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 21px;
+  font-size: min(21px, 7cqi);
+  line-height: 1;
   font-weight: 700;
   cursor: pointer;
   padding: 0;
@@ -1437,21 +1440,30 @@ watch(() => props.canViewLeaderboard, (allowed) => {
   }
 }
 
-/* 触屏设备或窄屏：数字键盘移到棋盘下方，改为 9 键单行大按钮。 */
+/* 触屏键盘移到棋盘下方。九个 44px 按键加八个间隙需 436px。 */
 @media (pointer: coarse), (max-width: 620px) {
   .playfield-wrap {
     flex-direction: column;
     align-items: center;
     gap: 12px;
+    width: min(436px, 100%);
+  }
+
+  .sudoku-board {
+    --square: min(44px, calc((100cqi - 4px) / 9));
   }
 
   .input-panel {
-    width: min(400px, 100%);
+    width: 100%;
   }
 
   .digit-grid {
     grid-template-columns: repeat(9, minmax(0, 1fr));
     gap: 5px;
+  }
+
+  @container (width < 436px) {
+    .digit-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   }
 
   .digit-button {

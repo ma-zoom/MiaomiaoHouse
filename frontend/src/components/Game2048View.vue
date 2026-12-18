@@ -87,7 +87,7 @@ const boardCells = computed(() => {
 const boardIndexes = computed(() => Array.from({ length: boardCells.value.length }, (_, index) => index));
 const boardStyle = computed(() => ({
   "--board-size": boardSize.value,
-  "--cell-size": boardSize.value >= 5 ? "64px" : boardSize.value === 4 ? "76px" : "92px",
+  "--cell-limit": boardSize.value >= 5 ? "64px" : boardSize.value === 4 ? "76px" : "92px",
   "--cell-gap": "8px",
   "--board-pad": "8px"
 }));
@@ -598,7 +598,7 @@ watch(() => props.canViewLeaderboard, (allowed) => {
 </script>
 
 <template>
-  <section class="g2048-page" aria-labelledby="g2048-title">
+  <section class="g2048-page board-game-page" aria-labelledby="g2048-title">
     <div ref="difficultyDeckRef" class="difficulty-deck" aria-label="2048难度">
       <button
         v-for="preset in presets"

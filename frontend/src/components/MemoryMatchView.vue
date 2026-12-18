@@ -130,7 +130,7 @@ const boardStyle = computed(() => {
   const cols = currentGame.value?.cols || currentPreset.value.cols || 4;
   return {
     "--card-cols": cols,
-    "--card-size": cols >= 6 ? "66px" : "84px"
+    "--card-limit": cols >= 6 ? "66px" : "84px"
   };
 });
 
@@ -407,7 +407,7 @@ watch(() => props.canViewLeaderboard, (allowed) => {
 </script>
 
 <template>
-  <section class="mmatch-page" aria-labelledby="mmatch-title">
+  <section class="mmatch-page board-game-page" aria-labelledby="mmatch-title">
     <div ref="difficultyDeckRef" class="difficulty-deck" aria-label="记忆翻牌难度">
       <button
         v-for="preset in presets"

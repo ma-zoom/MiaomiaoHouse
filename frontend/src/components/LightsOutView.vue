@@ -82,7 +82,7 @@ const litCount = computed(() => {
 
 const boardStyle = computed(() => ({
   "--board-size": boardSize.value,
-  "--cell-size": boardSize.value >= 5 ? "76px" : boardSize.value === 4 ? "88px" : "102px",
+  "--cell-limit": boardSize.value >= 5 ? "76px" : boardSize.value === 4 ? "88px" : "102px",
   "--cell-gap": "9px"
 }));
 
@@ -339,7 +339,7 @@ watch(() => props.canViewLeaderboard, (allowed) => {
 </script>
 
 <template>
-  <section class="lights-page" aria-labelledby="lights-title">
+  <section class="lights-page board-game-page" aria-labelledby="lights-title">
     <div ref="difficultyDeckRef" class="difficulty-deck" aria-label="点灯难度">
       <button
         v-for="preset in presets"

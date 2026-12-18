@@ -99,7 +99,7 @@ const placedTilesCount = computed(() => {
 
 const boardStyle = computed(() => ({
   "--board-size": boardSize.value,
-  "--cell-size": boardSize.value >= 5 ? "68px" : boardSize.value === 4 ? "80px" : "96px",
+  "--cell-limit": boardSize.value >= 5 ? "68px" : boardSize.value === 4 ? "80px" : "96px",
   "--cell-gap": "8px",
   "--board-pad": "9px"
 }));
@@ -442,7 +442,7 @@ watch(() => props.canViewLeaderboard, (allowed) => {
 </script>
 
 <template>
-  <section class="spuzzle-page" aria-labelledby="spuzzle-title">
+  <section class="spuzzle-page board-game-page" aria-labelledby="spuzzle-title">
     <div ref="difficultyDeckRef" class="difficulty-deck" aria-label="华容道难度">
       <button
         v-for="preset in presets"
