@@ -1452,9 +1452,6 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
 }
 
 @media (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
-  .accounting-toolbar { min-height: 56px; }
-  .accounting-layout { flex-direction: row; }
-  .accounting-calendar-panel.is-mobile-open { width: min(320px, 42vw); max-height: none; border-width: 0 1px 0 0; overflow-y: auto; }
   .accounting-sheet { width: min(620px, calc(100vw - 32px)); max-height: calc(100% - 20px); border: 1px solid var(--accounting-border); border-radius: 20px; }
   .accounting-sheet-backdrop { align-items: center; padding: 10px; }
 }
@@ -1506,6 +1503,50 @@ button:disabled { cursor: not-allowed; opacity: 0.52; }
   .accounting-sheet { max-height: 100%; width: min(620px, 100%); }
   .accounting-form-scroll { padding-inline: 14px; }
   .sheet-actions { padding-bottom: 10px; }
+}
+@media (max-width: 820px) and (orientation: landscape) and (max-height: 500px),
+       (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
+  /* 横屏把新建入口放回日期栏，明细独立滚动到最后一笔。 */
+  .accounting-toolbar { flex: none; min-height: 0; padding-block: 2px; }
+  .accounting-date-button { min-height: 44px; padding-block: 0; }
+  .mobile-create-button {
+    position: static;
+    min-width: 0;
+    min-height: 44px;
+    margin-left: 4px;
+    box-shadow: 0 2px 6px rgb(15 118 110 / .16);
+    padding-inline: 12px;
+    border-radius: 12px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .accounting-layout { flex-direction: row; }
+  .accounting-calendar-panel.is-mobile-open { width: min(320px, 42vw); max-height: none; border-width: 0 1px 0 0; }
+  .accounting-ledger-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    margin-bottom: env(safe-area-inset-bottom);
+  }
+  .day-summary { gap: 6px; padding: 6px 8px 6px max(8px, env(safe-area-inset-left)); }
+  .summary-item { gap: 0; align-content: center; padding: 4px 8px; border-radius: 12px; }
+  .summary-item strong { font-size: clamp(16px, 2.3vw, 18px); }
+  .ledger-heading { padding: 4px max(8px, env(safe-area-inset-right)) 4px 0; }
+  .ledger-heading h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .transaction-list { grid-column: 1 / -1; grid-row: 3; }
+  @media (max-width: 479px) {
+    .accounting-date-button { gap: 3px; padding-inline: 0; white-space: nowrap; }
+    .accounting-date-button small, .accounting-date-button > svg:first-child, .mobile-create-button > svg { display: none; }
+    .mobile-create-button { padding-inline: 8px; }
+  }
+  /* 展开月历后按账单栏实际宽度换行。 */
+  @container (max-width: 539px) {
+    .day-summary, .ledger-heading { grid-column: 1 / -1; }
+    .day-summary { padding-block: 4px 0; }
+    .ledger-heading { justify-content: center; padding-block: 2px; }
+    .summary-item { padding: 2px 4px; }
+    .summary-item strong { font-size: 14px; }
+  }
 }
 
 </style>
