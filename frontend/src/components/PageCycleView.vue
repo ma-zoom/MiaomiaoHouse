@@ -516,13 +516,18 @@ onBeforeUnmount(() => {
   :global(.app-shell.is-viewport-workbench-shell .workspace.is-page-cycle-workspace) { height: auto; min-height: 0; overflow: hidden; padding: 8px max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
   .page-cycle { gap: 8px; }
 }
-@media (max-width: 680px) and (orientation: portrait) {
+/* 手机顶栏已有页名，状态和说明与记录共用一行。 */
+@media (max-width: 680px) and (orientation: portrait),
+       (max-width: 820px) and (orientation: landscape) and (max-height: 500px),
+       (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
   .page-cycle { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) 46px; }
   .cycle-layout { grid-area: 1 / 1 / 2 / 3; }
   .cycle-summary { grid-area: 2 / 2; }
   .cycle-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .cycle-help-button span { display: none; }
   .cycle-log { grid-area: 2 / 1; }
+}
+@media (max-width: 680px) and (orientation: portrait) {
+  .cycle-help-button span { display: none; }
   .cycle-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
   .cycle-divider { display: none; }
   .cycle-title h1 { font-size: 17px; } .cycle-title > svg { display: none; }
@@ -556,7 +561,7 @@ onBeforeUnmount(() => {
   .cycle-empty > svg, .cycle-empty p { display: none; }
 }
 @media (max-height: 430px) and (orientation: landscape) {
-  .page-cycle { grid-template-rows: 44px minmax(0, 1fr) 46px; gap: 6px; }
+  .page-cycle { gap: 6px; }
   .cycle-settings form { display: flex; flex-direction: column; }
   .cycle-settings .cycle-formula:not(.has-notice) { display: none; }
   .cycle-url-field label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -564,6 +569,35 @@ onBeforeUnmount(() => {
   .cycle-formula { margin: 4px 0; }
   .cycle-actions { margin-top: 0; }
   .cycle-monitor-bottom > span { display: none; }
+}
+@media (max-width: 820px) and (orientation: landscape) and (max-height: 500px),
+       (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
+  .page-cycle { gap: 6px; }
+  .cycle-layout { grid-template-rows: minmax(0, 1fr); }
+  /* 配置项独立滚动，预览与停止始终可用。 */
+  .cycle-settings form { display: flex; flex: 1; flex-direction: column; gap: 4px; padding-block: 6px; overflow: hidden; }
+  .cycle-limit-row { margin-top: 4px; }
+  .cycle-settings fieldset { flex: 1; min-height: 0; overflow-y: auto; }
+  .cycle-actions { flex: none; }
+  .cycle-main { grid-template-rows: fit-content(36%) minmax(0, 1fr); gap: 6px; }
+  .cycle-monitor { padding-block: 4px; overflow-y: auto; }
+  .cycle-stats { grid-template-columns: auto auto auto; gap: 6px; }
+  .cycle-stats > div { display: flex; align-items: center; flex-wrap: wrap; gap: 0 5px; }
+  .cycle-stats dd { margin-top: 0; font-size: 16px; overflow-wrap: anywhere; }
+  .cycle-times { margin-bottom: 3px; padding-top: 2px; }
+  /* 当前消息已在底部记录中显示，保留原有读屏播报。 */
+  .cycle-monitor-bottom { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cycle-preview .cycle-panel-heading { min-height: 0; padding: 4px 8px; }
+  .cycle-preview-note { padding: 2px 8px; font-size: 11px; }
+  .cycle-empty { overflow-y: auto; justify-content: safe center; }
+  @media (max-height: 360px) {
+    /* 说明中仍可查阅同一条计数提示。 */
+    .cycle-preview-note { display: none; }
+  }
+  @media (max-width: 539px) {
+    .cycle-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, 100%); overflow-y: auto; }
+    .cycle-divider, .cycle-latest > span, .cycle-help-button span { display: none; }
+  }
 }
 @media (prefers-reduced-motion: reduce) { .cycle-button { transition: none; } }
 </style>
