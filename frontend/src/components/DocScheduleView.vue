@@ -381,7 +381,6 @@ const documentLinks = ref([]);
 const documentLinkDrafts = ref([]);
 const loadingDocumentLinks = ref(false);
 const savingDocumentLinks = ref(false);
-const documentLinksError = ref("");
 
 const copiedLogDateStr = ref(null);
 const editableDates = ref(new Set());
@@ -574,13 +573,12 @@ function resetDocumentLinkDrafts(items) {
 
 async function loadDocumentLinks() {
   loadingDocumentLinks.value = true;
-  documentLinksError.value = "";
   try {
     const res = await getDocScheduleDocumentLinks(props.sessionToken);
     resetDocumentLinkDrafts(res.items || []);
   } catch (error) {
     console.error("加载自定义文档链接失败", error);
-    documentLinksError.value = error.message || "加载文档链接失败，请重试";
+    showToastNotification(error.message || "加载文档链接失败，请重试", "error");
   } finally {
     loadingDocumentLinks.value = false;
   }
@@ -609,19 +607,18 @@ async function saveDocumentLinks() {
     note: String(item.note || "").trim()
   }));
   if (items.some((item) => !item.title || !item.url)) {
-    documentLinksError.value = "请填写每个文档的标题和链接。";
+    showToastNotification("请填写每个文档的标题和链接。", "error");
     return;
   }
 
   savingDocumentLinks.value = true;
-  documentLinksError.value = "";
   try {
     const res = await saveDocScheduleDocumentLinks(props.sessionToken, items);
     resetDocumentLinkDrafts(res.items || []);
     showToastNotification("文档链接已保存", "success");
   } catch (error) {
     console.error("保存自定义文档链接失败", error);
-    documentLinksError.value = error.message || "保存文档链接失败，请重试";
+    showToastNotification(error.message || "保存自定义文档链接失败，请重试", "error");
   } finally {
     savingDocumentLinks.value = false;
   }
@@ -4288,7 +4285,7 @@ onBeforeUnmount(() => {
                     :active="activeDocScheduleTab === 'reports'" :today="todayStr" />
 
     <div v-show="!['monthly', 'reports'].includes(activeDocScheduleTab)" class="doc-schedule-layout flex flex-col lg:flex-row gap-4 lg:gap-0 flex-grow lg:overflow-hidden min-h-0"
-         :class="{ 'records-view': activeDocScheduleTab === 'records' }"
+         :class="{ 'records-view': activeDocScheduleTab === 'records' || activeDocScheduleTab === 'private', 'links-view': activeDocScheduleTab === 'links' }"
          :inert="Boolean(transferringBlockId) || openingMonthlyOverview || movingBlockEdgeId !== null"
          :aria-busy="Boolean(transferringBlockId) || openingMonthlyOverview || movingBlockEdgeId !== null"
          :style="activeDocScheduleTab === 'records' ? { '--records-sidebar-width': `${recordsSidebarWidth}px` } : null">
@@ -4461,18 +4458,17 @@ onBeforeUnmount(() => {
       <div class="h-full min-w-0 flex-1 doc-schedule-main-flow lg:overflow-y-auto pt-1 pr-1 pb-3 scrollbar-thin">
 
         <!-- 工具操作栏 -->
-        <div class="doc-schedule-toolbar flex items-center justify-between px-2 mb-4 gap-3">
+        <div v-if="activeDocScheduleTab !== 'links'" class="doc-schedule-toolbar flex items-center justify-between px-2 mb-4 gap-3">
           <div class="flex items-center gap-3 min-w-0">
             <span class="text-sm font-semibold text-slate-500 flex items-center gap-1.5 truncate">
               <Notebook v-if="activeDocScheduleTab === 'records'" :size="16" class="text-blue-500 flex-shrink-0" />
-              <Lock v-else-if="activeDocScheduleTab === 'private'" :size="16" class="text-slate-600 flex-shrink-0" />
-              <ExternalLink v-else :size="16" class="text-violet-500 flex-shrink-0" />
-              <span>{{ activeDocScheduleTab === 'records' ? '日报记录与本周周报' : (activeDocScheduleTab === 'private' ? 'Private Todo' : '文档链接配置') }}</span>
+              <Lock v-else :size="16" class="text-slate-600 flex-shrink-0" />
+              <span>{{ activeDocScheduleTab === 'records' ? '日报记录与本周周报' : 'Private Todo' }}</span>
             </span>
           </div>
 
           <!-- 保存同步及日期新增 -->
-          <div v-if="activeDocScheduleTab === 'records' || activeDocScheduleTab === 'private'" class="doc-toolbar-actions flex items-center gap-3 flex-shrink-0">
+          <div class="doc-toolbar-actions flex items-center gap-3 flex-shrink-0">
             <button type="button" @click="recoveryOpen = true" title="查看保存状态与恢复草稿" aria-live="polite" class="sync-indicator flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold select-none border"
                  :class="{
                    'bg-emerald-50 text-emerald-600 border-emerald-100': displaySyncStatus === 'synced',
@@ -4568,14 +4564,14 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-if="activeDocScheduleTab === 'links'">
-          <div class="doc-links-panel mx-auto w-full max-w-4xl rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-7">
-            <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-5">
+          <div class="doc-links-panel mx-auto w-full rounded-xl border border-slate-100 bg-white">
+            <div class="doc-links-heading flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 class="flex items-center gap-2 text-base font-black text-slate-800">
                   <ExternalLink :size="18" class="text-violet-500" />
                   <span>自定义文档链接</span>
                 </h3>
-                <p class="mt-1 text-xs font-semibold text-slate-400">配置后会显示在顶部 Tab 左侧，点击始终在新标签页打开。</p>
+                <p class="mt-1 text-xs">从工作日报顶部打开常用文档，链接会在新标签页中打开。</p>
               </div>
               <button type="button"
                       class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-violet-100 bg-violet-50 px-3 text-xs font-bold text-violet-600 transition-colors hover:bg-violet-100 disabled:cursor-not-allowed disabled:opacity-50"
@@ -4590,14 +4586,16 @@ onBeforeUnmount(() => {
               <Loader2 :size="20" class="mr-2 animate-spin text-violet-500" /> 正在加载链接配置...
             </div>
             <template v-else>
-              <p v-if="documentLinksError" class="mt-4 rounded-xl border border-rose-100 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-600">{{ documentLinksError }}</p>
               <div v-if="documentLinkDrafts.length === 0" class="py-16 text-center">
                 <ExternalLink :size="26" class="mx-auto mb-3 text-slate-300" />
                 <p class="text-sm font-bold text-slate-500">还没有配置文档链接</p>
                 <p class="mt-1 text-xs text-slate-400">添加常用文档后，可从工作日报顶部快速打开。</p>
               </div>
-              <div v-else class="mt-5 space-y-3">
-                <div v-for="(link, index) in documentLinkDrafts" :key="link.id || `new-${index}`" class="doc-link-entry grid grid-cols-1 gap-3 rounded-2xl border border-slate-100 bg-slate-50/60 p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.25fr)_auto] md:items-center">
+              <div v-else class="doc-link-list">
+                <div class="doc-link-columns" aria-hidden="true">
+                  <span>文档标题</span><span>链接地址</span><span>备注（可选）</span><span>操作</span>
+                </div>
+                <div v-for="(link, index) in documentLinkDrafts" :key="link.id || `new-${index}`" class="doc-link-entry">
                   <input v-model="link.title" maxlength="64" type="text" placeholder="文档标题" aria-label="文档标题" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none transition-colors focus:border-violet-400 focus:ring-2 focus:ring-violet-100" />
                   <input v-model="link.url" maxlength="2048" type="url" placeholder="https://example.com/document" aria-label="文档链接" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none transition-colors focus:border-violet-400 focus:ring-2 focus:ring-violet-100" />
                   <input v-model="link.note" maxlength="255" type="text" placeholder="备注（悬停提示，可选）" aria-label="文档链接备注" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none transition-colors focus:border-violet-400 focus:ring-2 focus:ring-violet-100" />
@@ -4608,7 +4606,7 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </div>
-              <div class="mt-6 flex items-center justify-between border-t border-slate-100 pt-4">
+              <div class="doc-links-footer flex items-center justify-between gap-2">
                 <span class="text-xs font-semibold text-slate-400">{{ documentLinkDrafts.length }}/8 个链接</span>
                 <button type="button" class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white shadow-sm transition-colors hover:bg-violet-700 disabled:cursor-wait disabled:opacity-60" :disabled="savingDocumentLinks" @click="saveDocumentLinks">
                   <Loader2 v-if="savingDocumentLinks" :size="14" class="animate-spin" />
@@ -5914,20 +5912,76 @@ textarea:focus {
   .doc-date-nav-card { padding: 12px; }
 }
 
-/* 日报与周报共用记录区，独立的月度总览和 AI 整理保留各自布局。 */
-.records-view {
+/* 五个视图共用标题、辅助文字、分隔线和分组色。 */
+.doc-schedule-workspace {
   --record-muted: #475d77;
   --record-rule: rgb(91 122 161 / 20%);
   --record-title: #204f8d;
   --record-surface: rgb(255 255 255 / 68%);
   --record-accent: #2563eb;
 }
-html.dark .records-view {
+html.dark .doc-schedule-workspace {
   --record-muted: #b8c9de;
   --record-rule: rgb(168 192 224 / 22%);
   --record-title: #c9e1ff;
   --record-surface: rgb(25 43 69 / 78%);
   --record-accent: #93c5fd;
+}
+.links-view .doc-schedule-main-flow {
+  display: flex;
+  flex-direction: column;
+  container: links / inline-size;
+}
+.doc-links-panel {
+  --link-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1.2fr) 116px;
+  --link-accent: #8054cc;
+  max-width: 1040px;
+  flex: none;
+  margin-block: auto;
+  padding: 12px 14px;
+  border-color: var(--record-rule);
+  color: var(--record-muted);
+}
+html.dark .doc-links-panel { --link-accent: #c4b5fd; }
+.doc-links-heading { padding-bottom: 10px; }
+.doc-links-heading h3 { color: var(--record-title); font-weight: 700; }
+.doc-links-panel button { border-radius: 8px; box-shadow: none; }
+.doc-link-columns, .doc-link-entry {
+  display: grid;
+  grid-template-columns: var(--link-columns);
+  gap: 8px;
+  align-items: center;
+  padding: 7px 8px;
+}
+.doc-link-columns {
+  border-inline-start: 3px solid var(--link-accent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--link-accent) 10%, transparent), transparent);
+  border-radius: 5px;
+  color: var(--record-title);
+  font-size: 13px;
+  font-weight: 650;
+}
+.doc-link-columns span:last-child { text-align: center; }
+.doc-link-entry + .doc-link-entry, .doc-links-footer { border-top: 1px solid var(--record-rule); }
+.doc-link-entry:focus-within { background: var(--record-surface); }
+.doc-link-entry input { min-width: 0; border-radius: 8px; font-size: 13px; }
+.doc-link-entry button { display: grid; place-items: center; width: 36px; height: 36px; }
+.doc-link-entry button:not(:hover), .doc-links-footer > span { color: var(--record-muted); }
+.doc-links-footer { padding-top: 10px; font-variant-numeric: tabular-nums; }
+.doc-links-footer button { min-width: 112px; justify-content: center; }
+@container links (max-width: 760px) {
+  .doc-links-panel { padding: 10px; }
+  .doc-link-columns { display: none; }
+  .doc-link-entry { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 0; gap: 6px; }
+  .doc-link-entry input { grid-column: 1 / -1; min-height: 44px; font-size: 16px; }
+  .doc-link-entry input:first-child { grid-column: 1; }
+  .doc-link-entry > div { grid-area: 1 / 2; }
+  .doc-links-panel button { min-width: 44px; min-height: 44px; }
+  .doc-links-footer button { min-width: 112px; }
+}
+@container links (max-width: 360px) {
+  .doc-link-entry input:first-child { grid-column: 1 / -1; }
+  .doc-link-entry > div { grid-area: auto / 1 / auto / -1; }
 }
 .records-view .doc-schedule-main-flow { container: report / inline-size; font-variant-numeric: tabular-nums; }
 .records-view .doc-schedule-toolbar {
@@ -6807,8 +6861,8 @@ html.dark .doc-schedule-theme .input-time-compact:focus {
 }
 
 @media (min-width: 821px) and (max-width: 1023px) {
-  .doc-schedule-workspace:has(.records-view) { overflow-y: auto; }
-  .doc-schedule-workspace:has(.records-view) .doc-view-tabs {
+  .doc-schedule-workspace { overflow-y: auto; }
+  .doc-schedule-workspace .doc-view-tabs {
     max-width: 100%;
     white-space: nowrap;
     overflow-x: auto;
