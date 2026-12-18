@@ -36,7 +36,7 @@ import { SIDEBAR_PETS, HOUSE_COMPANION_ID, normalizeSidebarPetIds } from "../con
 import { getScopedStorageItem, setScopedStorageItem } from "../utils/userStorage.js";
 import { useMobileVisualViewport } from "../utils/useMobileVisualViewport.js";
 
-const VIEWPORT_WORKBENCH_KEYS = ["calendar", "doc-schedule", "personal-todo", "weather", "accounting", "ai-chat", "page-cycle", "menstrual-cycle", "notes", "text-diff", "pixel-pet"];
+const VIEWPORT_WORKBENCH_KEYS = ["calendar", "doc-schedule", "personal-todo", "weather", "accounting", "ai-chat", "page-cycle", "menstrual-cycle", "notes", "text-diff", "pixel-pet", "food-wheel"];
 const IOS_STANDALONE_SETTLE_DELAYS = [120, 400, 800];
 
 const props = defineProps({
@@ -1069,6 +1069,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         'is-accounting-workspace': activeKey === 'accounting',
         'is-menstrual-workspace': activeKey === 'menstrual-cycle',
         'is-pet-workspace': activeKey === 'pixel-pet',
+        'is-food-workspace': activeKey === 'food-wheel',
         'is-ai-chat-workspace': activeKey === 'ai-chat',
         'is-notes-workspace': activeKey === 'notes',
         'is-page-cycle-workspace': activeKey === 'page-cycle',
@@ -1221,6 +1222,15 @@ html.dark .doc-schedule-mesh {
     #050c18;
 }
 
+@media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
+  .app-shell.is-viewport-workbench-shell .workspace.is-food-workspace {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    padding-block: 10px max(10px, env(safe-area-inset-bottom));
+  }
+  .workspace.is-food-workspace > .topbar { display: none; }
+}
 .workspace.is-text-diff-workspace { display:flex; flex-direction:column; min-height:0; padding:20px 24px; }
 @media (max-width:820px) {
   .app-shell.is-viewport-workbench-shell .workspace.is-text-diff-workspace { height:100%; min-height:0; overflow:hidden; padding:0; }

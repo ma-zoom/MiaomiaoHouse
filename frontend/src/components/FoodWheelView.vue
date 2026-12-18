@@ -4,6 +4,7 @@ import { Sparkles, Trash2, Plus, Volume2, VolumeX, RotateCcw, HelpCircle, Utensi
 import { getFoodRecipes, syncFoodRecipes, getFoodRecipesNearby } from "../api/client.js";
 import { getScopedStorageItem, getStorageItem, setScopedStorageItem, setStorageItem } from "../utils/userStorage.js";
 import { isDark } from "../theme.js";
+import { compactFan } from "../utils/foodCardLayout.js";
 
 const props = defineProps({
   sessionToken: {
@@ -38,6 +39,14 @@ const DEFAULT_RECIPES = [
 
 // 核心配置面板展开折叠控制 (默认右侧折叠，提供全屏大视野)
 const isConfigPanelOpen = ref(false);
+const configPanel = ref(null);
+const configTrigger = ref(null);
+const configMedia = window.matchMedia("(min-width: 1024px)");
+const wideLayout = ref(configMedia.matches);
+const configDocked = computed(() => isConfigPanelOpen.value && wideLayout.value);
+const playStage = ref(null);
+const stageSize = ref({ width: 0, height: 0 });
+let stageObserver;
 
 // 双重玩法模式：'wheel' (经典转盘) 和 'cards' (3D 魔法卡牌)
 const playMode = ref("cards");
@@ -48,6 +57,7 @@ const activeTab = ref("recommended");
 // 数据状态
 const dbRecipes = ref([]); // 数据库保存的食谱
 const isLoading = ref(false);
+const recipeSyncError = "同步失败，请检查网络";
 const saveStatus = ref(""); // 保存状态文案
 
 // 新增的随机打乱状态与 Fisher-Yates 随机算法
@@ -235,14 +245,18 @@ function toggleMute() {
   setScopedStorageItem("food_wheel_muted", props.storageScope, String(isMuted.value));
 }
 
-// 展开/收起配置舱
+// 小屏使用原生模态层，关闭时让焦点回到入口。桌面配置舱与玩法区并排。
+function syncConfigLayout() {
+  wideLayout.value = configMedia.matches;
+}
+
+watch([isConfigPanelOpen, wideLayout], ([open, wide], [wasOpen]) => {
+  if (open && !wide) configPanel.value?.showModal();
+  if (!open && wasOpen) configTrigger.value?.focus({ preventScroll: true });
+}, { flush: "post" });
+
 function handleToggleConfig() {
   isConfigPanelOpen.value = !isConfigPanelOpen.value;
-  // 随动画拉伸进度，高频自适应 Canvas retina 重画，防止顿挫感
-  setTimeout(resizeCanvas, 50);
-  setTimeout(resizeCanvas, 150);
-  setTimeout(resizeCanvas, 300);
-  setTimeout(resizeCanvas, 520);
 }
 
 // 获取自定义食谱列表
@@ -286,7 +300,7 @@ function triggerAutoSave() {
         if (saveStatus.value === "数据已同步") saveStatus.value = "";
       }, 3000);
     } catch (err) {
-      saveStatus.value = "同步失败，请检查网络";
+      saveStatus.value = recipeSyncError;
     }
   }, 1000);
 }
@@ -747,18 +761,11 @@ function handleCardClick(idx) {
 
   playClickSound();
 
-  // 计算粒子爆发中心，引入 isConfigPanelOpen 对应的尺寸比例
-  const isOpen = isConfigPanelOpen.value;
-  const N = tarotCards.value.length;
-  const dx = isOpen ? (N > 6 ? 24 : 32) : (N > 6 ? 38 : 46);
-  const offsetX = (idx - (N - 1) / 2) * dx;
-  
-  const dpr = window.devicePixelRatio || 1;
   const canvas = confettiCanvasRef.value;
   if (canvas) {
-    const cx = (canvas.width / dpr) / 2 + offsetX;
-    const cy = (canvas.height / dpr) / 2 - 10;
-    triggerConfetti(cx, cy);
+    const point = compactCards.value?.[idx];
+    const x = point?.x ?? (idx - (tarotCards.value.length - 1) / 2) * cardSpacing.value;
+    triggerConfetti(canvas.clientWidth / 2 + x, canvas.clientHeight / 2 + (point?.y ?? -10));
   }
 
   let t2 = setTimeout(() => {
@@ -876,11 +883,52 @@ function handleTabChange(tab) {
   nextTick(() => drawWheel());
 }
 
-// 计算卡牌的 3D 平铺与洗牌偏移样式（强力纠偏，内联绑定 top/left 确保绝对居中）
+const cardSpacing = computed(() => {
+  const n = tarotCards.value.length;
+  return configDocked.value
+    ? (n > 12 ? 18 : (n > 8 ? 24 : (n > 6 ? 28 : 36)))
+    : (n > 12 ? 30 : (n > 8 ? 38 : (n > 6 ? 46 : 56)));
+});
+
+const compactCards = computed(() => {
+  const { width, height } = stageSize.value;
+  const count = tarotCards.value.length;
+  const docked = configDocked.value;
+  const fanWidth = (count - 1) * cardSpacing.value + (docked ? 206 : 320);
+  if (width >= fanWidth && height >= (docked ? 260 : 380)) return null;
+  return compactFan(width, height, count, docked ? 90 : 125, docked ? 140 : 190);
+});
+
 function getCardStyle(idx) {
   const N = tarotCards.value.length;
   const card = tarotCards.value[idx];
-  const isOpen = isConfigPanelOpen.value;
+  const isOpen = configDocked.value;
+  const point = compactCards.value?.[idx];
+  if (point) {
+    const stacked = cardState.value === "gathering" || cardState.value === "shuffling";
+    const shift = cardState.value === "shuffling" && shuffleStep.value ? (idx % 2 ? -24 : 24) : 0;
+    const lifted = card.isWinner || currentPreviewIndex.value === idx;
+    const angle = stacked || lifted ? 0 : point.angle;
+    let x = stacked ? shift : point.x;
+    let y = stacked ? 0 : point.y;
+    let scale = point.scale;
+    if (lifted) {
+      // 翻牌会额外放大和上浮，给动画留出空间，避免盖住玩法切换和抽取按钮。
+      const { width, height } = stageSize.value;
+      const cardHeight = isOpen ? 140 : 190;
+      scale = Math.min(scale * 1.12, (height - 10) / (cardHeight * 1.1));
+      const maxX = Math.max(0, (width - (isOpen ? 90 : 125) * scale * 1.1) / 2);
+      const maxY = Math.max(0, (height - cardHeight * scale * 1.1) / 2 - 4);
+      x = Math.max(-maxX, Math.min(maxX, x));
+      y = Math.max(-maxY, Math.min(maxY, y));
+    }
+    return {
+      top: "50%", left: "50%",
+      transform: `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) rotate(${angle}deg) scale(${scale})`,
+      zIndex: lifted ? (card.isWinner ? 50 : 49) : 20 + idx,
+      filter: card.isFaded && !lifted ? "grayscale(85%) brightness(92%)" : "none"
+    };
+  }
   
   if (cardState.value === "gathering") {
     return {
@@ -904,11 +952,7 @@ function getCardStyle(idx) {
   }
 
   // idle, spread 或 revealed 状态下：平铺展开 (叠扇型)
-  // 根据卡数 N 弹性缩减平铺间距，防多牌溢出
-  const dx = isOpen 
-    ? (N > 12 ? 18 : (N > 8 ? 24 : (N > 6 ? 28 : 36))) 
-    : (N > 12 ? 30 : (N > 8 ? 38 : (N > 6 ? 46 : 56)));
-  const offsetX = (idx - (N - 1) / 2) * dx;
+  const offsetX = (idx - (N - 1) / 2) * cardSpacing.value;
   
   // 修正卡片下下倾凹陷的重力线，让整体重心垂直居中
   const baseArc = isOpen 
@@ -1105,6 +1149,13 @@ async function fetchNearbyFoodRecipesSilently() {
 }
 
 onMounted(async () => {
+  configMedia.addEventListener("change", syncConfigLayout);
+  stageObserver = new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect;
+    stageSize.value = { width, height };
+    resizeCanvas();
+  });
+  stageObserver.observe(playStage.value);
   loadLocationCache(); // 载入缓存经纬度
   
   const cachedLng = getStorageItem("food_fate_lng");
@@ -1127,6 +1178,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", resizeCanvas);
+  stageObserver?.disconnect();
+  configMedia.removeEventListener("change", syncConfigLayout);
   if (animationFrameId) cancelAnimationFrame(animationFrameId);
   if (confettiFrameId) cancelAnimationFrame(confettiFrameId);
   cardTimers.forEach(clearTimeout);
@@ -1147,14 +1200,14 @@ watch(isDark, () => {
       
       <!-- 左侧：玩法展示舱（自适应宽度与卡片高度撑满屏幕） -->
       <div 
-        class="flex flex-col justify-between glass-card p-6 rounded-3xl relative overflow-hidden transition-all duration-500 ease-in-out h-full min-h-0 w-full lg:flex-1"
+        class="food-play flex flex-col justify-between glass-card p-6 rounded-3xl relative overflow-hidden transition-all duration-500 ease-in-out h-full min-h-0 w-full lg:flex-1"
       >
         <!-- 亮彩光晕背景 -->
         <div class="glow-orb absolute -top-24 -left-24 w-64 h-64 bg-purple-400/15 rounded-full blur-3xl pointer-events-none"></div>
         <div class="glow-orb absolute -bottom-24 -right-24 w-64 h-64 bg-blue-400/15 rounded-full blur-3xl pointer-events-none"></div>
 
         <!-- 顶部选择与控制区 (shrink-0) -->
-        <div class="flex items-center justify-between z-10 w-full mb-4 shrink-0">
+        <div class="food-tools flex items-center justify-between z-10 w-full mb-4 shrink-0">
           <!-- 玩法切换胶囊 Tab -->
           <div class="tabs tabs-boxed bg-slate-200/50 p-0.5 border border-slate-350 flex gap-0.5 max-w-[200px]">
             <button 
@@ -1183,6 +1236,10 @@ watch(isDark, () => {
             <button 
               type="button" 
               class="btn btn-sm btn-circle btn-ghost text-slate-500 hover:bg-slate-200/50 hover:text-slate-800"
+              ref="configTrigger"
+              aria-controls="food-config"
+              :aria-expanded="isConfigPanelOpen"
+              :aria-haspopup="wideLayout ? undefined : 'dialog'"
               :title="isConfigPanelOpen ? '收起配置舱' : '展开配置舱'"
               @click="handleToggleConfig"
             >
@@ -1203,7 +1260,7 @@ watch(isDark, () => {
         </div>
 
         <!-- 核心内容区域：flex-1 h-full，让转盘和卡牌有足够的垂直拉伸空间 -->
-        <div class="flex-1 flex items-center justify-center relative py-2 min-h-0 z-10 w-full h-full">
+        <div ref="playStage" class="food-stage flex-1 flex items-center justify-center relative py-2 min-h-0 z-10 w-full h-full">
           
           <!-- 彩色纸屑 Canvas -->
           <canvas 
@@ -1214,10 +1271,8 @@ watch(isDark, () => {
           <!-- 玩法 1：经典大转盘 -->
           <div 
             v-show="playMode === 'wheel'"
-            class="relative flex items-center justify-center transition-all duration-500 max-h-full max-w-full"
-            :class="isConfigPanelOpen 
-              ? 'w-[310px] h-[310px] md:w-[360px] md:h-[360px]' 
-              : 'w-[370px] h-[370px] md:w-[420px] md:h-[420px]'"
+            class="food-disc relative flex items-center justify-center"
+            :class="{ 'is-docked': configDocked }"
           >
             <canvas 
               ref="wheelCanvasRef" 
@@ -1252,14 +1307,18 @@ watch(isDark, () => {
           <!-- 玩法 2：3D 魔法卡牌 (h-full w-full 彻底撑满，通过 top: 50% left: 50% 实现完美垂直水平居中) -->
           <div 
             v-if="playMode === 'cards'" 
+            :class="{ 'is-compact': compactCards }"
             class="cards-stage w-full h-full relative transition-all duration-500 overflow-visible flex-1 min-h-0"
           >
-            <div 
-              v-for="(card, idx) in tarotCards" 
+            <button
+              v-for="(card, idx) in tarotCards"
               :key="card.id || idx"
+              type="button"
+              :aria-label="card.isFlipped ? '第 ' + (idx + 1) + ' 张卡牌，' + card.tempName : '第 ' + (idx + 1) + ' 张卡牌'"
+              :aria-disabled="isSpinning"
               class="magic-card-wrapper transition-all duration-500"
               :class="[
-                isConfigPanelOpen ? 'w-[90px] h-[140px]' : 'w-[125px] h-[190px]',
+                configDocked ? 'w-[90px] h-[140px]' : 'w-[125px] h-[190px]',
                 { 'is-winner-active': card.isWinner && cardState === 'revealed' }
               ]"
               :style="getCardStyle(idx)"
@@ -1285,10 +1344,10 @@ watch(isDark, () => {
                   <div class="flex flex-col items-center justify-center z-10 relative">
                     <div 
                       class="rounded-full bg-gradient-to-br from-amber-50 to-white flex items-center justify-center text-amber-500 mb-2 border border-dashed border-amber-300 shadow-md relative card-back-sigil"
-                      :class="isConfigPanelOpen ? 'w-10 h-10' : 'w-14 h-14'"
+                      :class="configDocked ? 'w-10 h-10' : 'w-14 h-14'"
                     >
                       <div class="absolute inset-0.5 rounded-full border border-amber-200/50 bg-amber-500/5 flex items-center justify-center">
-                        <Utensils :size="isConfigPanelOpen ? 15 : 20" class="text-amber-500/90" />
+                        <Utensils :size="configDocked ? 15 : 20" class="text-amber-500/90" />
                       </div>
                       <span class="absolute top-[-2px] right-[-2px] text-[7px] text-amber-500 animate-pulse">✦</span>
                       <span class="absolute bottom-[-2px] left-[-2px] text-[7px] text-amber-500 animate-pulse">✦</span>
@@ -1296,13 +1355,13 @@ watch(isDark, () => {
                     <div class="text-center">
                       <div 
                         class="font-black uppercase tracking-[0.2em] text-slate-700 leading-none mb-1"
-                        :class="isConfigPanelOpen ? 'text-[7.5px]' : 'text-[9.5px]'"
+                        :class="configDocked ? 'text-[7.5px]' : 'text-[9.5px]'"
                       >
                         MA'S TAROT
                       </div>
                       <div 
                         class="text-amber-600/70 font-semibold tracking-wider"
-                        :class="isConfigPanelOpen ? 'text-[6px]' : 'text-[7.5px]'"
+                        :class="configDocked ? 'text-[6px]' : 'text-[7.5px]'"
                       >
                         - FOOD FATE -
                       </div>
@@ -1314,27 +1373,27 @@ watch(isDark, () => {
                 <div class="card-front flex flex-col items-center justify-center p-2 text-center select-none">
                   <div 
                     class="text-amber-600 font-black tracking-wider flex items-center gap-0.5 mb-1.5 bg-amber-50 px-1.5 py-0.5 rounded-full border border-amber-250/20 shrink-0"
-                    :class="isConfigPanelOpen ? 'text-[7.5px]' : 'text-[9px]'"
+                    :class="configDocked ? 'text-[7.5px]' : 'text-[9px]'"
                   >
-                    <Sparkles :size="isConfigPanelOpen ? 8 : 10" />
+                    <Sparkles :size="configDocked ? 8 : 10" />
                     <span>LUNCH</span>
                   </div>
                   <div 
                     class="font-bold text-slate-700 leading-snug break-all line-clamp-3 w-full px-0.5"
-                    :class="isConfigPanelOpen ? 'text-xs' : 'text-sm'"
+                    :class="configDocked ? 'text-xs' : 'text-sm'"
                   >
                     {{ card.tempName }}
                   </div>
                 </div>
 
               </div>
-            </div>
+            </button>
           </div>
 
         </div>
 
         <!-- 底部快捷指引 / 控制按钮 (高度恒定为 100px 防止高度突变挤压上方卡牌或转盘舞台) -->
-        <div class="text-center mt-2 shrink-0 z-10 w-full flex flex-col items-center justify-center h-[100px] min-h-[100px] max-h-[100px] overflow-visible">
+        <div class="food-actions text-center mt-2 shrink-0 z-10 w-full flex flex-col items-center justify-center h-[100px] min-h-[100px] max-h-[100px] overflow-visible">
           <!-- 1. 中奖结果看板 (替代原遮罩弹窗) -->
           <div 
             v-if="showResultDialog" 
@@ -1399,18 +1458,21 @@ watch(isDark, () => {
         </div>
       </div>
 
-      <!-- 右侧配置舱（支持拉伸撑满屏幕高度，并且在!isConfigPanelOpen时平滑淡出隐藏，小屏下转为绝对定位浮层） -->
-      <div 
-        class="flex flex-col glass-card rounded-3xl transition-all duration-500 ease-in-out h-full min-h-0"
-        :class="isConfigPanelOpen 
-          ? 'absolute lg:static inset-0 z-20 w-full lg:w-[380px] lg:shrink-0 opacity-100 p-6 border border-slate-200/60' 
-          : 'w-0 opacity-0 p-0 m-0 border-none pointer-events-none overflow-hidden'"
+      <component
+        :is="wideLayout ? 'aside' : 'dialog'"
+        v-if="isConfigPanelOpen"
+        id="food-config"
+        ref="configPanel"
+        aria-labelledby="food-config-title"
+        :class="{ 'is-sync-error': saveStatus === recipeSyncError }"
+        class="food-config glass-card flex-col rounded-3xl min-h-0 p-6"
+        @cancel.prevent="handleToggleConfig"
       >
         
         <!-- 头部 (shrink-0) -->
-        <div class="flex items-center justify-between mb-4 shrink-0">
+        <div class="food-config-header flex items-center justify-between mb-4 shrink-0">
           <div class="flex items-center gap-2">
-            <h2 class="text-xl font-bold tracking-wide flex items-center gap-2 text-slate-800">
+            <h2 id="food-config-title" class="text-xl font-bold tracking-wide flex items-center gap-2 text-slate-800">
               <Sparkles class="text-amber-500" :size="22" />
               <span>食谱配置舱</span>
             </h2>
@@ -1455,7 +1517,7 @@ watch(isDark, () => {
         </div>
 
         <!-- 中部动态自适应区域 -->
-        <div class="flex-1 min-h-0 flex flex-col gap-4">
+        <div class="food-options flex-1 min-h-0 flex flex-col gap-4">
           
           <!-- 推荐模式说明 -->
           <div v-if="activeTab === 'recommended'" class="bg-blue-50/50 border border-blue-100 rounded-2xl p-4 text-xs leading-relaxed text-blue-800 shrink-0">
@@ -1505,6 +1567,7 @@ watch(isDark, () => {
               <div 
                 v-for="(item, idx) in currentRecipes" 
                 :key="item.id || idx" 
+                :class="{ 'editable-recipe': activeTab === 'custom' }"
                 class="flex items-center justify-between p-3 rounded-xl bg-white/80 border border-slate-100 hover:border-slate-200/80 hover:bg-white transition shadow-sm"
               >
                 <div class="flex items-center gap-3 min-w-0 flex-1">
@@ -1578,7 +1641,7 @@ watch(isDark, () => {
         </div>
 
         <!-- 周边美食检索面板 (高德5公里POI代理) (shrink-0) -->
-        <div class="mt-4 pt-4 border-t border-slate-100 shrink-0 flex flex-col gap-2">
+        <div class="food-nearby mt-4 pt-4 border-t border-slate-100 shrink-0 flex flex-col gap-2">
           <div class="flex items-center justify-between">
             <span class="text-xs font-bold text-slate-700 flex items-center gap-1">
               <Compass :size="14" class="text-blue-500 animate-spin-slow" />
@@ -1641,7 +1704,7 @@ watch(isDark, () => {
             <span>获取附近 5 公里美食 (25项)</span>
           </button>
         </div>
-      </div>
+      </component>
     </div>
 
     <!-- 中奖结果已转移至底部操作面板直接内联展示，此遮罩弹窗已去除 -->
@@ -1689,6 +1752,94 @@ input[type="range"] {
 }
 
 /* ---------------- 3D 魔法卡牌模式专有样式 ---------------- */
+.food-stage { container-type: size; }
+.food-disc {
+  width: min(420px, 100cqw, 100cqh);
+  aspect-ratio: 1;
+}
+.food-disc.is-docked { max-width: 360px; }
+.food-config {
+  display: flex;
+  flex: none;
+  width: 380px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.food-config input,
+.food-nearby .flex-1 { min-width: 0; }
+.food-config-header h2 { flex-shrink: 0; }
+.food-config.is-sync-error [role="status"] { color: #be123c; }
+:global(html.dark .food-config.is-sync-error [role="status"]) { color: #fda4af; }
+.food-config-header > div { min-width: 0; }
+.food-options { min-height: 260px; }
+dialog.food-config {
+  position: fixed;
+  inset: 0;
+  width: min(480px, calc(100vw - 16px));
+  height: min(760px, calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  max-height: none;
+  max-width: none;
+  margin: auto;
+  padding: 16px;
+  color: inherit;
+  background: #fff;
+}
+dialog.food-config::backdrop { background: rgb(15 23 42 / 48%); }
+dialog .food-config-header {
+  position: sticky;
+  top: -16px;
+  z-index: 2;
+  padding-block: 8px;
+  margin: -8px 0 8px;
+  background: inherit;
+}
+dialog .food-config-header > div { flex: 1; }
+dialog .food-config-header > button { flex: none; }
+
+@media (max-width: 1023px) {
+  .food-wheel-container { padding: 0; }
+  .food-play { padding: 14px; }
+  .food-tools { margin-bottom: 6px; }
+  .food-tools .tab { padding-inline: 8px; white-space: nowrap; }
+  .food-tools > :last-child { gap: 2px; }
+  .food-actions { min-height: 114px; }
+  .food-config .tabs .tab { padding-inline: 4px; }
+  .food-config input[type="text"] { min-height: 36px; }
+  .food-options { min-height: 350px; }
+}
+@media (max-width: 420px) {
+  .editable-recipe {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 4px;
+  }
+  .editable-recipe > :last-child { display: contents; }
+  .editable-recipe > :last-child > div { padding-left: 36px; }
+  .editable-recipe > :last-child > button { grid-area: 1 / 2 / 3; }
+}
+@media (max-width: 360px) {
+  .food-play { padding: 10px; }
+  .food-tools .tab { padding-inline: 5px; }
+  .food-tools .tab svg { display: none; }
+  dialog.food-config { padding-inline: 10px; }
+  .food-config-header h2 { font-size: 16px; }
+  .food-config-header h2 svg { display: none; }
+  .food-config .btn { padding-inline: 6px; }
+}
+@media (max-height: 500px) and (min-width: 540px) {
+  .food-play {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 174px;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 6px;
+    padding-block: 6px;
+  }
+  .food-tools { grid-column: 1 / -1; margin: 0; }
+  .food-actions { align-self: center; margin: 0; }
+  .food-actions .glass-card { padding-inline: 6px; }
+  .food-actions .glass-card button { padding-inline: 4px; }
+}
+
 .cards-stage {
   perspective: 1000px;
   position: relative;
@@ -1698,7 +1849,19 @@ input[type="range"] {
   overflow: visible;
 }
 
+.magic-card-wrapper:focus-visible {
+  z-index: 60 !important;
+  outline: none;
+}
+.magic-card-wrapper:focus-visible .card-inner {
+  outline: 3px solid var(--mobile-accent, #2563eb);
+  outline-offset: 3px;
+}
 .magic-card-wrapper {
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
   position: absolute;
   /* 删去固定 top: 50%，统一通过内联样式 getCardStyle 返回 top: 50% left: 50% 配合 translate 保证绝对定位居中 */
   transform-style: preserve-3d;
@@ -1819,16 +1982,21 @@ input[type="range"] {
   border-color: rgba(245, 158, 11, 0.8) !important;
 }
 
+.cards-stage.is-compact {
+  --winner-start: -2px;
+  --winner-peak: -6px;
+}
+
 @keyframes winnerPulse {
   0%, 100% {
-    transform: rotateY(180deg) translateY(-20px) scale(1.08);
+    transform: rotateY(180deg) translateY(var(--winner-start, -20px)) scale(1.08);
     box-shadow: 
       0 12px 28px -4px rgba(245, 158, 11, 0.35), 
       0 0 20px 4px rgba(245, 158, 11, 0.3),
       inset 0 0 12px rgba(255, 255, 255, 0.8);
   }
   50% {
-    transform: rotateY(180deg) translateY(-28px) scale(1.1);
+    transform: rotateY(180deg) translateY(var(--winner-peak, -28px)) scale(1.1);
     box-shadow: 
       0 20px 36px -2px rgba(245, 158, 11, 0.55), 
       0 0 35px 12px rgba(245, 158, 11, 0.5),
