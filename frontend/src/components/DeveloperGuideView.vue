@@ -132,6 +132,7 @@ const commandLibraryComponentRef = ref(null);
 const activeDocumentKey = ref(getDocumentKeyFromLocation());
 const activeHeadingId = ref("");
 const searchOpen = ref(false);
+const mobileGuide = ref(usesViewportScroll());
 const searchQuery = ref("");
 const searchMatchCount = ref(0);
 const searchMatchIndex = ref(-1);
@@ -170,14 +171,6 @@ function usesViewportScroll() {
   return window.matchMedia?.("(max-width: 820px)").matches === true;
 }
 
-function getGuideStartPosition() {
-  const root = guidePageRef.value;
-  if (!root || !usesViewportScroll()) {
-    return 0;
-  }
-  return window.scrollY + root.getBoundingClientRect().top;
-}
-
 function scrollGuideTo(top, behavior) {
   const options = {
     top: Math.max(0, top),
@@ -208,7 +201,7 @@ async function selectDocument(documentKey, options = {}) {
       const failure = await router.push({ name: "dev-guide", query: { ...route.query, doc: documentKey }, hash: "" });
       if (!failure && options.focus === true) {
         await nextTick();
-        document.getElementById(`guide-tab-${documentKey}`)?.focus();
+        document.getElementById(`guide-tab-${documentKey}`)?.focus({ preventScroll: true });
       }
     } catch { /* 导航错误由应用导航层提示，保留当前文档。 */ }
     return;
@@ -224,9 +217,9 @@ async function selectDocument(documentKey, options = {}) {
   if (!activeDocument.value) {
     searchQuery.value = "";
     searchOpen.value = false;
-    scrollGuideTo(getGuideStartPosition());
+    scrollGuideTo(0);
     if (options.focus === true) {
-      document.getElementById(`guide-tab-${documentKey}`)?.focus();
+      document.getElementById(`guide-tab-${documentKey}`)?.focus({ preventScroll: true });
     }
     return;
   }
@@ -235,13 +228,13 @@ async function selectDocument(documentKey, options = {}) {
   if (searchOpen.value && searchQuery.value.trim()) {
     await performSearch({ scroll: options.scroll !== false });
     if (options.scroll !== false && searchMatchCount.value === 0) {
-      scrollGuideTo(getGuideStartPosition());
+      scrollGuideTo(0);
     }
   } else if (options.scroll !== false) {
-    scrollGuideTo(getGuideStartPosition());
+    scrollGuideTo(0);
   }
   if (options.focus === true) {
-    document.getElementById(`guide-tab-${documentKey}`)?.focus();
+    document.getElementById(`guide-tab-${documentKey}`)?.focus({ preventScroll: true });
   }
 }
 
@@ -432,7 +425,7 @@ async function openSearch() {
   }
   searchOpen.value = true;
   await nextTick();
-  searchInputRef.value?.focus();
+  searchInputRef.value?.focus({ preventScroll: true });
   searchInputRef.value?.select();
 }
 
@@ -450,7 +443,7 @@ function closeSearch(options = {}) {
   searchQuery.value = "";
   searchOpen.value = false;
   if (options.restoreFocus !== false) {
-    nextTick(() => searchTriggerRef.value?.focus());
+    nextTick(() => searchTriggerRef.value?.focus({ preventScroll: true }));
   }
 }
 
@@ -547,7 +540,7 @@ function scrollToHeading(headingId, options = {}) {
 }
 
 function scrollToTop() {
-  scrollGuideTo(getGuideStartPosition());
+  scrollGuideTo(0);
 }
 
 function updateActiveHeading() {
@@ -605,12 +598,31 @@ async function syncGuideFromRoute() {
   }
 }
 
+// 只滚动工具标签，不改变文档阅读位置或搜索按钮的位置。
+function revealGuideTab() {
+  const strip = guidePageRef.value?.querySelector(".guide-tab-options");
+  const tab = strip?.querySelector('[aria-selected="true"]');
+  if (!tab || strip.scrollWidth <= strip.clientWidth) return;
+  const bounds = strip.getBoundingClientRect();
+  const selected = tab.getBoundingClientRect();
+  if (selected.left < bounds.left) strip.scrollLeft += selected.left - bounds.left;
+  else if (selected.right > bounds.right) strip.scrollLeft += selected.right - bounds.right;
+}
+
+function handleGuideResize() {
+  mobileGuide.value = usesViewportScroll();
+  revealGuideTab();
+}
+
+watch(activeDocumentKey, revealGuideTab, { flush: "post" });
 watch(() => [route.query.doc, route.hash], syncGuideFromRoute, { flush: "post" });
 
 onMounted(async () => {
   window.addEventListener("scroll", handlePageScroll, { passive: true });
   window.addEventListener("keydown", handleSearchShortcut);
+  window.addEventListener("resize", handleGuideResize);
   await nextTick();
+  revealGuideTab();
 
   const headingId = routeHeadingId();
   if (headingId && activeDocument.value) {
@@ -623,6 +635,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener("scroll", handlePageScroll);
   window.removeEventListener("keydown", handleSearchShortcut);
+  window.removeEventListener("resize", handleGuideResize);
   clearSearchHighlights();
   if (scrollFrame) {
     window.cancelAnimationFrame(scrollFrame);
@@ -668,6 +681,7 @@ onBeforeUnmount(() => {
             ref="searchTriggerRef"
             class="guide-search-trigger"
             type="button"
+            :disabled="!activeDocument && !commandLibraryComponentRef?.canSearch"
             :aria-label="activeDocument ? '搜索当前文档' : '搜索命令库'"
             :aria-expanded="activeDocument ? searchOpen : false"
             :title="activeDocument ? '搜索当前文档（Ctrl/⌘+F）' : '搜索命令库（Ctrl/⌘+F）'"
@@ -679,45 +693,47 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div v-if="searchOpen && activeDocument" class="guide-search-popover" role="search" aria-label="搜索当前文档">
-          <Search class="guide-search-leading-icon" :size="17" stroke-width="2" aria-hidden="true" />
-          <input
-            ref="searchInputRef"
-            v-model="searchQuery"
-            type="search"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="搜索当前文档"
-            aria-label="搜索关键词"
-            @input="handleSearchInput"
-            @keydown.enter="handleSearchEnter"
-          />
-          <span class="guide-search-count" aria-hidden="true">{{ searchResultLabel }}</span>
-          <button
-            type="button"
-            :disabled="searchMatchCount === 0"
-            aria-label="上一个匹配项"
-            title="上一个匹配项（Shift+Enter）"
-            @click="moveSearchMatch(-1)"
-          >
-            <ChevronUp :size="17" stroke-width="2.2" />
-          </button>
-          <button
-            type="button"
-            :disabled="searchMatchCount === 0"
-            aria-label="下一个匹配项"
-            title="下一个匹配项（Enter）"
-            @click="moveSearchMatch(1)"
-          >
-            <ChevronDown :size="17" stroke-width="2.2" />
-          </button>
-          <button type="button" aria-label="关闭搜索" title="关闭搜索（Esc）" @click="closeSearch">
-            <X :size="17" stroke-width="2.2" />
-          </button>
-          <span class="guide-search-announcement" aria-live="polite" aria-atomic="true">
-            {{ searchAnnouncement }}
-          </span>
-        </div>
+        <Teleport to="body" :disabled="!mobileGuide">
+          <div v-if="searchOpen && activeDocument" class="guide-search-popover" role="search" aria-label="搜索当前文档">
+            <Search class="guide-search-leading-icon" :size="17" stroke-width="2" aria-hidden="true" />
+            <input
+              ref="searchInputRef"
+              v-model="searchQuery"
+              type="search"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="搜索当前文档"
+              aria-label="搜索关键词"
+              @input="handleSearchInput"
+              @keydown.enter="handleSearchEnter"
+            />
+            <span class="guide-search-count" aria-hidden="true">{{ searchResultLabel }}</span>
+            <button
+              type="button"
+              :disabled="searchMatchCount === 0"
+              aria-label="上一个匹配项"
+              title="上一个匹配项（Shift+Enter）"
+              @click="moveSearchMatch(-1)"
+            >
+              <ChevronUp :size="17" stroke-width="2.2" />
+            </button>
+            <button
+              type="button"
+              :disabled="searchMatchCount === 0"
+              aria-label="下一个匹配项"
+              title="下一个匹配项（Enter）"
+              @click="moveSearchMatch(1)"
+            >
+              <ChevronDown :size="17" stroke-width="2.2" />
+            </button>
+            <button type="button" aria-label="关闭搜索" title="关闭搜索（Esc）" @click="closeSearch">
+              <X :size="17" stroke-width="2.2" />
+            </button>
+            <span class="guide-search-announcement" aria-live="polite" aria-atomic="true">
+              {{ searchAnnouncement }}
+            </span>
+          </div>
+        </Teleport>
       </div>
 
       <div v-if="activeDocument" class="guide-content-grid">
@@ -888,10 +904,14 @@ onBeforeUnmount(() => {
 }
 
 .guide-tab-options {
+  container: guide-tools / inline-size;
   display: grid;
   min-width: 0;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(max-content, 1fr));
   gap: 5px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
 }
 
 .guide-tab {
@@ -978,7 +998,13 @@ onBeforeUnmount(() => {
   transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
-.guide-search-trigger:hover {
+.guide-search-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.guide-search-trigger:hover:enabled {
   border-color: #a5b4fc;
   background: linear-gradient(145deg, #f8faff, #e0e7ff);
   box-shadow: 0 7px 18px rgba(79, 70, 229, 0.14);
@@ -1133,10 +1159,8 @@ onBeforeUnmount(() => {
 }
 
 .guide-tab-copy strong {
-  overflow: hidden;
   font-size: 13px;
   font-weight: 800;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1679,7 +1703,8 @@ onBeforeUnmount(() => {
 
   .guide-search-popover {
     position: fixed;
-    top: 12px;
+    z-index: 60;
+    top: calc(12px + env(safe-area-inset-top));
     right: 12px;
     left: 12px;
     width: auto;
@@ -1723,22 +1748,8 @@ onBeforeUnmount(() => {
     padding: 0 0 6px;
   }
 
-  .guide-tabs {
-    grid-template-columns: minmax(0, 1fr) 38px;
-  }
-
-  .guide-search-trigger {
-    min-width: 0;
-    padding: 0;
-  }
-
-  .guide-search-trigger span,
-  .guide-search-trigger kbd {
-    display: none;
-  }
-
   .guide-search-popover {
-    top: 8px;
+    top: calc(8px + env(safe-area-inset-top));
     right: 8px;
     left: 8px;
     grid-template-columns: auto minmax(70px, 1fr) auto repeat(3, 30px);
@@ -1752,8 +1763,9 @@ onBeforeUnmount(() => {
   }
 
   .guide-tab {
-    gap: 6px;
-    padding: 5px 7px;
+    justify-content: center;
+    gap: 4px;
+    padding: 5px;
   }
 
   .guide-tab-icon {
@@ -1825,6 +1837,25 @@ onBeforeUnmount(() => {
   .guide-document-footer {
     margin: 0 18px;
     align-items: flex-start;
+  }
+}
+
+@container guide-tools (max-width: 300px) {
+  .guide-tab {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 2px 4px;
+  }
+
+  .guide-tab-icon {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+  }
+
+  .guide-tab-copy strong {
+    line-height: 16px;
   }
 }
 

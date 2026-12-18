@@ -5809,7 +5809,8 @@ html.dark .developer-guide-page .guide-tab-shell {
   background: linear-gradient(to bottom, #020617 82%, rgba(2, 6, 23, 0));
 }
 
-html.dark .developer-guide-page :is(.guide-tabs, .guide-search-popover, .guide-document-card, .guide-toc-card) {
+html.dark .guide-search-popover,
+html.dark .developer-guide-page :is(.guide-tabs, .guide-document-card, .guide-toc-card) {
   color: var(--ma-dark-text);
   border-color: var(--ma-dark-border);
   background: rgba(17, 24, 39, 0.96);
@@ -5849,9 +5850,25 @@ html.dark .developer-guide-page :is(.guide-tab-icon, .guide-search-trigger, .gui
   background: var(--ma-dark-surface-raised);
 }
 
-html.dark .developer-guide-page :is(.guide-search-popover input, .guide-search-popover button) {
+html.dark .guide-search-popover :is(input, button, .guide-search-leading-icon) {
   color: var(--ma-dark-text);
   background: var(--ma-dark-surface-raised);
+}
+
+html.dark .guide-search-popover input:focus {
+  background: #0f172a;
+}
+
+html.dark .guide-search-popover :is(.guide-search-count, button:disabled) {
+  color: var(--ma-dark-muted);
+  border-color: var(--ma-dark-border);
+}
+
+html.dark .developer-guide-page .guide-search-trigger:hover:enabled,
+html.dark .guide-search-popover button:hover:enabled {
+  color: #c7d2fe;
+  border-color: #6366f1;
+  background: #312e81;
 }
 
 html.dark .developer-guide-page .guide-document-header {
@@ -5928,34 +5945,38 @@ html.dark .developer-guide-page :is(.guide-toc-note, .guide-mobile-toc) {
   background: #0f172a;
 }
 
-/* 命令库 */
+/* 命令库浮层显示时，反馈停靠在表单上方，避免遮住输入框。 */
+body:has(> .command-modal-backdrop) > .app-toast-region:not(.app-toast-region--anchored) {
+  top: calc(var(--mobile-visible-top, 0px) + env(safe-area-inset-top) + 8px);
+}
+
 html.dark .command-library-view {
   color: var(--ma-dark-text);
 }
 
-html.dark .command-library-view :is(.command-category-panel, .command-workspace, .command-modal) {
+html.dark :is(.command-library-view, .command-modal-backdrop) :is(.command-category-panel, .command-workspace, .command-modal) {
   color: var(--ma-dark-text);
   border-color: var(--ma-dark-border);
   background: var(--ma-dark-surface);
   box-shadow: 0 14px 38px rgba(0, 0, 0, 0.24);
 }
 
-html.dark .command-library-view :is(.category-panel-header, .command-modal > header) {
+html.dark :is(.command-library-view, .command-modal-backdrop) :is(.category-panel-header, .command-modal > header) {
   border-color: var(--ma-dark-border);
   background: linear-gradient(145deg, rgba(120, 53, 15, 0.2), #111827);
 }
 
-html.dark .command-library-view :is(.category-panel-header > button, .category-marker, .command-modal > header > button) {
+html.dark :is(.command-library-view, .command-modal-backdrop) :is(.category-panel-header > button, .category-marker, .command-modal > header > button) {
   color: #fcd34d;
   border-color: rgba(251, 191, 36, 0.28);
   background: var(--ma-dark-surface-raised);
 }
 
-html.dark .command-library-view :is(.category-summary, .category-panel-footer, .command-workspace-header, .command-list, .command-row, .command-modal > footer) {
+html.dark :is(.command-library-view, .command-modal-backdrop) :is(.category-summary, .category-panel-footer, .command-workspace-header, .command-list, .command-row, .command-modal > footer) {
   border-color: var(--ma-dark-border);
 }
 
-html.dark .command-library-view :is(.category-panel-footer, .command-workspace-header, .command-modal > footer) {
+html.dark :is(.command-library-view, .command-modal-backdrop) :is(.category-panel-footer, .command-workspace-header, .command-modal > footer) {
   background: #0f172a;
 }
 
@@ -5969,7 +5990,7 @@ html.dark .command-library-view .category-item.active {
   background: linear-gradient(135deg, rgba(120, 53, 15, 0.3), rgba(30, 41, 59, 0.9));
 }
 
-html.dark .command-library-view :is(.category-select, .category-empty p, .workspace-empty h3, .command-section-copy h2, .command-modal header h2, .modal-fields label > span) {
+html.dark :is(.command-library-view, .command-modal-backdrop) :is(.category-select, .category-empty p, .workspace-empty h3, .command-section-copy h2, .command-modal header h2, .modal-fields label > span) {
   color: var(--ma-dark-text-strong);
 }
 
@@ -5995,24 +6016,34 @@ html.dark .command-library-view :is(.command-section-empty, .workspace-empty) {
   background: #0f172a;
 }
 
-html.dark .command-library-view :is(.modal-fields input, .modal-fields textarea, .modal-fields select) {
+html.dark :is(.command-library-view, .command-modal-backdrop) :is(.modal-fields input, .modal-fields textarea, .modal-fields select) {
   color: var(--ma-dark-text);
   border-color: var(--ma-dark-border-strong);
   background: var(--ma-dark-surface-raised);
 }
 
-html.dark .command-library-view .command-fields textarea {
+html.dark :is(.command-library-view, .command-modal-backdrop) .command-fields textarea {
   color: #dbeafe;
   background: #020617;
 }
 
-html.dark .command-library-view .command-modal footer button.secondary {
+html.dark :is(.command-library-view, .command-modal-backdrop) .command-modal footer button.secondary {
   color: #cbd5e1;
   border-color: var(--ma-dark-border-strong);
   background: var(--ma-dark-surface-raised);
 }
 
-html.dark .command-library-view :is(.command-alert, .modal-error) {
+html.dark .command-library-view .category-empty button {
+  color: #451a03;
+  border-color: #fcd34d;
+  background: #fcd34d;
+}
+
+html.dark .command-library-view .category-empty button:hover {
+  background: #fde68a;
+}
+
+html.dark .command-library-view .command-alert {
   color: #fda4af;
   border-color: rgba(244, 63, 94, 0.28);
   background: rgba(127, 29, 29, 0.3);
@@ -6346,7 +6377,7 @@ html.dark .standby-exit-button:hover {
   }
 
   .developer-guide-page :is(.guide-tab, .guide-search-trigger, .primary-action, .category-panel-header button),
-  .command-library-view :is(button, input, select) {
+  :is(.command-library-view, .command-modal-backdrop) :is(button, input, select) {
     min-height: 44px;
     touch-action: manipulation;
   }
@@ -6355,16 +6386,24 @@ html.dark .standby-exit-button:hover {
     grid-template-columns: minmax(0, 1fr) 44px;
   }
 
+  .developer-guide-page .guide-search-trigger {
+    padding: 0;
+  }
+
+  .developer-guide-page .guide-search-trigger :is(span, kbd) {
+    display: none;
+  }
+
   .developer-guide-page :is(.guide-search-trigger, .category-panel-header button) {
     width: 44px;
     min-width: 44px;
   }
 
-  .command-library-view button {
+  :is(.command-library-view, .command-modal-backdrop) button {
     min-width: 44px;
   }
 
-  .command-library-view :is(input, select) {
+  :is(.command-library-view, .command-modal-backdrop) :is(input, select) {
     font-size: 16px;
   }
 

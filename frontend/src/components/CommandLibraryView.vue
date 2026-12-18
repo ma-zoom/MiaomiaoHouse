@@ -1,7 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
-  AlertCircle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -26,7 +25,7 @@ import {
   updateCommandCategory,
   updateLibraryCommand
 } from "../api/client.js";
-import { showAppToast, useAppToastSource } from "../utils/appToast.js";
+import { dismissAppToast, showAppToast, useAppToastSource } from "../utils/appToast.js";
 
 const props = defineProps({
   sessionToken: {
@@ -56,10 +55,7 @@ const commandContentRef = ref(null);
 const categoryForm = ref(createEmptyCategoryForm());
 const commandForm = ref(createEmptyCommandForm());
 const deleteTarget = ref(null);
-const pageErrorMessage = computed(() =>
-  categoryModalOpen.value || commandModalOpen.value || deleteTarget.value ? "" : errorMessage.value
-);
-useAppToastSource(pageErrorMessage, { type: "error", key: "command-library-error" });
+useAppToastSource(errorMessage, { type: "error", key: "command-library-error" });
 
 let copiedTimer = null;
 let modalTriggerElement = null;
@@ -240,6 +236,7 @@ function handleCommandViewportResize() {
 }
 
 function rememberModalTrigger() {
+  dismissAppToast("command-library-notice");
   modalTriggerElement = document.activeElement instanceof HTMLElement
     ? document.activeElement
     : null;
@@ -252,14 +249,18 @@ async function focusSearch() {
   commandSearchInputRef.value?.select();
 }
 
-defineExpose({ focusSearch });
+defineExpose({ focusSearch, canSearch: computed(() => categories.value.length > 0) });
 
 function restoreModalTrigger() {
+  errorMessage.value = "";
   void nextTick(() => {
     if (modalTriggerElement?.isConnected) {
-      modalTriggerElement.focus();
+      modalTriggerElement.focus({ preventScroll: true });
     } else {
-      document.querySelector(".command-library-view .primary-action, .command-library-view .category-panel-header button")?.focus();
+      const library = commandLibraryRef.value;
+      const nextAction = library?.querySelector(".primary-action:enabled")
+        || library?.querySelector(".category-empty button, .category-panel-header button");
+      nextAction?.focus({ preventScroll: true });
     }
     modalTriggerElement = null;
   });
@@ -270,7 +271,7 @@ function getActiveModal() {
 }
 
 function keepFocusInActiveModal() {
-  void nextTick(() => getActiveModal()?.focus());
+  void nextTick(() => getActiveModal()?.focus({ preventScroll: true }));
 }
 
 function handleModalKeydown(event) {
@@ -634,7 +635,7 @@ onBeforeUnmount(() => {
         <div>
           <h2><FolderOpen :size="18" stroke-width="2" />分类目录</h2>
         </div>
-        <button type="button" :disabled="isLoading || isSaving" aria-label="新增分类" title="新增分类" @click="openCreateCategory">
+        <button v-if="categories.length" type="button" :disabled="isLoading || isSaving" aria-label="新建分类" title="新建分类" @click="openCreateCategory">
           <FolderPlus :size="17" stroke-width="2.1" />
         </button>
       </header>
@@ -696,8 +697,8 @@ onBeforeUnmount(() => {
       <div v-else class="category-empty">
         <FolderPlus :size="28" stroke-width="1.6" />
         <p>还没有分类</p>
-        <span>先建立一个分类，再收纳常用命令。</span>
-        <button type="button" @click="openCreateCategory"><Plus :size="15" />创建分类</button>
+        <span>按工具或项目整理常用命令。</span>
+        <button type="button" @click="openCreateCategory"><Plus :size="15" />新建分类</button>
       </div>
 
       <footer class="category-panel-footer">
@@ -740,9 +741,8 @@ onBeforeUnmount(() => {
 
         <div v-else-if="categories.length === 0" class="workspace-empty">
           <span class="empty-terminal"><Terminal :size="28" stroke-width="1.5" /></span>
-          <h3>从第一个分类开始</h3>
-          <p>按工具、项目或使用场景建立分类。</p>
-          <button type="button" @click="openCreateCategory"><FolderPlus :size="16" />新建分类</button>
+          <h3>暂无命令</h3>
+          <p>在分类目录新建分类后，就可以添加命令。</p>
         </div>
 
         <div v-else-if="normalizedSearchQuery && visibleCommandCount === 0" class="workspace-empty compact">
@@ -827,17 +827,18 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </main>
+  </section>
 
+  <Teleport to="body">
     <div v-if="categoryModalOpen" class="command-modal-backdrop">
       <form ref="categoryModalRef" class="command-modal category-modal" role="dialog" aria-modal="true" aria-labelledby="category-modal-title" tabindex="-1" @submit.prevent="saveCategory">
         <header>
           <div>
             <p>{{ categoryForm.id ? 'EDIT CATEGORY' : 'NEW CATEGORY' }}</p>
-            <h2 id="category-modal-title">{{ categoryForm.id ? '编辑分类' : '创建命令分类' }}</h2>
+            <h2 id="category-modal-title">{{ categoryForm.id ? '编辑分类' : '新建分类' }}</h2>
           </div>
           <button type="button" aria-label="关闭" @click="closeCategoryModal"><X :size="18" /></button>
         </header>
-        <div v-if="errorMessage" class="modal-error" role="alert"><AlertCircle :size="15" />{{ errorMessage }}</div>
         <div class="modal-fields">
           <label>
             <span>分类名称</span>
@@ -864,7 +865,6 @@ onBeforeUnmount(() => {
           </div>
           <button type="button" aria-label="关闭" @click="closeCommandModal"><X :size="18" /></button>
         </header>
-        <div v-if="errorMessage" class="modal-error" role="alert"><AlertCircle :size="15" />{{ errorMessage }}</div>
         <div class="modal-fields command-fields">
           <label>
             <span>所属分类</span>
@@ -904,14 +904,13 @@ onBeforeUnmount(() => {
             命令“{{ deleteTarget.item.title }}”将从当前分类中移除，此操作无法撤销。
           </template>
         </p>
-        <div v-if="errorMessage" class="modal-error delete-error" role="alert"><AlertCircle :size="15" />{{ errorMessage }}</div>
         <footer>
           <button ref="deleteCancelButtonRef" class="secondary" type="button" :disabled="isSaving" @click="closeDeleteDialog">取消</button>
           <button class="delete-confirm" type="button" :disabled="isSaving" @click="confirmDelete">{{ isSaving ? '删除中...' : '确认删除' }}</button>
         </footer>
       </div>
     </div>
-  </section>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -1195,6 +1194,16 @@ select:focus-visible {
   border-radius: 9px;
   background: #fffbeb;
   cursor: pointer;
+}
+
+.category-empty button {
+  border-color: #b45309;
+  background: #b45309;
+  color: white;
+}
+
+.category-empty button:hover {
+  background: #92400e;
 }
 
 .category-panel-footer {
@@ -1811,7 +1820,10 @@ select:focus-visible {
   position: fixed;
   z-index: 100;
   display: grid;
-  padding: 20px;
+  grid-template-rows: minmax(0, 1fr);
+  padding-inline: 20px;
+  /* 提示出现前后使用同一可滚动高度，矮屏优先留出顶部提示空间。 */
+  padding-block: calc(80px + env(safe-area-inset-top)) max(clamp(10px, 100dvh - 720px, 80px), env(safe-area-inset-bottom));
   background: rgba(15, 23, 42, 0.38);
   inset: 0;
   place-items: center;
@@ -1820,8 +1832,9 @@ select:focus-visible {
 
 .command-modal {
   width: min(520px, 100%);
-  max-height: calc(100vh - 40px);
+  max-height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid #e2e8f0;
   border-radius: 18px;
   background: #ffffff;
@@ -1865,19 +1878,6 @@ select:focus-visible {
   display: grid;
   padding: 19px 22px 22px;
   gap: 15px;
-}
-
-.modal-error {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  margin: 14px 22px 0;
-  padding: 9px 11px;
-  color: #b91c1c;
-  font-size: 11px;
-  border: 1px solid #fecaca;
-  border-radius: 9px;
-  background: #fff1f2;
 }
 
 .command-fields {
@@ -2008,12 +2008,6 @@ select:focus-visible {
   color: #64748b;
   font-size: 12px;
   line-height: 1.65;
-}
-
-.delete-modal .delete-error {
-  justify-content: center;
-  margin: 0 0 15px;
-  text-align: left;
 }
 
 .delete-modal > footer {
@@ -2198,11 +2192,7 @@ select:focus-visible {
   }
 
   .command-modal-backdrop {
-    padding: 10px;
-  }
-
-  .command-modal {
-    max-height: calc(100vh - 20px);
+    padding-inline: 10px;
   }
 
   .command-notice {
