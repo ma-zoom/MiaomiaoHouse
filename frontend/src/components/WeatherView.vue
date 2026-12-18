@@ -102,6 +102,7 @@ function presentLocationFeedback() {
   }
   showAppToast(locationFailed.value ? "暂时无法获取位置，请查看定位帮助。" : locationMessage.value, {
     key: "weather-location",
+    mobilePosition: "bottom",
     type: locationFailed.value ? "error" : "info",
     duration: isLocating.value || locationFailed.value ? 0 : 4500,
     actionLabel: locationFailed.value ? "查看详情" : isLocating.value ? "取消" : "",
@@ -249,6 +250,7 @@ watch(weatherData, (data, previous) => {
 const weatherError = ref("");
 useAppToastSource(weatherError, {
   key: "weather-load",
+  mobilePosition: "bottom",
   type: "error",
   actionLabel: "重试",
   onAction: () => { refreshWeather(); }
@@ -522,6 +524,7 @@ async function submitCoords() {
     if (!disposed && revision === locationRevision) {
       showAppToast("坐标保存失败，本次仍可查看新位置的天气。", {
         key: "weather-coords-save",
+        mobilePosition: "bottom",
         type: "error"
       });
     }

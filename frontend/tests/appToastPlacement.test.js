@@ -18,6 +18,22 @@ test("login feedback has a separate placement while other messages remain global
   }
 });
 
+test("mobile placement stays global and resets when the same message returns to its default", () => {
+  clearAppToasts();
+  try {
+    const { toasts } = useAppToasts();
+    const id = showAppToast("正在定位", { key: "weather-location", mobilePosition: "bottom", duration: 0 });
+    assert.equal(toasts[0].placement, "global");
+    assert.equal(toasts[0].mobilePosition, "bottom");
+    showAppToast("定位结束", { key: "weather-location", duration: 0 });
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].id, id);
+    assert.equal(toasts[0].mobilePosition, undefined);
+  } finally {
+    clearAppToasts();
+  }
+});
+
 test("updating a keyed toast updates its placement without creating a duplicate", () => {
   clearAppToasts();
   try {

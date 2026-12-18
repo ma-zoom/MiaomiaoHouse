@@ -35,7 +35,7 @@ async function runAction(toast) {
         v-for="toast in visibleToasts"
         :key="toast.id"
         class="app-toast"
-        :class="`is-${toast.type}`"
+        :class="[`is-${toast.type}`, { 'app-toast--bottom': toast.mobilePosition === 'bottom' }]"
         :role="toast.type === 'error' ? 'alert' : 'status'"
         :aria-live="toast.type === 'error' ? 'assertive' : 'polite'"
         aria-atomic="true"
@@ -197,6 +197,17 @@ async function runAction(toast) {
 
   .app-toast-enter-from,
   .app-toast-leave-to { transform: translateY(-4px); }
+
+  /* 避开页面顶部操作，跟随可视视口和底部安全区。退场时仍从底部消失。 */
+  .app-toast-region:not(.app-toast-region--anchored):has(> .app-toast--bottom) {
+    top: auto;
+    bottom: calc(100% - var(--mobile-visible-top, 0px) - var(--mobile-visible-height, 100dvh) + max(12px, env(safe-area-inset-bottom)));
+  }
+
+  .app-toast-region:not(.app-toast-region--anchored) .app-toast--bottom.app-toast-leave-active {
+    top: auto;
+    bottom: 0;
+  }
 
   .app-toast-region--anchored .app-toast {
     min-height: 56px;

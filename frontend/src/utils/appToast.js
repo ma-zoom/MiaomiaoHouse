@@ -52,6 +52,7 @@ export function showAppToast(message, typeOrOptions = "info") {
       type,
       duration,
       placement,
+      mobilePosition: options.mobilePosition,
       actionLabel: options.actionLabel || "",
       onAction: typeof options.onAction === "function" ? options.onAction : null
     });
@@ -66,6 +67,7 @@ export function showAppToast(message, typeOrOptions = "info") {
     type,
     duration,
     placement,
+    mobilePosition: options.mobilePosition,
     actionLabel: options.actionLabel || "",
     onAction: typeof options.onAction === "function" ? options.onAction : null
   };
