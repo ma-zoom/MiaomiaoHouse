@@ -3296,7 +3296,6 @@ onUnmounted(() => {
             <label class="todo-edit-schedule-field" for="todo-edit-date">
               <span>待办日期</span>
               <input id="todo-edit-date" v-model="editing.todoDate" @input="editing.error = ''" type="date" required />
-              <span class="todo-native-face" aria-hidden="true">{{ formatScheduleDate(editing.todoDate) }}</span>
             </label>
             <label class="todo-edit-schedule-field" for="todo-edit-remind-time">
               <span>提醒时间 <small>可选</small></span>
@@ -3307,7 +3306,7 @@ onUnmounted(() => {
                 type="time"
                 :min="editingReminderTimeMin"
               />
-              <span class="todo-native-face" :class="{ 'is-placeholder': !editing.remindTime }" aria-hidden="true">{{ editing.remindTime || "未设置" }}</span>
+              <span v-if="!editing.remindTime" class="todo-time-placeholder" aria-hidden="true">未设置</span>
             </label>
           </div>
           <div class="todo-edit-schedule-note">
@@ -3458,12 +3457,11 @@ onUnmounted(() => {
               <label class="todo-edit-schedule-field" for="todo-quick-date">
                 <span>待办日期</span>
                 <input id="todo-quick-date" v-model="quickAdd.todoDate" type="date" required />
-                <span class="todo-native-face" aria-hidden="true">{{ formatScheduleDate(quickAdd.todoDate) }}</span>
               </label>
               <label class="todo-edit-schedule-field" for="todo-quick-remind-time">
                 <span>提醒时间 <small>可选</small></span>
                 <input id="todo-quick-remind-time" v-model="quickAdd.remindTime" type="time" :min="quickAddReminderTimeMin" />
-                <span class="todo-native-face" :class="{ 'is-placeholder': !quickAdd.remindTime }" aria-hidden="true">{{ quickAdd.remindTime || "未设置" }}</span>
+                <span v-if="!quickAdd.remindTime" class="todo-time-placeholder" aria-hidden="true">未设置</span>
               </label>
             </div>
             <div class="todo-edit-schedule-note">

@@ -1364,7 +1364,7 @@ html.dark .todo-page.todo-modern .task-carryover {
   position: relative;
 }
 
-.todo-page.todo-modern .todo-native-face {
+.todo-page.todo-modern .todo-time-placeholder {
   position: absolute;
   left: 14px;
   right: 40px;
@@ -1373,19 +1373,23 @@ html.dark .todo-page.todo-modern .task-carryover {
   height: 44px;
   align-items: center;
   overflow: hidden;
-  color: var(--td-text);
+  color: var(--td-text-3);
   font-size: 16px;
   font-weight: 400;
   pointer-events: none;
   white-space: nowrap;
 }
 
-.todo-page.todo-modern .todo-native-face.is-placeholder {
-  color: var(--td-text-3);
+.todo-page.todo-modern .todo-edit-schedule-field input:focus + .todo-time-placeholder {
+  display: none;
 }
 
-.todo-page.todo-modern .todo-edit-schedule-field input::-webkit-datetime-edit {
+.todo-page.todo-modern .todo-edit-schedule-field input[type="time"]:has(+ .todo-time-placeholder):not(:focus) {
   color: transparent !important;
+}
+
+.todo-page.todo-modern .todo-edit-schedule-field input[type="time"]:has(+ .todo-time-placeholder):not(:focus)::-webkit-datetime-edit {
+  color: transparent;
 }
 
 .todo-page.todo-modern .todo-edit-schedule-fields {
@@ -2218,7 +2222,7 @@ html.dark .todo-page.todo-modern .task-carryover {
     gap: 8px;
   }
 
-  .todo-page.todo-modern .todo-quick-schedule .todo-native-face {
+  .todo-page.todo-modern .todo-quick-schedule .todo-time-placeholder {
     left: 8px;
     right: 24px;
     font-size: 13px;
