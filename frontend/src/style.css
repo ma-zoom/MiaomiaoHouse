@@ -3630,9 +3630,8 @@ html.dark .calendar-holiday-legend .pet-selector-btn:hover {
     overflow: visible;
   }
 
-  /* 手机导航已显示页名，这两个工具的桌面标题栏没有其他操作。 */
-  .workspace > .topbar:has(+ .formatter-page),
-  .workspace > .topbar:has(+ .converter-page) {
+  /* 手机顶栏已显示页名，只有仍提供操作的桌面标题栏才占用空间。 */
+  .workspace > .topbar:not(:has(> .topbar-actions > *)) {
     display: none;
   }
 
