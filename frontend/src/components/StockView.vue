@@ -2179,7 +2179,7 @@ watch(isDark, () => {
     :style="{ '--ptr-distance': `${stockPtr.state.distance}px` }"
   >
     <!-- 移动端下拉刷新指示器 -->
-    <div class="ptr-indicator lg:hidden" aria-hidden="true">
+    <div class="ptr-indicator flex lg:hidden" aria-hidden="true">
       <RefreshCw :size="14" :class="{ 'is-spinning': stockPtr.state.refreshing }" />
       <span>{{ stockPtr.state.refreshing ? "正在刷新行情" : "下拉刷新行情" }}</span>
     </div>
@@ -2294,7 +2294,7 @@ watch(isDark, () => {
     </div>
 
     <!-- 主体布局 -->
-    <div class="stock-layout min-h-0 grid grid-cols-1 lg:grid-cols-4 gap-4">
+    <div class="stock-layout min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(264px,1fr)_minmax(0,3fr)] gap-4">
       <!-- 左侧栏：自选股列表 -->
       <div class="stock-sidebar lg:col-span-1 flex flex-col gap-4 lg:h-full lg:min-h-0">
         <!-- 搜索添加栏 -->
@@ -2350,6 +2350,7 @@ watch(isDark, () => {
               v-for="code in sortedWatchlist" 
               :key="code"
               @click="selectedCode = code"
+              :aria-current="selectedCode === code ? 'true' : undefined"
               class="stock-watchlist-item group relative flex items-center justify-between p-3.5 rounded-2xl border transition cursor-pointer hover:-translate-y-[2px]"
               :class="[
                 selectedCode === code 
@@ -2425,6 +2426,7 @@ watch(isDark, () => {
               v-for="code in sortedFundWatchlist" 
               :key="code"
               @click="selectedFundCode = code"
+              :aria-current="selectedFundCode === code ? 'true' : undefined"
               class="stock-watchlist-item group relative flex items-center justify-between p-3.5 rounded-2xl border transition cursor-pointer hover:-translate-y-[2px]"
               :class="[
                 selectedFundCode === code 
@@ -2498,7 +2500,7 @@ watch(isDark, () => {
       </div>
 
       <!-- 右侧栏：图表查看器 -->
-      <div class="stock-primary lg:col-span-3 flex flex-col gap-4 lg:h-full lg:min-h-0">
+      <div class="stock-primary min-w-0 flex flex-col gap-4 lg:h-full lg:min-h-0 lg:overflow-y-auto">
         <!-- 实时详细行情板块 -->
         <div
           class="stock-quote-card glass-card p-3 lg:py-2.5 lg:px-4 rounded-3xl border border-slate-100 bg-white/70 backdrop-blur-md flex flex-col gap-2.5 shrink-0"
@@ -2731,7 +2733,7 @@ watch(isDark, () => {
           </Teleport>
 
           <!-- 六大核心数据网格 (股票) -->
-          <div v-if="viewMode === 'stock'" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 lg:gap-4 py-1.5 px-3 rounded-2xl bg-slate-50/50 border border-slate-200/20">
+          <div v-if="viewMode === 'stock'" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 lg:gap-4 py-1.5 px-3 rounded-2xl bg-slate-50/50 border border-slate-200/20">
             <div class="flex flex-col gap-0.5">
               <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">今日开盘</span>
               <span class="font-mono text-sm font-bold text-slate-700">{{ selectedStockInfo.open ? selectedStockInfo.open.toFixed(2) : '--' }}</span>
@@ -2759,7 +2761,7 @@ watch(isDark, () => {
           </div>
           
           <!-- 六大核心数据网格 (基金) -->
-          <div v-else class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 lg:gap-4 py-1.5 px-3 rounded-2xl bg-slate-50/50 border border-slate-200/20">
+          <div v-else class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 lg:gap-4 py-1.5 px-3 rounded-2xl bg-slate-50/50 border border-slate-200/20">
             <div class="flex flex-col gap-0.5">
               <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">最新单位净值</span>
               <span class="font-mono text-sm font-bold text-blue-600">{{ selectedFundInfo.price ? selectedFundInfo.price.toFixed(4) : '--' }}</span>
@@ -2950,6 +2952,66 @@ watch(isDark, () => {
 </template>
 
 <style scoped>
+.stock-dashboard {
+  container: stock-view / inline-size;
+}
+
+.stock-watchlist-card {
+  container: watchlist / inline-size;
+}
+
+.stock-watchlist-item {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stock-watchlist-item > div:first-child {
+  flex: 1 1 76px;
+  min-width: 0;
+}
+
+.stock-watchlist-item > div:last-child {
+  margin-left: auto;
+}
+
+@container watchlist (max-width: 250px) {
+  .stock-watchlist-item { padding: 9px 8px; }
+}
+
+:global(html.dark .stock-dashboard .stock-mode-tab.text-blue-600),
+:global(html.dark .stock-dashboard .stock-chart-tab.text-blue-600) {
+  color: #93c5fd;
+}
+
+/* 行情详情按字段分行，避免窄图表把六组数字压在一起。 */
+@media (min-width: 821px) {
+  .stock-chart-toolbar {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+
+  .stock-chart-tabs, .stock-fund-chart-label {
+    flex-shrink: 0;
+  }
+
+  .market-detail-bar {
+    display: flex;
+    flex: 1 1 540px;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    justify-content: space-between;
+    min-height: 36px;
+    height: auto;
+    padding-block: 6px;
+  }
+}
+
+/* 让名称和价格继承浅色前景，涨跌标记仍用自身的配色。 */
+:global(html.dark .stock-watchlist-item[aria-current="true"]) {
+  color: #bfdbfe;
+}
+
 .holding-editor,
 .holding-profit-popover-panel {
   --holding-surface: #fff;
@@ -3081,7 +3143,6 @@ watch(isDark, () => {
 
 /* 移动端下拉刷新指示器：高度跟随拉动位移增长。 */
 .ptr-indicator {
-  display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -3601,6 +3662,8 @@ watch(isDark, () => {
 
   .stock-chart-toolbar .market-detail-bar {
     display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
     grid-column: 1 / -1;
     min-height: 44px;
     align-items: center;
@@ -3780,6 +3843,44 @@ watch(isDark, () => {
     min-width: 0;
     width: 100%;
   }
+}
+
+/* 侧栏展开时以面板净宽决定工具栏分行。 */
+@container stock-view (max-width: 710px) {
+  .stock-dashboard-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .stock-heading-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(132px, auto);
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .stock-title-block { min-width: 0; }
+  .stock-title-block > div:first-child { flex: none; }
+  .stock-title-block h2, .stock-mode-tab { white-space: nowrap; }
+  .stock-refresh-row { justify-content: flex-end; }
+}
+
+@container stock-view (max-width: 376px) {
+  .stock-mobile-chart-summary, .stock-chart-tabs {
+    grid-column: 1 / -1;
+  }
+
+  .stock-mobile-chart-name strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@container stock-view (max-width: 308px) {
+  .stock-heading-group { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 820px) and (orientation: landscape) and (max-height: 500px),
