@@ -446,9 +446,11 @@ const mobileShortcutsByPage = {
   weather: [homeShortcut, todoShortcut],
   calendar: [homeShortcut, { ...todoShortcut, pageAction: "openTodos" }]
 };
-const mobileShortcuts = computed(() =>
-  (mobileShortcutsByPage[activeKey.value] ?? []).filter((item) => canAccessRoute(item.key))
-);
+const mobileShortcuts = computed(() => {
+  const records = activeKey.value === "doc-schedule" && routedPageRef.value?.mobileRecordShortcut;
+  const items = records ? [records] : mobileShortcutsByPage[activeKey.value] ?? [];
+  return items.filter((item) => canAccessRoute(item.key));
+});
 
 function openMobileShortcut(item) {
   if (item.pageAction) return routedPageRef.value?.[item.pageAction]?.();

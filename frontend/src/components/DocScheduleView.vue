@@ -541,7 +541,7 @@ const toastSubMessage = ref("");
 const toastVisible = ref(false);
 const toastType = ref("success"); // 'success' | 'error' | 'warning' | 'info'
 let toastTimer = null;
-const toastViewport = useMobileVisualViewport();
+const mobileViewport = useMobileVisualViewport();
 
 function dismissScheduleToast() {
   toastVisible.value = false;
@@ -2548,10 +2548,67 @@ function toggleCollapseDate(dateStr) {
   });
 }
 
+// 手机顶栏在概览和正文间往返，不改变日期顺序、折叠状态或编辑焦点。
+const recordFlowRef = ref(null);
+const readingRecords = ref(false);
+let navigationScrollTop = 0;
+const mobileRecordShortcut = computed(() => {
+  if (activeDocScheduleTab.value !== "records" || !visibleGroupedBlocks.value.length) return null;
+  const label = readingRecords.value ? "返回导航" : "跳到记录";
+  return {
+    key: "doc-schedule", label, accessibleLabel: label,
+    icon: readingRecords.value ? ArrowUpToLine : ArrowDownToLine,
+    pageAction: "toggleRecordJump"
+  };
+});
+
+function syncRecordShortcut() {
+  const workspace = workspaceRef.value;
+  if (!workspace || activeDocScheduleTab.value !== "records") return;
+  const flow = recordFlowRef.value;
+  if (!flow) return;
+  // 仅有少量记录时，滚动到底也可能无法将记录区完全置顶。
+  const atEnd = workspace.scrollTop > 0 && workspace.scrollTop + workspace.clientHeight >= workspace.scrollHeight - 1;
+  readingRecords.value = atEnd || flow.getBoundingClientRect().top <= workspace.getBoundingClientRect().top + 12;
+  if (!readingRecords.value) navigationScrollTop = 0;
+}
+
+function jumpToRecord(container) {
+  const workspace = workspaceRef.value;
+  if (!workspace || !container) return;
+  // 新周报会自动生成一个空白输入框。优先定位有内容的可见行，尊重手动折叠状态。
+  const fields = Array.from(container.querySelectorAll(".daily-report-row-content textarea"));
+  const firstRow = fields.find(field => field.value.trim() && field.getClientRects().length)
+    ?? fields.find(field => field.getClientRects().length);
+  const paper = firstRow?.closest(".date-paper") ?? container;
+  const paperTop = paper.getBoundingClientRect().top;
+  // 能放下就连日期、分类一起看，矮横屏优先让首条正文进入视口。
+  const rowTop = firstRow?.getBoundingClientRect().top ?? paperTop;
+  const top = Math.max(paperTop - 6, rowTop - Math.max(12, workspace.clientHeight - 100));
+  if (!readingRecords.value) navigationScrollTop = workspace.scrollTop;
+  workspace.scrollTop += top - workspace.getBoundingClientRect().top;
+  syncRecordShortcut();
+}
+
+function toggleRecordJump() {
+  const workspace = workspaceRef.value;
+  if (!workspace || !mobileRecordShortcut.value) return;
+  if (readingRecords.value) {
+    workspace.scrollTop = navigationScrollTop;
+    syncRecordShortcut();
+    return;
+  }
+  jumpToRecord(workspace.querySelector(".report-dates"));
+}
+
+defineExpose({ mobileRecordShortcut, toggleRecordJump });
+
 // 锚点滚动
 function scrollToDate(dateStr) {
   const el = document.getElementById(`date-section-${dateStr}`);
-  if (el) {
+  if (el && mobileViewport.active.value && activeDocScheduleTab.value === "records") {
+    jumpToRecord(el);
+  } else if (el) {
     el.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 }
@@ -4023,6 +4080,8 @@ function startResizeLeftCol(e) {
 }
 
 watch(activeDocScheduleTab, (tab) => {
+  readingRecords.value = false;
+  navigationScrollTop = 0;
   tabSwipe.reset();
   restoreLeftColWidth(tab);
   adjustVisibleTextareaHeights();
@@ -4165,7 +4224,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="workspaceRef" class="doc-schedule-workspace doc-schedule-theme w-full max-w-none px-2 py-1 lg:h-full lg:overflow-hidden flex flex-col gap-2" :class="{ 'is-monthly-view': activeDocScheduleTab === 'monthly', 'is-work-report-view': activeDocScheduleTab === 'reports', 'has-fluid-background': fluidBackgroundEnabled }" @focusin="keepMobileFieldVisible">
+  <div ref="workspaceRef" class="doc-schedule-workspace doc-schedule-theme w-full max-w-none px-2 py-1 lg:h-full lg:overflow-hidden flex flex-col gap-2" :class="{ 'is-monthly-view': activeDocScheduleTab === 'monthly', 'is-work-report-view': activeDocScheduleTab === 'reports', 'has-fluid-background': fluidBackgroundEnabled }" @focusin="keepMobileFieldVisible" @scroll.passive="syncRecordShortcut">
     <DocScheduleTransferDialog v-if="todayTransferDialog" :date="todayTransferDialog.date"
                               :mode="todayTransferDialog.kind === 'category' ? 'category' : 'block'"
                               :category-name="todayTransferDialog.categoryName" :count="todayTransferDialog.count"
@@ -4455,7 +4514,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 右栏：核心流式文档书写区域 (独立滚动) -->
-      <div class="h-full min-w-0 flex-1 doc-schedule-main-flow lg:overflow-y-auto pt-1 pr-1 pb-3 scrollbar-thin">
+      <div ref="recordFlowRef" class="h-full min-w-0 flex-1 doc-schedule-main-flow lg:overflow-y-auto pt-1 pr-1 pb-3 scrollbar-thin">
 
         <!-- 工具操作栏 -->
         <div v-if="activeDocScheduleTab !== 'links'" class="doc-schedule-toolbar flex items-center justify-between px-2 mb-4 gap-3">
@@ -5571,8 +5630,8 @@ onBeforeUnmount(() => {
   <Transition name="toast-fade">
     <div v-if="toastVisible"
          class="doc-schedule-toast doc-schedule-theme fixed bottom-8 right-8 z-50 flex items-center gap-4 px-6 py-4 bg-white/90 dark:bg-slate-900/90 backdrop-blur-lg border border-slate-100/80 dark:border-slate-800/80 shadow-[0_20px_40px_rgba(15,23,42,0.08),0_4px_12px_rgba(15,23,42,0.03)] rounded-[24px] max-w-[360px] md:max-w-[400px] animate-bounce-short select-none"
-         :style="toastViewport.style.value"
-         :class="{ 'is-short-toast-viewport': toastViewport.compact.value }"
+         :style="mobileViewport.style.value"
+         :class="{ 'is-short-toast-viewport': mobileViewport.compact.value }"
          :role="toastType === 'error' ? 'alert' : 'status'"
          :aria-live="toastType === 'error' ? 'assertive' : 'polite'" aria-atomic="true">
 
@@ -6359,7 +6418,7 @@ html.dark .doc-schedule-theme .input-time-compact:focus {
     margin-bottom: 10px;
   }
 
-  .doc-progress-card > .flex {
+  .doc-progress-body {
     display: grid;
     grid-template-columns: 112px minmax(0, 1fr);
     align-items: center;
@@ -6367,12 +6426,12 @@ html.dark .doc-schedule-theme .input-time-compact:focus {
     padding-block: 0;
   }
 
-  .doc-progress-card > .flex > :first-child {
+  .doc-progress-body > :first-child {
     grid-row: 1 / span 2;
   }
 
-  .doc-progress-card > .flex > .mt-4,
-  .doc-progress-card > .flex > .mt-4\.5 {
+  .doc-progress-body > .mt-4,
+  .doc-progress-body > .mt-4\.5 {
     margin-top: 0;
   }
 
@@ -6817,11 +6876,11 @@ html.dark .doc-schedule-theme .input-time-compact:focus {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .doc-progress-card > .flex {
+  .doc-progress-body {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .doc-progress-card > .flex > :first-child {
+  .doc-progress-body > :first-child {
     grid-row: auto;
     justify-self: center;
   }
