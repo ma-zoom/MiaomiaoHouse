@@ -443,7 +443,7 @@ const mobileShortcutsByPage = {
   "personal-todo": [homeShortcut, { ...calendarShortcut, pageAction: "openCalendar", title: "在日历查看所选日期" }, weatherShortcut],
   notes: [homeShortcut, todoShortcut],
   accounting: [homeShortcut, todoShortcut],
-  weather: [homeShortcut, todoShortcut],
+  weather: [homeShortcut, calendarShortcut, todoShortcut],
   calendar: [homeShortcut, { ...todoShortcut, pageAction: "openTodos" }]
 };
 const mobileShortcuts = computed(() => {

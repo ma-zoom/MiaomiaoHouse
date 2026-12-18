@@ -829,15 +829,23 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     buttons()[0].click();
     await flush();
     expect(router.currentRoute.value.fullPath).toBe("/calendar");
-    for (const key of ["calendar", "notes", "accounting", "weather"]) {
+    for (const key of ["calendar", "notes", "accounting"]) {
       await router.push({ name: key });
       expect(labels(), key).toEqual(["主页", "待办"]);
     }
+    await router.push("/weather");
+    expect(labels()).toEqual(["主页", "日历", "待办"]);
+    buttons()[1].click();
+    await flush();
+    expect(router.currentRoute.value.fullPath).toBe("/calendar");
+
     await router.push("/personal-todo");
     expect(labels()).toEqual(["主页", "日历", "天气"]);
     currentUser.value.permissions.menuKeys = ["home", "personal-todo", "weather"];
     await flush();
     expect(labels()).toEqual(["主页", "天气"]);
+    await router.push("/weather");
+    expect(labels()).toEqual(["主页", "待办"]);
     buttons()[0].click();
     await flush();
     expect(labels()).toEqual([]);
