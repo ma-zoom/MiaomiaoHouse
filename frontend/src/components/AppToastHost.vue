@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "@lucide/vue";
-import { dismissAppToast, useAppToasts } from "../utils/appToast.js";
+import { dismissAppToast, runAppToastAction, useAppToasts } from "../utils/appToast.js";
 import { useMobileVisualViewport } from "../utils/useMobileVisualViewport.js";
 
 const { toasts } = useAppToasts();
@@ -20,12 +20,6 @@ const icons = {
   warning: AlertTriangle,
   error: AlertCircle
 };
-
-async function runAction(toast) {
-  if (!toast.onAction) return;
-  await toast.onAction();
-  dismissAppToast(toast.id);
-}
 </script>
 
 <template>
@@ -46,7 +40,7 @@ async function runAction(toast) {
           v-if="toast.actionLabel"
           type="button"
           class="app-toast-action"
-          @click="runAction(toast)"
+          @click="runAppToastAction(toast)"
         >{{ toast.actionLabel }}</button>
         <button
           type="button"
@@ -138,7 +132,7 @@ async function runAction(toast) {
 }
 
 .app-toast-enter-active { transition: opacity 180ms ease-out, transform 180ms ease-out; }
-.app-toast-leave-active { transition: opacity 140ms ease-in, transform 140ms ease-in; }
+.app-toast-leave-active { pointer-events: none; transition: opacity 140ms ease-in, transform 140ms ease-in; }
 .app-toast-enter-from,
 .app-toast-leave-to { opacity: 0; transform: translateY(-8px); }
 
@@ -198,15 +192,26 @@ async function runAction(toast) {
   .app-toast-enter-from,
   .app-toast-leave-to { transform: translateY(-4px); }
 
-  /* 避开页面顶部操作，跟随可视视口和底部安全区。退场时仍从底部消失。 */
+  /* 底部提示在同一格内交替，退场期间仍保留自身的宽度和底部锚点。 */
   .app-toast-region:not(.app-toast-region--anchored):has(> .app-toast--bottom) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    place-items: end center;
+    width: min(360px, calc(100vw - 24px));
     top: auto;
     bottom: calc(100% - var(--mobile-visible-top, 0px) - var(--mobile-visible-height, 100dvh) + max(12px, env(safe-area-inset-bottom)));
   }
 
-  .app-toast-region:not(.app-toast-region--anchored) .app-toast--bottom.app-toast-leave-active {
-    top: auto;
-    bottom: 0;
+  .app-toast-region:not(.app-toast-region--anchored) .app-toast--bottom {
+    position: static;
+    grid-area: 1 / 1;
+    width: max-content;
+    max-width: 100%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .app-toast--bottom.app-toast-enter-from,
+    .app-toast--bottom.app-toast-leave-to { transform: translateY(6px); }
   }
 
   .app-toast-region--anchored .app-toast {

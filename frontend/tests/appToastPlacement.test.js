@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clearAppToasts, dismissAppToast, showAppToast, useAppToasts } from "../src/utils/appToast.js";
+import { clearAppToasts, dismissAppToast, runAppToastAction, showAppToast, useAppToasts } from "../src/utils/appToast.js";
 
 test("login feedback has a separate placement while other messages remain global", () => {
   clearAppToasts();
@@ -46,6 +46,43 @@ test("updating a keyed toast updates its placement without creating a duplicate"
     assert.equal(toasts[0].message, "新提示");
     showAppToast("恢复全局", { key: "login-feedback", duration: 0 });
     assert.equal(toasts[0].placement, "global");
+  } finally {
+    clearAppToasts();
+  }
+});
+
+test("a retry that cannot start keeps the original error and action available", async () => {
+  clearAppToasts();
+  try {
+    const { toasts } = useAppToasts();
+    const id = showAppToast("查询失败", { type: "error", actionLabel: "重试", onAction: async () => false });
+    await runAppToastAction(toasts[0]);
+    assert.equal(toasts[0].id, id);
+    assert.equal(toasts[0].actionLabel, "重试");
+  } finally {
+    clearAppToasts();
+  }
+});
+
+test("an action only dismisses the toast revision that was clicked", async () => {
+  clearAppToasts();
+  try {
+    const { toasts } = useAppToasts();
+    const key = "weather-location";
+    showAppToast("正在定位", {
+      key, duration: 0,
+      onAction: async () => {
+        await Promise.resolve();
+        showAppToast("已取消定位", { key, duration: 0 });
+      }
+    });
+    await runAppToastAction(toasts[0]);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].message, "已取消定位");
+
+    showAppToast("查看帮助", { key, duration: 0, onAction() {} });
+    await runAppToastAction(toasts[0]);
+    assert.equal(toasts.length, 0);
   } finally {
     clearAppToasts();
   }

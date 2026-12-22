@@ -48,6 +48,7 @@ export function showAppToast(message, typeOrOptions = "info") {
   if (existingIndex >= 0) {
     const existing = toasts[existingIndex];
     Object.assign(existing, {
+      revision: existing.revision + 1,
       message: normalizedMessage,
       type,
       duration,
@@ -62,6 +63,7 @@ export function showAppToast(message, typeOrOptions = "info") {
 
   const toast = {
     id: nextToastId++,
+    revision: 0,
     key: options.key || "",
     message: normalizedMessage,
     type,
@@ -76,6 +78,14 @@ export function showAppToast(message, typeOrOptions = "info") {
 
   while (toasts.length > MAX_TOASTS) dismissAppToast(toasts[0].id);
   return toast.id;
+}
+
+export async function runAppToastAction(toast) {
+  if (!toast.onAction) return;
+  const revision = toast.revision;
+  const result = await toast.onAction();
+  // 操作未完成时可返回 false。复用同一条提示时也要保留更新后的结果。
+  if (result !== false && toast.revision === revision) dismissAppToast(toast.id);
 }
 
 export function clearAppToasts() {
