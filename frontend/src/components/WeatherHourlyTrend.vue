@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, useId, watch } from "vue";
 import { curvePaths, normalizeHourlyTrend, temperatureAxis } from "../utils/weatherHourlyTrend.js";
 
 const props = defineProps({ weather: { type: Object, required: true }, now: { type: Date, required: true }, fillCard: Boolean });
-const root = ref(null), width = ref(600), selectedIndex = ref(0);
+const width = ref(600), selectedIndex = ref(0);
 const plot = ref(null);
 const plotHeight = ref(0);
 const uid = `hourly-${useId().replace(/[^a-z0-9-]/gi, "")}`;
@@ -61,22 +61,35 @@ function keydown(event) {
     event.preventDefault(); selectedIndex.value = event.key === "Home" ? 0 : event.key === "End" ? points.value.length - 1 : Math.max(0, Math.min(points.value.length - 1, selectedIndex.value + move));
   }
 }
-let observer;
+let observer, resizeFrame;
+function measurePlot() {
+  const el = plot.value;
+  if (!el || !el.clientWidth) return;
+  width.value = el.clientWidth;
+  if (props.fillCard) plotHeight.value = el.clientHeight;
+}
+
+// 工具栏换行会改变桌面图高，在同一次绘制前读回剩余空间。
+watch([compact, () => props.fillCard], measurePlot, { flush: "post" });
 onMounted(() => {
-  observer = new ResizeObserver(entries => {
-    for (const { target, contentRect } of entries) {
-      if (target === root.value) width.value = Math.round(contentRect.width);
-      else plotHeight.value = Math.round(contentRect.height);
-    }
+  measurePlot();
+  observer = new ResizeObserver(([{ contentRect }]) => {
+    // 手机图高由宽度决定，忽略 SVG 自身引起的高度变化。
+    if (Math.round(contentRect.width) === width.value &&
+        (!props.fillCard || Math.round(contentRect.height) === plotHeight.value)) return;
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(measurePlot);
   });
-  observer.observe(root.value);
   observer.observe(plot.value);
 });
-onUnmounted(() => observer?.disconnect());
+onUnmounted(() => {
+  observer?.disconnect();
+  cancelAnimationFrame(resizeFrame);
+});
 </script>
 
 <template>
-  <div ref="root" class="weather-hourly-trend" :class="{ 'fills-card': fillCard }">
+  <div class="weather-hourly-trend" :class="{ 'fills-card': fillCard }">
     <div class="hourly-trend-toolbar" :class="{ 'is-narrow': !compact }">
       <p class="hourly-trend-readout" aria-live="polite" aria-atomic="true">
         <span>预报时段</span><strong>{{ selected?.dayLabel }} {{ selected?.time || '—' }}</strong>
@@ -146,4 +159,7 @@ onUnmounted(() => observer?.disconnect());
 :global(html.dark .hourly-trend-caption),:global(.weather-local-night .hourly-trend-caption) { color:#b4c4d8; }
 @media(max-width:820px){ .hourly-trend-toolbar { display:flex;flex-direction:column;justify-content:center;gap:4px; }.hourly-trend-readout { width:100%;font-size:12px;gap:6px;flex-wrap:wrap; }.hourly-trend-readout b {font-size:18px;}.hourly-trend-legend{width:100%;justify-content:center;font-size:11px;}.hourly-trend-caption{font-size:10px;text-align:center;} }
 @media(max-width:480px){ .hourly-extra-meta { display:none; } }
+@media (prefers-reduced-motion: reduce) {
+  .weather-hourly-trend * { transition-property: none; }
+}
 </style>

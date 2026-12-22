@@ -1,17 +1,26 @@
 import { GAME_KEYS, PAGE_PATHS } from "../navigation/menuCatalog.js";
 
+// 首次直达和恢复会话可能同时进入同一页。让两次导航都等到首个导入的样式就绪。
+function sharePendingLoad(load) {
+  let pending;
+  return () => {
+    pending ??= load().finally(() => { pending = undefined; });
+    return pending;
+  };
+}
+
 const pageLoaders = {
   home: () => import("../components/ClockHome.vue"),
   formatter: () => import("../components/FormatterView.vue"),
   conversion: () => import("../components/ConversionView.vue"),
   "ai-chat": () => import("../components/AiChatView.vue"),
-  weather: () => import("../components/WeatherView.vue"),
+  weather: sharePendingLoad(() => import("../components/WeatherView.vue")),
   calendar: () => import("../components/CalendarView.vue"),
   "doc-schedule": () => import("../components/DocScheduleView.vue"),
   notes: () => import("../components/NotesView.vue"),
-  "personal-todo": () => import("../components/TodoQuadrantView.vue"),
+  "personal-todo": sharePendingLoad(() => import("../components/TodoQuadrantView.vue")),
   accounting: () => import("../components/AccountingView.vue"),
-  "pixel-pet": () => import("../components/PixelPetRoomView.vue"),
+  "pixel-pet": sharePendingLoad(() => import("../components/PixelPetRoomView.vue")),
   "food-wheel": () => import("../components/FoodWheelView.vue"),
   "menstrual-cycle": () => import("../components/MenstrualCycleView.vue"),
   stock: () => import("../components/StockView.vue"),

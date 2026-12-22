@@ -172,6 +172,8 @@ function showSelectedPage(){if(Object.keys(props.habitat?.roaming||{}).length)re
 function changeYardPage(offset){if(weatherEpisode)weatherPageManual=true;if(props.selectionDisabled||props.disabled||gesture)return;cancelGesture();closeActions(false);clearReaction();yardPage.value=Math.max(0,Math.min(yardPageCount.value-1,yardPage.value+offset));}
 watch([()=>props.pet?.id,()=>props.selectedClassicId,()=>habitatRoom.value,()=>pageCapacity.value,()=>props.interactionScope],showSelectedPage,{flush:"post"});
 watch(yardPageCount,count=>{yardPage.value=Math.min(yardPage.value,count-1);});
+// 领养引导切换为独立一行后，在绘制前按剩余高度重新定位院内景物。
+watch(() => showInvitation.value && separateInvitation.value, measure, { flush: "post" });
 watch(pageResidents,reconcile,{flush:"post"});
 const garden=computed(()=>petGardenEffects(population.value,props.dark,layout.value.width));
 const gardenStyle=computed(()=>({width:`${garden.value.width}px`,height:`${garden.value.height}px`,transform:props.fitToFrame&&garden.value.height>48?`scale(${48/garden.value.height})`:undefined,transformOrigin:"bottom right"}));

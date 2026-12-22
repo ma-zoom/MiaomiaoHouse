@@ -198,6 +198,8 @@ const detail = group => group.value
     gap: 1px;
   }
   .is-sidebar :is(.weather-comparison-values, .weather-comparison-empty) { align-self: center; }
+  /* 与重试按钮等高，避免查询结束后温差提示重新居中。 */
+  .is-sidebar .weather-comparison-empty[aria-busy="true"] { min-height: 24px; }
 }
 
 @container weather-conditions (max-height: 250px) {
