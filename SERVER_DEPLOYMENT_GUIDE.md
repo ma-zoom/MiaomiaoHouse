@@ -118,6 +118,8 @@ cd /opt/ma-light-app
 .git/
 node_modules/
 frontend/dist/
+frontend/dist-packages/
+frontend/dist-releases/
 backend/.env
 backend/logs/
 ```
@@ -160,7 +162,9 @@ node --input-type=module -e "await import('./backend/src/noteService.js'); await
 
 检查通过后，再按实际进程管理方式手动重启后端。这仅验证笔记模块可加载，不代表完整服务健康检查已通过。
 
-## 5. 安装依赖并构建前端
+## 5. 首次上线安装依赖并构建前端
+
+以下构建命令仅用于尚未提供服务的全新目录。已有站点更新前端时请直接按第 12.1 节在本地构建，避免构建工具清空正在使用的资源。
 
 ```bash
 cd /opt/ma-light-app
@@ -358,7 +362,12 @@ pm2 save
 
 ## 9. 配置 Nginx
 
-创建配置：
+首次部署先安装[前端缓存规则](./frontend/deploy/nginx-frontend.conf)，然后创建站点配置。已有站点按第 12.1 节备份并调整当前配置。
+
+```bash
+cd /opt/ma-light-app
+sudo install -D -m 0644 frontend/deploy/nginx-frontend.conf /etc/nginx/snippets/ma-frontend.conf
+```
 
 ```bash
 sudo nano /etc/nginx/sites-available/ma-light-app
@@ -378,7 +387,7 @@ server {
     client_max_body_size 1m;
 
     # AI 对话使用 POST + SSE 流式返回，必须关闭代理缓冲并允许较长响应时间。
-    location /api/ai-chat/ {
+    location ^~ /api/ai-chat/ {
         proxy_pass http://127.0.0.1:8889;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -391,7 +400,7 @@ server {
         proxy_read_timeout 300s;
     }
 
-    location /api/ {
+    location ^~ /api/ {
         proxy_pass http://127.0.0.1:8889;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -402,15 +411,7 @@ server {
         proxy_read_timeout 60s;
     }
 
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-
-    location ~* \.(js|css|png|jpg|jpeg|gif|svg|webp|woff2?)$ {
-        expires 7d;
-        add_header Cache-Control "public, max-age=604800";
-        try_files $uri =404;
-    }
+    include /etc/nginx/snippets/ma-frontend.conf;
 }
 ```
 
@@ -482,7 +483,89 @@ pm2 restart ma-light-app-api --update-env
 
 ## 12. 日常更新发布
 
-### 12.1 发布前备份数据库
+### 12.1 手动更新前端
+
+只更新前端时执行本节。线上目录始终可读，禁止清空、镜像删除、直接覆盖上传或在里面重新构建。只把前端发布包上传到服务器，后端、数据库和 PM2 都无需调整。
+
+#### 本地构建与上传
+
+在本机项目根目录执行，依赖未安装或锁文件有变化时先运行 `npm ci`。每条命令成功后再继续。
+
+```bash
+npm run build
+node frontend/scripts/release.mjs pack
+```
+
+用 SFTP 或 SCP 把脚本打印的整个 `frontend/dist-packages/release-XXXXXX` 目录上传到当前 SSH 用户的 `~/ma-uploads/`。每次用新目录，保留原始文件字节。目录应包含 `dist/`、`release.mjs` 和 `nginx-frontend.conf`。不要把上传目录、备份或脚本放进网站根目录。
+
+通过 SSH 进入本次上传目录。以下命令按 Linux、Node.js 22 和第 9 节的站点路径编写。将目录名换成实际发布包名，核对当前域名生效的 Nginx `root`，把 `LIVE` 改成该绝对路径。发布用户需要能写入该目录和它的父目录，Nginx 用户需要能读取新文件。
+
+```bash
+cd "$HOME/ma-uploads/release-XXXXXX"
+LIVE=/opt/ma-light-app/frontend/dist
+node --version
+test -f "$LIVE/index.html" && sha256sum "$LIVE/index.html"
+df -h "$LIVE"
+du -sh "$LIVE" ./dist
+node release.mjs verify
+```
+
+已有站点读不到入口、校验失败或磁盘不足时停止。给发布和一次回退预留两份完整备份和新增资源的空间。SHA-256 清单检查漏传和损坏，上传前请确认使用可信的本机构建包和正确的 SSH 主机。
+
+#### 首次接入缓存规则
+
+在切换新版之前执行一次。已有站点先确认实际配置文件名，在站点和 Nginx 自动加载目录之外保存原配置。以下示例假定使用第 9 节中的文件名。
+
+```bash
+SITE=/etc/nginx/sites-available/ma-light-app
+SNIPPET=/etc/nginx/snippets/ma-frontend.conf
+CONF_BACKUP=$(mktemp -d "$HOME/ma-nginx-XXXXXXXX")
+echo "$CONF_BACKUP"
+sudo cp -p "$SITE" "$CONF_BACKUP/site"
+if sudo test -f "$SNIPPET"; then sudo cp -p "$SNIPPET" "$CONF_BACKUP/snippet"; fi
+sudo install -D -m 0644 ./nginx-frontend.conf "$SNIPPET"
+sudo nano "$SITE"
+```
+
+按第 9 节调整实际提供 HTTPS 页面的 `server` 块。用 `include /etc/nginx/snippets/ma-frontend.conf;` 替换原来的 `location /` 和前端静态文件正则，移除重复的入口、资源缓存规则。保留原域名、证书、重定向、`root`、`index index.html` 和接口代理内容。示例使用 `^~` 让两个 API 前缀优先于静态文件正则。
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+记录配置备份路径。先按下方验收步骤验证旧站点的响应头，符合预期后再发布。检查失败时停止切换，恢复原站点文件及原有片段，再检查和重载。首次新增且已不被引用的片段可保留在 snippets 目录。以后缓存规则没有变更时跳过本小节。
+
+入口 HTML、前端路由和 `/sw.js` 每次向服务器取新内容，避免同秒同大小的文件被误判为未变化。带哈希的资源按文件名区分版本，缓存 7 天。规则使用 [Nginx 的 expires 指令](https://nginx.org/en/docs/http/ngx_http_headers_module.html#expires)。已更新的 Service Worker 在线打开页面时[绕过本地 HTTP 缓存](https://developer.mozilla.org/en-US/docs/Web/API/Request/cache#value)，断网时仍可使用已缓存的页面。新响应头无法撤回浏览器已经保存的旧响应，首次遇到旧页面时先保存内容，普通刷新一次。若仍旧，使用下方带版本号的验收链接打开。
+
+#### 切换与验收
+
+保持在上传目录内，确认 `LIVE` 仍指向正在提供服务的前端目录。
+
+```bash
+node release.mjs publish --live "$LIVE"
+```
+
+**切换后立即记录输出的「切换前备份」编号和入口校验值。** 脚本再次校验上传清单，备份当前前端到同级 `dist-releases/<编号>/`，校验后依次写入带哈希资源、固定文件、`sw.js`，最后在同目录改名切换 `index.html`。每个文件独立替换。重复发布相同内容会跳过。出现同名资源冲突或并发锁时先停止并排查，禁止直接覆盖。异常断电后先核对入口校验值、备份和是否仍有发布进程，确认没有进行中的发布后才可移除遗留的空目录 `$LIVE-releases/.publishing`。
+
+```bash
+ORIGIN=https://ma.example.com
+curl -fsSI "$ORIGIN/"
+curl -fsSI "$ORIGIN/calendar"
+curl -fsSI "$ORIGIN/sw.js"
+curl -fsS "$ORIGIN/index.html" | sha256sum
+sha256sum "$LIVE/index.html"
+ASSET=$(grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' "$LIVE/index.html" | head -1)
+test -n "$ASSET" && curl -fsSI "$ORIGIN$ASSET"
+curl -sSI "$ORIGIN/assets/no-such-chunk.js"
+ENTRY=${ASSET##*/}
+test -n "$ENTRY" && echo "$ORIGIN/?release=${ENTRY%.js}"
+```
+
+把 `ORIGIN` 换成实际域名。首次迁移时用最后打印的带版本号链接新开一个标签页验收，避免复用旧首页。链接使用本次构建的文件名，日常访问仍用原网址。首页、路由和 `sw.js` 应返回 200 和 `Cache-Control: no-cache`。入口校验值应一致，真实脚本应返回 200 和 `max-age=604800`，缺失脚本应返回 404。若使用 CDN，还需核对外层缓存。保留发布前打开的页面进入未访问的日历，再新开页面验证新版并刷新。发现入口或资源异常时执行第 13.1 节。
+
+脚本不会清除旧版 `assets/`，已打开的页面仍可加载旧代码。每次切换都会备份当前管理的全部静态资源。定期检查磁盘用量，保留可回退版本。浏览器的 7 天缓存时间不能用来判断旧标签页是否已经关闭，清理前需同时考虑旧页面和保留的发布版本。
+
+### 12.2 后端更新前备份数据库
 
 ```bash
 sudo mkdir -p /opt/ma-backups
@@ -496,7 +579,7 @@ mysqldump -h 127.0.0.1 -u ma_app -p \
 ls -lh /opt/ma-backups
 ```
 
-### 12.2 拉取、测试、构建和重启
+### 12.3 拉取、测试和重启后端
 
 ```bash
 cd /opt/ma-light-app
@@ -505,7 +588,6 @@ git fetch --all --prune
 git pull --ff-only
 npm ci
 npm test
-npm run build
 pm2 restart ma-light-app-api --update-env
 pm2 status
 curl -i http://127.0.0.1:8889/api/health
@@ -516,7 +598,7 @@ sudo nginx -t
 
 **更新版本时不要重复执行 `database/init.sql`。** 当前项目没有独立的版本化迁移目录，后端启动时会执行部分兼容性迁移；每次更新前必须先备份数据库，并查看 PM2 日志确认迁移成功。
 
-### 12.3 查看日志
+### 12.4 查看日志
 
 ```bash
 pm2 logs ma-light-app-api --lines 200
@@ -535,7 +617,31 @@ PM2 日志可使用 `pm2-logrotate` 模块进行轮转；安装第三方 PM2 模
 
 ## 13. 回滚方案
 
-### 13.1 仅代码回滚
+### 13.1 前端手动回退
+
+通过 SSH 进入本次发布包目录，填写原站点绝对路径和第 12.1 节记录的备份编号。确认空间足够再执行。
+
+```bash
+cd "$HOME/ma-uploads/release-XXXXXX"
+LIVE=/opt/ma-light-app/frontend/dist
+BACKUP=替换为切换前备份编号
+node release.mjs rollback "$BACKUP" --live "$LIVE"
+```
+
+脚本校验备份，先备份当前版本，再恢复旧入口、Service Worker 和对应静态文件。记录新输出的编号，可用同一命令撤销这次回退。再次按第 12.1 节验收，在回退前打开的新版页面进入记事本，新开页面确认已回到旧版。无需清空浏览器存储、重启 PM2 或恢复数据库。
+
+前端回退保留缓存保护规则。仅在 Nginx 本身需要回退时，填入首次配置时记录的目录和实际配置路径后执行以下命令。
+
+```bash
+CONF_BACKUP="$HOME/ma-nginx-XXXXXXXX"
+SITE=/etc/nginx/sites-available/ma-light-app
+SNIPPET=/etc/nginx/snippets/ma-frontend.conf
+sudo cp -p "$CONF_BACKUP/site" "$SITE"
+if sudo test -f "$CONF_BACKUP/snippet"; then sudo cp -p "$CONF_BACKUP/snippet" "$SNIPPET"; fi
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+### 13.2 后端代码回滚
 
 发布前记录当前版本：
 
@@ -550,14 +656,13 @@ git rev-parse HEAD
 cd /opt/ma-light-app
 git switch --detach <上一个可用提交哈希>
 npm ci
-npm run build
 pm2 restart ma-light-app-api --update-env
 curl -i http://127.0.0.1:8889/api/health
 ```
 
 确认恢复后，再决定如何让正式分支指向正确版本。不要在存在未提交修改时执行切换。
 
-### 13.2 数据库回滚
+### 13.3 数据库回滚
 
 数据库恢复会覆盖当前数据，属于高风险操作。应先停止写入、额外备份当前故障库，并确认备份时间点后再执行：
 
@@ -639,5 +744,5 @@ timedatectl status
 2. 将后端启动脚本改为跨平台写法，或新增正式的 PM2 ecosystem 配置。
 3. 增加版本化数据库迁移工具，避免依赖启动时自动修改表结构。
 4. 增加 CI 流程：安装依赖、后端测试、前端构建、安全扫描。
-5. 采用 `releases/<版本>` 加 `current` 软链接的发布目录，实现更可靠的原子切换和回滚。
+5. 增加备份空间告警及版本资源引用检查，为分批清理历史文件提供依据。
 6. 增加健康检查监控、告警、数据库自动备份和定期恢复演练。

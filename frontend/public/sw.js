@@ -1,6 +1,6 @@
 // Ma's妙妙屋 Service Worker：离线应用外壳缓存。
 // 策略：页面导航 network-first（离线回退到缓存首页）；静态资源 stale-while-revalidate；/api 永不拦截（游戏进度/登录态始终直连服务器）。
-// 发版时更新 CACHE_NAME 版本号可清空旧缓存。
+// 只有缓存结构不兼容时才改版本。正常升级保留旧标签页和离线外壳。
 const CACHE_NAME = "ma-light-app-shell-v2";
 const SHELL_URL = "/";
 
@@ -67,24 +67,24 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(networkFirstNavigation(request));
     return;
   }
+  // 显式刷新和入口探测不参与静态文件的缓存优先策略。
+  if (request.cache === "no-store" || request.cache === "reload" ||
+      ["/", "/index.html", "/sw.js"].includes(url.pathname)) return;
   event.respondWith(staleWhileRevalidate(request));
 });
 
 async function networkFirstNavigation(request) {
+  let response;
   try {
-    const response = await fetch(request);
-    if (response.ok) {
-      const cache = await caches.open(CACHE_NAME);
-      await cache.put(SHELL_URL, response.clone());
-    }
-    return response;
-  } catch (error) {
+    // 绕过浏览器对旧 HTML 的新鲜度估算，回退版本时同样重新获取入口。
+    response = await fetch(request, { cache: "reload" });
+  } catch {
     const cache = await caches.open(CACHE_NAME);
     const cached = (await cache.match(SHELL_URL)) || (await cache.match(request));
     if (cached) return cached;
@@ -93,6 +93,16 @@ async function networkFirstNavigation(request) {
       headers: { "Content-Type": "text/plain; charset=utf-8" }
     });
   }
+
+  if (response.ok && !response.redirected && response.headers.get("Content-Type")?.includes("text/html")) {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(SHELL_URL, response.clone());
+    } catch {
+      // 即使离线存储写满，也应直接返回联网取得的新页面。
+    }
+  }
+  return response;
 }
 
 async function staleWhileRevalidate(request) {
@@ -100,7 +110,9 @@ async function staleWhileRevalidate(request) {
   const cached = await cache.match(request);
   const networkUpdate = fetch(request)
     .then((response) => {
-      if (response.ok) cache.put(request, response.clone());
+      if (response.ok && !response.headers.get("Content-Type")?.includes("text/html")) {
+        cache.put(request, response.clone()).catch(() => {});
+      }
       return response;
     })
     .catch(() => null);
