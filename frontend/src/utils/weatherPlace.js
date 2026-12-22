@@ -46,10 +46,18 @@ export function useWeatherPlace({ city, token, scope, request, addressRequest })
     const validPlace = place.value && placeKey.value === key.value && key.value;
     const detailed = addressKey.value === key.value && key.value ? address.value : null;
     const alias = selected.isManual && !["坐标位置", "定位位置", "当前位置", ""].includes(selected.name) ? selected.name : "";
-    const addressText = detailed ? [alias && alias !== detailed.name ? detailed.name : "", detailed.fullAddress].filter(Boolean).join(" · ") : validPlace ? [...new Set([place.value.admin1, place.value.admin2, place.value.name].filter(Boolean))].join(" · ") : "";
+    const title = coordinateMode ? alias || detailed?.name || (validPlace ? place.value.name : selected.isDeviceLocation ? "当前位置" : "坐标位置") : selected.name;
+    // 手机摘要优先展示市、区和街道。低精度定位只使用服务端已筛选的地区范围。
+    const placeParts = validPlace ? [place.value.admin1, place.value.admin2, place.value.name] : [];
+    const regionParts = detailed?.context
+      ? detailed.context.split(" · ").filter(part => part !== detailed.admin1 || part === detailed.admin2)
+      : placeParts;
+    const region = [...new Set(regionParts.filter(part => part && part !== title))].join(" · ");
+    const addressText = detailed ? [alias && alias !== detailed.name ? detailed.name : "", detailed.fullAddress].filter(Boolean).join(" · ") : [...new Set(placeParts.filter(Boolean))].join(" · ");
     const accuracy = selected.isDeviceLocation && Number.isFinite(selected.accuracy) ? (selected.accuracy >= 1000 ? `定位精度约 ${Math.round(selected.accuracy / 100) / 10}km` : `定位精度约 ${Math.round(selected.accuracy)}m`) : "";
     return {
-      title: coordinateMode ? alias || detailed?.name || (validPlace ? place.value.name : selected.isDeviceLocation ? "当前位置" : "坐标位置") : selected.name,
+      title,
+      region,
       badge: coordinateMode ? selected.isDeviceLocation ? "设备定位" : "手动坐标" : [selected.admin1, selected.country].filter(Boolean).join(" · "),
       address: coordinateMode ? addressText || (loading.value ? "正在识别所在位置…" : "地区名称暂未获取") : "",
       accuracy,

@@ -5,7 +5,8 @@ import { CloudRain, ChevronRight } from "@lucide/vue";
 
 const props = defineProps({
   minutely: { type: Object, default: null },
-  loading: Boolean
+  loading: Boolean,
+  rainOnly: Boolean
 });
 
 const dialog = ref(null);
@@ -18,6 +19,7 @@ const bars = computed(() => {
   const maxPrecip = Math.max(0.5, ...items.map((item) => Number(item.precip) || 0));
   return items.slice(0, 24).map((item, idx) => {
     const precip = Number(item.precip) || 0;
+    const isSnow = item.type === "snow";
     const match = String(item.fxTime || "").match(/T(\d{2}:\d{2})/);
     const time = match ? match[1] : `+${(idx + 1) * 5}m`;
     const heightPct = precip <= 0 ? 8 : Math.max(18, Math.round((precip / maxPrecip) * 100));
@@ -25,9 +27,10 @@ const bars = computed(() => {
       idx,
       time,
       precip,
-      type: item.type === "snow" ? "降雪" : "降雨",
+      type: isSnow ? "降雪" : "降雨",
       heightPct,
-      hasRain: precip > 0
+      isWet: precip > 0,
+      hasRain: precip > 0 && !isSnow
     };
   });
 });
@@ -50,7 +53,7 @@ function closeDetails() {
 </script>
 
 <template>
-  <section class="weather-minutely-card weather-glass-panel weather-stage-card" aria-label="未来2小时分钟级降水">
+  <section v-if="!rainOnly || hasRain" class="weather-minutely-card weather-glass-panel weather-stage-card" aria-label="未来2小时分钟级降水">
     <header class="minutely-header">
       <div class="minutely-title-group">
         <CloudRain :size="14" class="minutely-icon" aria-hidden="true" />
@@ -73,7 +76,7 @@ function closeDetails() {
     <div v-if="bars.length" class="minutely-body">
       <div class="minutely-summary-row">
         <p class="minutely-summary" :title="minutely?.summary">
-          {{ minutely?.summary || (hasRain ? "未来两小时预计有降水" : "未来两小时无降水") }}
+          {{ minutely?.summary || (peak?.isWet ? "未来两小时预计有降水" : "未来两小时无降水") }}
         </p>
         <span v-if="focusedBar" class="minutely-readout">
           {{ focusedBar.time }} · {{ focusedBar.precip.toFixed(2) }}mm
@@ -86,7 +89,7 @@ function closeDetails() {
           :key="bar.idx"
           type="button"
           class="minutely-bar-col"
-          :class="{ 'is-wet': bar.hasRain, 'is-active': selectedIndex === bar.idx }"
+          :class="{ 'is-wet': bar.isWet, 'is-active': selectedIndex === bar.idx }"
           :title="`${bar.time} ${bar.type} ${bar.precip} mm`"
           :aria-label="`${bar.time} ${bar.type} ${bar.precip} 毫米`"
           @mouseenter="selectedIndex = bar.idx"
@@ -129,7 +132,7 @@ function closeDetails() {
           <div v-for="bar in bars" :key="bar.idx" class="minutely-dialog-row">
             <span class="minutely-dialog-time">{{ bar.time }}</span>
             <div class="minutely-dialog-track" aria-hidden="true">
-              <div class="minutely-dialog-fill" :class="{ 'is-wet': bar.hasRain }" :style="{ width: `${bar.hasRain ? bar.heightPct : 0}%` }"></div>
+              <div class="minutely-dialog-fill" :class="{ 'is-wet': bar.isWet }" :style="{ width: `${bar.isWet ? bar.heightPct : 0}%` }"></div>
             </div>
             <strong class="minutely-dialog-val">{{ bar.precip.toFixed(2) }} mm</strong>
           </div>

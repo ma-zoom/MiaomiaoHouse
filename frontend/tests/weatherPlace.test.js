@@ -18,6 +18,7 @@ test("device coordinates show the corresponding region, hierarchy and reported a
     assert.equal(s.display.value.title, "历城");
     assert.equal(s.display.value.badge, "设备定位");
     assert.equal(s.display.value.address, "山东省 · 济南市 · 历城");
+    assert.equal(s.display.value.region, "山东省 · 济南市");
     assert.equal(s.display.value.accuracy, "定位精度约 80m");
   } finally { s.scope.stop(); }
 });
@@ -33,6 +34,29 @@ test("a detailed community result replaces the region title and forwards browser
     assert.equal(s.display.value.provider, "高德地图");
     assert.match(s.display.value.address, /示例街道示例花园/);
     assert.deepEqual(options, { coordinateSystem: "wgs84", accuracy: 80 });
+  } finally { s.scope.stop(); }
+});
+
+test("the compact region keeps city, district and street without shortening the full address", async () => {
+  const data = detailed();
+  Object.assign(data.address, { admin1: "山东省", admin2: "济南市", context: "山东省 · 济南市 · 历城区 · 示例街道" });
+  const s = setup(async () => resolved(), undefined, async () => data);
+  try {
+    await tick();
+    assert.equal(s.display.value.region, "济南市 · 历城区 · 示例街道");
+    assert.equal(s.display.value.address, data.address.fullAddress);
+    assert.equal(s.display.value.provider, "高德地图");
+  } finally { s.scope.stop(); }
+});
+
+test("the compact region respects approximate locations and avoids duplicating a municipality or the title", async () => {
+  const data = detailed("wgs84", "朝阳区");
+  Object.assign(data.address, { admin1: "北京市", admin2: "北京市", context: "北京市 · 朝阳区", township: "未确认街道", approximate: true });
+  const s = setup(async () => resolved(), undefined, async () => data);
+  try {
+    await tick();
+    assert.equal(s.display.value.region, "北京市");
+    assert.match(s.display.value.note, /大致位置/);
   } finally { s.scope.stop(); }
 });
 
