@@ -10,7 +10,6 @@ import {
   ChevronRight,
   ChevronUp,
   Clock3,
-  CircleHelp,
   LoaderCircle,
   ListChecks,
   Plus,
@@ -21,7 +20,7 @@ import {
   WalletCards,
   X
 } from "@lucide/vue";
-import * as LucideIcons from "@lucide/vue";
+import { createCategoryIconResolver } from "../utils/lucideIcons.js";
 import {
   createAccountingTransaction,
   deleteAccountingTransaction,
@@ -103,9 +102,7 @@ function initialDate() {
   return isValidDateKey(value) ? value : todayKey();
 }
 
-function iconComponent(name) {
-  return LucideIcons[name] || CircleHelp;
-}
+const iconComponent = createCategoryIconResolver();
 
 function createRequestId() {
   if (window.crypto?.randomUUID) return window.crypto.randomUUID();

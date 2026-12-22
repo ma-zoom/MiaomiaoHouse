@@ -6,8 +6,8 @@ import { loadTextDiffPage } from "../router/routes.js";
 import { createPageBindings } from "../navigation/pageBindings.js";
 import { installShellNavigation } from "../navigation/shellNavigation.js";
 import { showAppToast } from "../utils/appToast.js";
-import { Blocks, Bomb, Brain, CalendarDays, Coffee, Folder, Grid2x2, Grid3x3, Home, Lightbulb, ListChecks, LogOut, Maximize2, Menu, Minimize2, CloudSun, Puzzle, RefreshCw, X, Zap } from "@lucide/vue";
-import * as AllLucideIcons from "@lucide/vue";
+import { Blocks, Bomb, Brain, CalendarDays, Coffee, Grid2x2, Grid3x3, Home, Lightbulb, ListChecks, LogOut, Maximize2, Menu, Minimize2, CloudSun, Puzzle, RefreshCw, X, Zap } from "@lucide/vue";
+import { createMenuIconResolver } from "../utils/lucideIcons.js";
 import { createDefaultMenuCatalog, mergeMenuCatalog, GAME_KEYS, GAME_PERMISSION_KEY, GAME_LEADERBOARD_PERMISSION_KEY } from "../navigation/menuCatalog.js";
 import { buildRoleParentMap as resolveRoleParentMap, getParentKeyForMenu, normalizeMenuKeys, canAccessPage } from "../navigation/accessPolicy.js";
 import {createHomeWeatherSession} from "../utils/homeWeather.js";
@@ -97,6 +97,7 @@ const MOBILE_SIDEBAR_MEDIA_QUERY = [
   "(max-width: 820px)",
   "(hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px)"
 ].join(", ");
+const resolveMenuIcon = createMenuIconResolver();
 const appMenuCatalog = ref(createDefaultMenuCatalog(getIconComponent));
 
 const canManageUsers = computed(() => props.currentUser?.permissions?.canManageUsers === true);
@@ -719,7 +720,7 @@ function getIconComponent(iconName) {
   if (iconName && typeof iconName === "object") {
     return iconName;
   }
-  return AllLucideIcons[iconName] || AllLucideIcons.Folder;
+  return resolveMenuIcon(iconName);
 }
 
 async function fetchMenus() {

@@ -5,6 +5,16 @@ const shouldOpenBrowser = process.env.MA_AUTO_LOGIN !== "1";
 
 export default defineConfig({
   plugins: [vue()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          // 合并各路由实际使用的 Lucide 图标，避免为每个共用图标单独发请求。
+          if (id.includes("/@lucide/vue/dist/esm/icons/")) return "app-icons";
+        }
+      }
+    }
+  },
   optimizeDeps: {
     exclude: ["prettier-plugin-java"]
   },

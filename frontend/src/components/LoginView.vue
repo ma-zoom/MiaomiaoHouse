@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { KeyRound, LockKeyhole, LogIn, RefreshCw, ShieldCheck, UserRound, X } from "@lucide/vue";
 import { generateDynamicToken } from "../utils/dynamicToken.js";
-import LoginParticleBackground from "./LoginParticleBackground.vue";
+import DeferredLoginParticles from "./DeferredLoginParticles.vue";
 import AppToastHost from "./AppToastHost.vue";
 import ThemeSwitcher from "./ThemeSwitcher.vue";
 import { LOGIN_EXIT_DURATION_MS, LOGIN_ERROR_DURATION_MS } from "../utils/loginParticleEffects.js";
@@ -311,7 +311,7 @@ onBeforeUnmount(() => {
     @pointerdown.capture="handleInteractionStart"
     @pointermove.capture="handleMouseMovement"
   >
-    <LoginParticleBackground
+    <DeferredLoginParticles
       :is-panel-hovered="isHovered"
       :is-input-active="isInputActive"
       :hovered-field="activeParticleField"

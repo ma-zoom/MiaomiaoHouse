@@ -13,7 +13,7 @@ import {
 import AppShell from "./components/AppShell.vue";
 import AppToastHost from "./components/AppToastHost.vue";
 import LoginView from "./components/LoginView.vue";
-import LoginParticleBackground from "./components/LoginParticleBackground.vue";
+import DeferredLoginParticles from "./components/DeferredLoginParticles.vue";
 import { LOGIN_EXIT_DURATION_MS } from "./utils/loginParticleEffects.js";
 import { getDevAutoLoginCredentials } from "./utils/devAutoLogin.js";
 import { clearAppToasts } from "./utils/appToast.js";
@@ -282,7 +282,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="min-h-screen bg-app text-slate-900">
     <div v-if="isBooting" class="boot-screen login-screen">
-      <LoginParticleBackground :interactive="false" center-selector=".boot-loading-indicator" />
+      <DeferredLoginParticles :defer="!!sessionToken" :interactive="false" center-selector=".boot-loading-indicator" />
       <div class="boot-status" role="status" aria-live="polite" aria-atomic="true">
         <span class="boot-loading-indicator loading loading-ring loading-lg text-primary" aria-hidden="true"></span>
         <p class="text-sm">正在连接后端服务...</p>
