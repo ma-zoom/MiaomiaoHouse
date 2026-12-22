@@ -10,6 +10,8 @@ import { dismissAppToast, showAppToast } from "../utils/appToast.js";
 import { forceRefreshCurrentPage } from "../utils/forceRefreshPage.js";
 
 const TOKEN_REVEAL_DURATION_MS = 2000;
+const TOKEN_LONG_PRESS_MS = 1200;
+const TOKEN_LONG_PRESS_MOVE_PX = 12;
 const LOGIN_FEEDBACK_KEY = "login-feedback";
 const LOGIN_REFRESH_KEY = "login-page-refresh";
 const pageRefreshLoading = ref(false);
@@ -85,6 +87,10 @@ const activeParticleField = computed(() => touchInteraction.value
 const isInputFocused = ref(false);
 const isInputActive = computed(() => isInputHovered.value || isInputFocused.value);
 let tokenRevealTimer = null;
+let tokenLongPressTimer = null;
+let tokenLongPressPointerId = null;
+let tokenLongPressStartX = 0;
+let tokenLongPressStartY = 0;
 let loginPressTimer = null;
 let loginPressStartedAt = 0;
 let loginPressPointerId = null;
@@ -241,6 +247,45 @@ function revealGeneratedMamaToken() {
   }, TOKEN_REVEAL_DURATION_MS);
 }
 
+function clearMamaTokenLongPress() {
+  if (tokenLongPressTimer !== null) {
+    window.clearTimeout(tokenLongPressTimer);
+    tokenLongPressTimer = null;
+  }
+  tokenLongPressPointerId = null;
+}
+
+function startMamaTokenLongPress(event) {
+  if (props.succeeded || !isMamaLogin.value) return;
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  if (event.isPrimary === false) return;
+
+  clearMamaTokenLongPress();
+  tokenLongPressPointerId = event.pointerId;
+  tokenLongPressStartX = event.clientX;
+  tokenLongPressStartY = event.clientY;
+  tokenLongPressTimer = window.setTimeout(() => {
+    tokenLongPressTimer = null;
+    tokenLongPressPointerId = null;
+    if (props.succeeded || !isMamaLogin.value) return;
+    revealGeneratedMamaToken();
+  }, TOKEN_LONG_PRESS_MS);
+}
+
+function moveMamaTokenLongPress(event) {
+  if (tokenLongPressPointerId === null || event.pointerId !== tokenLongPressPointerId) return;
+  const dx = event.clientX - tokenLongPressStartX;
+  const dy = event.clientY - tokenLongPressStartY;
+  if (Math.hypot(dx, dy) > TOKEN_LONG_PRESS_MOVE_PX) {
+    clearMamaTokenLongPress();
+  }
+}
+
+function endMamaTokenLongPress(event) {
+  if (tokenLongPressPointerId === null || event.pointerId !== tokenLongPressPointerId) return;
+  clearMamaTokenLongPress();
+}
+
 function handleTokenShortcut(event) {
   if (props.succeeded || !isMamaLogin.value || !event.ctrlKey || !event.shiftKey || event.key.toLowerCase() !== "l") {
     return;
@@ -298,6 +343,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", handleVisibilityChange);
   clearLoginPress();
   clearTokenRevealTimer();
+  clearMamaTokenLongPress();
 });
 </script>
 
@@ -393,7 +439,17 @@ onBeforeUnmount(() => {
               @pointerenter="handleMouseHover($event, 'credential', true)"
               @pointerleave="handleMouseHover($event, 'credential', false)"
             >
-              <KeyRound class="login-input-icon" :size="18" stroke-width="2" />
+              <span
+                class="mama-token-key"
+                @pointerdown="startMamaTokenLongPress"
+                @pointermove="moveMamaTokenLongPress"
+                @pointerup="endMamaTokenLongPress"
+                @pointercancel="endMamaTokenLongPress"
+                @pointerleave="endMamaTokenLongPress"
+                @contextmenu.prevent
+              >
+                <KeyRound class="login-input-icon" :size="18" stroke-width="2" />
+              </span>
               <div class="mama-split-container">
                 <input
                   v-model="mamaToken"
@@ -596,6 +652,20 @@ onBeforeUnmount(() => {
 
 .login-button-hover .login-button {
   margin-top: 0;
+}
+
+.mama-token-key {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  width: calc(100% + 14px);
+  min-height: 52px;
+  margin-left: -14px;
+  padding-left: 14px;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .login-token-toast {
