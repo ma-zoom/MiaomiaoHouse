@@ -1,6 +1,6 @@
 <script setup>
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowDown, ArrowUp, Calendar, Check, Copy, FileText, Folder, FolderInput, ListTree, Loader2, RefreshCw, Search, X } from "@lucide/vue";
+import { ArrowDown, ArrowDownToLine, ArrowUp, Calendar, Check, Copy, FileText, Folder, FolderInput, ListTree, Loader2, RefreshCw, Search, X } from "@lucide/vue";
 import { getDocScheduleBlocks, getDocScheduleDateRange, getDocScheduleCategoryMeta } from "../api/client.js";
 import { attachCategoryMeta, categoryTitle } from "../../../shared/docScheduleCategory.mjs";
 import { showAppToast } from "../utils/appToast.js";
@@ -9,9 +9,9 @@ import { copyMonthlyArchive, createMonthlyArchive, createReportCalendar, formatR
 const props = defineProps({
   sessionToken: { type: String, required: true },
   today: { type: String, required: true },
-  importingCategory: Boolean
+  importingItems: Boolean
 });
-const emit = defineEmits(["importCategory"]);
+const emit = defineEmits(["importItems"]);
 const now = new Date();
 const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 const month = ref(currentMonth);
@@ -348,17 +348,24 @@ onBeforeUnmount(() => {
                   <div v-if="category.name !== '常规' || category.meta?.stage" class="monthly-subcategory-heading">
                     <h6><ReportText :parts="category.title" :current="matchIndex" /></h6>
                     <button v-if="day.date !== today && category.name !== '常规'" type="button"
-                            class="monthly-import-category" :disabled="importingCategory"
-                            title="引入今日日报"
-                            :aria-label="`引入今日日报 · ${day.date} · ${parent.name} / ${category.name}`"
-                            @click="emit('importCategory', day.date, parent.name, category.name)">
-                      <FolderInput :size="13" aria-hidden="true" />引入今日
+                            class="monthly-import-action monthly-import-category" :aria-disabled="importingItems || undefined"
+                            title="引入整个子分类到今日日报"
+                            :aria-label="`引入整组到今日日报 · ${day.date} · ${parent.name} / ${category.name}`"
+                            @click="!importingItems && emit('importItems', { date: day.date, parent: parent.name, category: category.name })">
+                      <FolderInput :size="14" aria-hidden="true" />引入整组
                     </button>
                   </div>
                   <div v-for="block in category.blocks" :key="block.id" class="monthly-entry" :class="{ 'todo-entry': block.block_type === 'todo', completed: block.block_type === 'todo' && block.completed, empty: !block.content }">
                     <span v-if="block.block_type === 'todo'" class="monthly-todo-state" :aria-label="block.completed ? '已完成' : '未完成'" :title="block.completed ? '已完成' : '未完成'"><Check v-if="block.completed" :size="12" /></span>
                     <span v-else class="monthly-text-dot" aria-hidden="true"></span>
                     <p><ReportText :parts="block.parts" :current="matchIndex" /></p>
+                    <button v-if="day.date !== today && (block.content?.trim() || block.todo_time || block.completed)" type="button"
+                            class="monthly-import-action monthly-import-entry" :aria-disabled="importingItems || undefined"
+                            title="引入这条记录到今日日报"
+                            :aria-label="`引入这条${block.block_type === 'todo' ? '待办' : '文本'}到今日日报 · ${block.content?.trim().slice(0, 45) || block.todo_time || '空待办'}`"
+                            @click="!importingItems && emit('importItems', { date: day.date, parent: parent.name, category: category.name, blockId: block.id })">
+                      <ArrowDownToLine :size="13" aria-hidden="true" />引入这条
+                    </button>
                   </div>
                 </section>
               </div>
@@ -468,7 +475,7 @@ html.dark .monthly-overview { --monthly-bg: var(--ma-dark-surface, #111827); --m
   background: linear-gradient(90deg, color-mix(in srgb, var(--category-tone) 10%, transparent), transparent);
 }
 .monthly-subcategory h6 { flex: 1; min-width: 0; color: var(--record-title); font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
-.monthly-overview .monthly-import-category {
+.monthly-overview .monthly-import-action {
   flex-shrink: 0;
   gap: 4px;
   min-height: 26px;
@@ -478,10 +485,12 @@ html.dark .monthly-overview { --monthly-bg: var(--ma-dark-surface, #111827); --m
   background: transparent;
   color: color-mix(in srgb, var(--monthly-muted) 72%, var(--monthly-text));
 }
+.monthly-overview .monthly-import-category { color: var(--monthly-accent); }
+.monthly-overview .monthly-import-action[aria-disabled="true"] { opacity: .5; cursor: wait; background: transparent; }
 .monthly-entry { display: flex; align-items: flex-start; gap: 7px; padding: 4px 6px; }
 .monthly-entry + .monthly-entry { border-top: 1px solid var(--monthly-border); }
 .monthly-entry.completed { color: var(--monthly-muted); }
-.monthly-entry p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.8; min-width: 0; }
+.monthly-entry p { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.8; min-width: 0; }
 .monthly-entry.empty { color: var(--monthly-muted); font-style: italic; }
 .monthly-todo-state { flex-shrink: 0; display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid var(--monthly-muted); border-radius: 4px; margin-top: 5px; }
 .completed .monthly-todo-state { color: var(--monthly-success); border-color: var(--monthly-success); }
@@ -572,7 +581,7 @@ html.dark .archive-copy-error { color: #fecaca; background: #451a22; border-colo
   .monthly-category-index { flex-shrink: 0; }
   .monthly-category-index svg { display: none; }
   .monthly-category-content { padding: 8px; }
-  .monthly-overview .monthly-import-category { min-height: 44px; }
+  .monthly-overview .monthly-import-action { min-height: 44px; }
   .monthly-entry { gap: 6px; padding-inline: 2px; }
   .monthly-subcategory-heading { padding-inline: 6px 0; flex-wrap: wrap; }
   .monthly-subcategory h6 { flex-basis: 88px; font-size: 13px; }

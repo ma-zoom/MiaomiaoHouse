@@ -357,7 +357,7 @@ const tabSwipe = useSwipeNavigation({
   horizontalRatio: 1.5,
   enabled: () => !loading.value && !openingMonthlyOverview.value && !refreshingRecords.value &&
     !loadingSchedulePage.value && !loadingSelectedWeeklyReport.value && !importingPreviousWeeklyTodos.value &&
-    !importingMonthlyCategory.value && !savingDocumentLinks.value &&
+    !importingMonthlyItems.value && !savingDocumentLinks.value &&
     !transferringBlockId.value && movingBlockEdgeId.value === null &&
     !recoveryOpen.value && !categoryRecoveryOpen.value && !confirmModal.value.visible && openRowActionsId.value === null &&
     !importCategoryModalVisible.value && !importTodoModalVisible.value &&
@@ -369,7 +369,7 @@ const tabSwipe = useSwipeNavigation({
   onStep: step => switchDocScheduleTab(mobileTabOrder[mobileTabOrder.indexOf(activeDocScheduleTab.value) + step])
 });
 const openingMonthlyOverview = ref(false);
-const importingMonthlyCategory = ref(false);
+const importingMonthlyItems = ref(false);
 let refreshRecordsAfterMonthlyImport = false;
 let tabSwitchRevision = 0;
 const weeklyReportHistory = ref([]);
@@ -1417,7 +1417,7 @@ async function selectWeeklyReport() {
 }
 
 async function switchDocScheduleTab(tab) {
-  if (importingPreviousWeeklyTodos.value || loadingSelectedWeeklyReport.value || importingMonthlyCategory.value) return;
+  if (importingPreviousWeeklyTodos.value || loadingSelectedWeeklyReport.value || importingMonthlyItems.value) return;
   const revision = ++tabSwitchRevision;
   if (tab === "monthly") {
     openingMonthlyOverview.value = true;
@@ -1446,11 +1446,11 @@ async function switchDocScheduleTab(tab) {
   }
 }
 
-async function importMonthlyCategory(date, parent, category) {
+async function importMonthlyItems({ date, parent, category, blockId }) {
   const today = todayStr.value;
-  if (date === today || category === "常规" || importingMonthlyCategory.value) return;
+  if (date === today || importingMonthlyItems.value || (!blockId && category === "常规")) return;
 
-  importingMonthlyCategory.value = true;
+  importingMonthlyItems.value = true;
   let createdCount = 0;
   try {
     await flushPendingBlockWrites();
@@ -1459,9 +1459,10 @@ async function importMonthlyCategory(date, parent, category) {
       getDocScheduleBlocks(props.sessionToken, today, today, { recordType: "daily" })
     ]);
     const source = (origin.items || []).filter((row) => row.schedule_date === date
-      && (row.parent_category || "默认") === parent && row.category === category);
+      && (row.parent_category || "默认") === parent && (row.category || "常规") === category
+      && (!blockId || (row.id === blockId && (row.content?.trim() || row.todo_time || row.completed))));
     if (!source.length) {
-      showToastNotification("原子分类已更新，请刷新月度总览后重试", "warning");
+      showToastNotification(blockId ? "原记录已更新，请刷新月度总览后重试" : "原子分类已更新，请刷新月度总览后重试", "warning");
       return;
     }
 
@@ -1475,15 +1476,18 @@ async function importMonthlyCategory(date, parent, category) {
     }
     await inheritCategoryStages(date, source, [], today);
     syncStatus.value = "synced";
-    showToastNotification(createdCount
-      ? `已将「${category}」的 ${createdCount} 条记录引入今日日报`
-      : `「${category}」的记录已在今日日报中`, createdCount ? "success" : "info");
+    const label = blockId
+      ? `这条${source[0].block_type === "todo" ? "待办" : "文本"}`
+      : `「${category}」的记录`;
+    const importedLabel = blockId ? label : `「${category}」的 ${createdCount} 条记录`;
+    const message = createdCount ? `已将${importedLabel}引入今日日报` : `${label}已在今日日报中`;
+    showToastNotification(message, createdCount ? "success" : "info");
   } catch (error) {
     syncStatus.value = "error";
-    console.error("引入月度总览子分类失败", error);
+    console.error("引入月度总览记录失败", error);
     showToastNotification(createdCount ? `已引入 ${createdCount} 条，其余内容未确认，重试将跳过已有记录` : "引入未完成，请重试", "error");
   } finally {
-    importingMonthlyCategory.value = false;
+    importingMonthlyItems.value = false;
   }
 }
 
@@ -1570,11 +1574,11 @@ function adjustVisibleTextareaHeights() {
 }
 
 // 聚焦到指定块
-function focusBlock(blockId, position = "end") {
+function focusBlock(blockId, position = "end", focusOptions) {
   nextTick(() => {
     const el = textareaRefs.value[blockId];
     if (el) {
-      el.focus();
+      el.focus(focusOptions);
       adjustHeight(el);
       if (position === "end") {
         el.setSelectionRange(el.value.length, el.value.length);
@@ -2035,48 +2039,41 @@ async function handleKeydown(event, block) {
   }
 }
 
+function isEmptyScheduleRow(block) {
+  return !String(block.content || "").trim() && !block.completed && !block.todo_time;
+}
+
+function hasScheduleCategoryDetails(date, parent, category) {
+  return Boolean(getCategoryMeta(date, parent, category)?.stage || getCategoryDraft(date, parent, category));
+}
+
 // 删除块
 async function removeBlock(block) {
-  const sameDayBlocks = blocks.value.filter((b) => b.schedule_date === block.schedule_date);
+  const originalIndex = blocks.value.findIndex((item) => item.id === block.id);
+  if (originalIndex === -1) return;
+  const date = block.schedule_date;
+  const sameDayBlocks = blocks.value.filter((item) => item.schedule_date === date);
+  const parent = block.parent_category || "默认";
+  const category = block.category || "常规";
+  const parentRows = sameDayBlocks.filter((item) => (item.parent_category || "默认") === parent);
+  const categoryRows = parentRows.filter((item) => (item.category || "常规") === category);
+  const willClear = sameDayBlocks.length === 1;
+  const removesCategoryDetails = !willClear && categoryRows.length === 1 && hasScheduleCategoryDetails(date, parent, category);
+  const skipConfirmation = activeDocScheduleTab.value === "records" && isEmptyScheduleRow(block) && !removesCategoryDetails;
 
-  let confirmMsg = "确定要删除此日程行吗？";
-
-  if (sameDayBlocks.length <= 1) {
-    confirmMsg = "确定要清空这唯一的一行内容吗？";
-  } else {
-    const parentCat = block.parent_category || "默认";
-    const subCat = block.category || "常规";
-    const isCustomClass = parentCat !== "默认" || subCat !== "常规";
-
-    if (isCustomClass) {
-      const sameSubCatBlocks = blocks.value.filter(
-        (b) =>
-          b.schedule_date === block.schedule_date &&
-          (b.parent_category || "默认") === parentCat &&
-          (b.category || "常规") === subCat
-      );
-
-      const sameParentCatBlocks = blocks.value.filter(
-        (b) =>
-          b.schedule_date === block.schedule_date &&
-          (b.parent_category || "默认") === parentCat
-      );
-
-      const willSubCatEmpty = sameSubCatBlocks.length === 1 && subCat !== "常规";
-      const willParentCatEmpty = sameParentCatBlocks.length === 1 && parentCat !== "默认";
-
-      if (willParentCatEmpty) {
-        confirmMsg = `确定要删除此行吗？删除此行后，大分类【${parentCat}】将没有任何内容，该大分类及子分类都将一同删除。`;
-      } else if (willSubCatEmpty) {
-        confirmMsg = `确定要删除此行吗？删除此行后，子分类【${subCat}】将没有任何内容，该子分类将一同删除。`;
-      }
+  if (!skipConfirmation) {
+    let message = "确定要删除此日程行吗？";
+    if (willClear) {
+      message = "确定要清空这唯一的一行内容吗？";
+    } else if (parentRows.length === 1 && parent !== "默认") {
+      message = `确定要删除此行吗？删除此行后，大分类【${parent}】将没有任何内容，该大分类及子分类都将一同删除。`;
+    } else if (categoryRows.length === 1 && category !== "常规") {
+      message = `确定要删除此行吗？删除此行后，子分类【${category}】将没有任何内容，该子分类将一同删除。`;
     }
+    if (!await showConfirm("删除确认", message)) return;
   }
 
-  const confirmDelete = await showConfirm("删除确认", confirmMsg);
-  if (!confirmDelete) return;
-
-  if (sameDayBlocks.length <= 1) {
+  if (willClear) {
     block.content = "";
     block.completed = false;
     block.block_type = "text";
@@ -2085,27 +2082,24 @@ async function removeBlock(block) {
   }
 
   const sorted = sortedBlocks.value;
-  const currentIdx = sorted.findIndex((b) => b.id === block.id);
+  const currentIdx = sorted.findIndex((item) => item.id === block.id);
   const targetFocusBlock = sorted[currentIdx + 1] || sorted[currentIdx - 1];
-  if (targetFocusBlock) {
-    focusBlock(targetFocusBlock.id);
-  }
 
-  if (pendingTimers.has(block.id)) {
-    clearTimeout(pendingTimers.get(block.id));
-    pendingTimers.delete(block.id);
-  }
-
-  blocks.value = blocks.value.filter((b) => b.id !== block.id);
+  blocks.value = blocks.value.filter((item) => item.id !== block.id);
 
   try {
     await deleteDocScheduleBlock(props.sessionToken, block.id);
+    if (targetFocusBlock) focusBlock(targetFocusBlock.id, "end", { preventScroll: skipConfirmation });
     if (pendingTimers.size === 0 && syncStatus.value === "saving") {
       syncStatus.value = "synced";
     }
   } catch (error) {
+    if (!blocks.value.some((item) => item.id === block.id)) {
+      blocks.value.splice(originalIndex, 0, block);
+    }
     console.error("删除块失败", error);
     syncStatus.value = "error";
+    showToastNotification("删除失败，请重试", "error");
   }
 }
 
@@ -2260,9 +2254,7 @@ function findEmptyDefaultBlocks(dateStr, parentCatName = "默认") {
     && (block.parent_category || "默认") === parentCatName
     && (block.category || "常规") === "常规"
     && (block.block_type === "text" || ((block.record_type || "daily") === "daily" && block.block_type === "todo"))
-    && !String(block.content || "").trim()
-    && !block.completed
-    && !block.todo_time
+    && isEmptyScheduleRow(block)
   );
 }
 
@@ -3030,11 +3022,13 @@ async function removeCategory(dateStr, parentCatName, catName) {
       (b.category || "常规") === catName
   );
 
-  const confirmDelete = await showConfirm(
+  if (!targetBlocks.length) return;
+  const skipConfirmation = activeDocScheduleTab.value === "records" && targetBlocks.every(isEmptyScheduleRow)
+    && !hasScheduleCategoryDetails(dateStr, parentCatName, catName);
+  if (!skipConfirmation && !await showConfirm(
     "删除子分类",
     `确定要删除子分类 "${catName}" 及其下的所有任务吗？此操作无法撤销。`
-  );
-  if (!confirmDelete) return;
+  )) return;
 
   if (supportsCategoryStatus(dateStr)) return mutateReportCategory({ schedule_date: dateStr, parent_category: parentCatName, category: catName, action: "remove" });
 
@@ -4337,8 +4331,8 @@ onBeforeUnmount(() => {
     </div>
 
     <MonthlyDailyOverview v-if="activeDocScheduleTab === 'monthly'" :session-token="sessionToken"
-                          :today="todayStr" :importing-category="importingMonthlyCategory"
-                          @import-category="importMonthlyCategory" />
+                          :today="todayStr" :importing-items="importingMonthlyItems"
+                          @import-items="importMonthlyItems" />
     <WorkReportView v-if="activeDocScheduleTab === 'reports'"
                     :session-token="sessionToken" :storage-scope="storageScope" :before-read="flushPendingBlockWrites"
                     :active="activeDocScheduleTab === 'reports'" :today="todayStr" />
@@ -4363,7 +4357,7 @@ onBeforeUnmount(() => {
             <span>今日任务进度</span>
           </h4>
 
-          <div class="doc-progress-body flex flex-col items-center py-1">
+          <div class="doc-progress-body flex flex-col items-center gap-3 py-1">
             <div class="doc-progress-ring relative w-28 h-28 flex items-center justify-center">
               <svg class="w-full h-full transform -rotate-90" viewBox="0 0 112 112" style="overflow: visible;">
                 <defs>
@@ -4401,7 +4395,7 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- 微型数据舱 -->
-            <div class="doc-progress-counts mt-4 grid grid-cols-2 gap-2.5 w-full">
+            <div class="doc-progress-counts grid grid-cols-2 gap-3 w-full">
               <div class="bg-slate-50/40 rounded-2xl p-2 flex flex-col items-center border border-slate-100/50">
                 <span class="text-[9px] dark:text-[11px] font-bold text-slate-400 tracking-wide">已完成</span>
                 <span class="text-base font-black text-emerald-600 mt-0.5">{{ todoStats.completed }}</span>
@@ -4413,7 +4407,7 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- 名言/格言提示底板 -->
-            <div class="doc-progress-note mt-4.5 w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-gradient-to-r from-blue-50/15 to-emerald-50/15 rounded-2xl border border-slate-100/60 select-none">
+            <div class="doc-progress-note w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-gradient-to-r from-blue-50/15 to-emerald-50/15 rounded-2xl border border-slate-100/60 select-none">
               <component :is="animatedRate === 100 ? Trophy : Compass"
                          :size="13"
                          :class="animatedRate === 100 ? 'text-amber-500 animate-pulse' : 'text-blue-500'" />
@@ -5963,9 +5957,9 @@ textarea:focus {
 @media (min-width: 1024px) and (max-height: 860px) {
   .doc-progress-card { padding: 14px; }
   .doc-progress-card > h4 { margin-bottom: 6px; }
-  .doc-progress-body { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px; padding-block: 0; }
+  .doc-progress-body { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 10px; padding-block: 0; }
   .doc-progress-ring { width: 80px; height: 80px; }
-  .doc-progress-counts { margin-top: 0; gap: 5px; }
+  .doc-progress-counts { gap: 8px; }
   .doc-progress-counts > div { padding: 6px 2px; }
   .doc-progress-note { grid-column: 1 / -1; padding: 6px; }
   .doc-date-nav-card { padding: 12px; }
@@ -6428,11 +6422,6 @@ html.dark .doc-schedule-theme .input-time-compact:focus {
 
   .doc-progress-body > :first-child {
     grid-row: 1 / span 2;
-  }
-
-  .doc-progress-body > .mt-4,
-  .doc-progress-body > .mt-4\.5 {
-    margin-top: 0;
   }
 
   .doc-date-nav-card {
