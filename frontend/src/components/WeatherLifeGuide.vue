@@ -1,4 +1,5 @@
 <script setup>
+import WeatherDialog from "./WeatherDialog.vue";
 import { computed, ref } from "vue";
 import { ChevronRight, Sparkles } from "@lucide/vue";
 import { buildWeatherGuidance } from "../utils/weatherGuidance.js";
@@ -15,17 +16,17 @@ const dialog = ref(null), trigger = ref(null);
         <Sparkles class="text-amber-500 animate-pulse" :size="16" aria-hidden="true" />
         <span>出行与穿衣指南</span>
       </h3>
-      <button ref="trigger" type="button" class="weather-control weather-control--detail weather-guide-expand" aria-haspopup="dialog" @click="dialog.showModal()">
+      <button ref="trigger" type="button" class="weather-control weather-control--detail weather-guide-expand" aria-haspopup="dialog" @click="dialog.showModal(trigger)">
         <span>穿衣详情</span>
         <ChevronRight :size="13" aria-hidden="true" />
       </button>
     </div>
     <WeatherClothingDetails :guide="guide"/>
     <Teleport to="body">
-      <dialog ref="dialog" class="weather-guide-dialog weather-control-surface" aria-labelledby="weather-guide-dialog-title" @keydown.esc.stop.prevent="dialog.close()" @close="trigger?.focus({ preventScroll: true })">
+      <WeatherDialog ref="dialog" class="weather-guide-dialog" aria-labelledby="weather-guide-dialog-title">
         <header><div><h2 id="weather-guide-dialog-title">穿衣与出行建议</h2><p>结合体感与当日预报</p></div><button type="button" class="weather-control weather-control--close" aria-label="关闭穿衣建议" @click="dialog.close()">×</button></header>
         <WeatherClothingDetails :guide="guide" full/>
-      </dialog>
+      </WeatherDialog>
     </Teleport>
   </div>
 </template>

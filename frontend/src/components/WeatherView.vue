@@ -32,6 +32,7 @@ import {
 } from "@lucide/vue";
 import { getWeatherForecast, getWeatherComparison, getWeatherLocation, getWeatherAddress, getWeatherInsights, updateCurrentUserWeatherCoords, getCurrentUser } from "../api/client.js";
 import WeatherCitySearch from "./WeatherCitySearch.vue";
+import WeatherDialog from "./WeatherDialog.vue";
 import WeatherTemperatureComparison from "./WeatherTemperatureComparison.vue";
 import WeatherHourlyTrend from "./WeatherHourlyTrend.vue";
 import WeatherLifeGuide from "./WeatherLifeGuide.vue";
@@ -82,17 +83,23 @@ let weatherClockTimerId = 0;
 
 const locationMessage = ref("");
 const locationFailed = ref(false);
+const locationSucceeded = ref(false);
 const locationDiagnostics = ref("");
 const locationCopyMessage = ref("");
 const locationDetailsDialog = ref(null);
 const locationButton = ref(null);
 
 function openLocationDetails() {
-  if (locationFailed.value && !locationDetailsDialog.value?.open) locationDetailsDialog.value?.showModal();
+  if (locationFailed.value && !locationDetailsDialog.value?.open) locationDetailsDialog.value?.showModal(locationButton.value);
 }
 
 function closeLocationDetails() {
   locationDetailsDialog.value?.close();
+}
+
+async function retryLocation() {
+  await locationDetailsDialog.value?.close();
+  if (!disposed) void detectLocation();
 }
 
 function presentLocationFeedback() {
@@ -103,14 +110,14 @@ function presentLocationFeedback() {
   showAppToast(locationFailed.value ? "暂时无法获取位置，请查看定位帮助。" : locationMessage.value, {
     key: "weather-location",
     mobilePosition: "bottom",
-    type: locationFailed.value ? "error" : "info",
-    duration: isLocating.value || locationFailed.value ? 0 : 4500,
+    type: locationFailed.value ? "error" : locationSucceeded.value ? "success" : "info",
+    duration: isLocating.value || locationFailed.value ? 0 : locationSucceeded.value ? 2000 : 3000,
     actionLabel: locationFailed.value ? "查看详情" : isLocating.value ? "取消" : "",
     onAction: locationFailed.value ? openLocationDetails : isLocating.value ? cancelLocationByUser : null
   });
 }
 
-watch([locationMessage, locationFailed, isLocating], presentLocationFeedback);
+watch([locationMessage, locationFailed, locationSucceeded, isLocating], presentLocationFeedback);
 let locationRevision = 0;
 let weatherRevision = 0;
 let disposed = false;
@@ -127,6 +134,7 @@ function cancelLocation(clearMessage = true) {
   if (clearMessage) {
     locationMessage.value = "";
     locationFailed.value = false;
+    locationSucceeded.value = false;
     locationDiagnostics.value = "";
     locationCopyMessage.value = "";
   }
@@ -182,7 +190,9 @@ async function detectLocation({ refresh = false } = {}) {
     if (!refresh || placeChanged) void refreshWeatherPlace();
     await forecast;
     if (isCurrent()) {
-      locationMessage.value = weatherError.value ? "已获取位置，天气查询失败，请在提示中重试。" : "已显示当前位置天气。";
+      // 失败时仅保留带重试入口的天气错误，避免定位提示遮住它。
+      locationSucceeded.value = !weatherError.value;
+      locationMessage.value = locationSucceeded.value ? "已显示当前位置天气。" : "";
     }
     // A weather error must not replace a successfully acquired location with an old one.
     return true;
@@ -253,7 +263,11 @@ useAppToastSource(weatherError, {
   mobilePosition: "bottom",
   type: "error",
   actionLabel: "重试",
-  onAction: () => { refreshWeather(); }
+  onAction: async () => {
+    await refreshWeather();
+    // 冷却期间可能未发出请求，此时保留错误和重试入口。
+    return !weatherError.value;
+  }
 });
 
 // 静态定义 90 根多图层、斜角、带阴影反差下落雨丝数据源
@@ -280,7 +294,9 @@ const rainDrops = Array.from({ length: 90 }, (_, index) => {
   };
 });
 
-const showCoordsModal = ref(false);
+const coordsDialog = ref(null);
+const discardDialog = ref(null);
+let originalCoords = "";
 const coordsViewportStyle = ref({});
 function syncWeatherDialogViewport() {
   const viewport = window.visualViewport;
@@ -288,18 +304,17 @@ function syncWeatherDialogViewport() {
   cityPickerViewportStyle.value = isCityPickerOpen.value && viewport
     ? { "--weather-picker-viewport": `${viewport.height}px`, insetBlockStart: `${Math.max(0, viewport.offsetTop)}px` }
     : {};
-  coordsViewportStyle.value = showCoordsModal.value && isMobileWeather.value && viewport
-    ? { top: `${Math.max(0, viewport.offsetTop)}px`, bottom: "auto", height: `${viewport.height}px` }
+  coordsViewportStyle.value = coordsDialog.value?.open && isMobileWeather.value && viewport
+    ? { "--coords-top": viewport.offsetTop + "px", "--coords-height": viewport.height + "px" }
     : {};
   void nextTick(() => {
-    if (disposed || !showCoordsModal.value) return;
+    if (disposed || !coordsDialog.value?.open) return;
     const active = document.activeElement;
     if (active instanceof HTMLElement && active.matches("input, textarea, select") && active.closest(".weather-coords-dialog")) {
       active.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   });
 }
-watch(showCoordsModal, syncWeatherDialogViewport);
 const inputLat = ref("");
 const inputLon = ref("");
 const inputLocName = ref("");
@@ -446,40 +461,41 @@ async function refreshWeather() {
 }
 
 async function toggleCityPicker() {
-  if (isCityPickerOpen.value) { closeCityPicker(true); return; }
+  if (isCityPickerOpen.value) { closeCityPicker(); return; }
   if (!cityPickerDialog.value) return;
   isCityPickerOpen.value = true;
-  cityPickerDialog.value.showModal();
+  cityPickerDialog.value.showModal(cityToggleButton.value);
   syncWeatherDialogViewport();
   await nextTick();
   if (isCityPickerOpen.value) citySearch.value?.focus();
 }
 
-function closeCityPicker(returnFocus = false) {
-  isCityPickerOpen.value = false;
-  cityPickerDialog.value?.close();
+function closeCityPicker() {
+  if (isCityPickerOpen.value) return cityPickerDialog.value?.close();
   citySearch.value?.clear();
-  if (returnFocus) cityToggleButton.value?.focus({ preventScroll: true });
 }
 
-// 提交手动输入的经纬度坐标
+function coordinateDraft() {
+  return JSON.stringify([String(inputLat.value), String(inputLon.value), inputLocName.value, inputCoordinateSystem.value]);
+}
+
+function requestCoordsClose() {
+  if (coordinateDraft() !== originalCoords) discardDialog.value?.showModal();
+  else void coordsDialog.value?.close();
+}
+
+async function discardCoords() {
+  await discardDialog.value?.close();
+  await coordsDialog.value?.close();
+}
+
+// 经纬度由原生表单校验，失败时保留输入与焦点。
 async function submitCoords() {
-  const latVal = parseFloat(inputLat.value);
-  const lonVal = parseFloat(inputLon.value);
-
-  if (isNaN(latVal) || latVal < -90 || latVal > 90) {
-    alert("纬度输入不合法，请输入 -90 至 90 之间的数值。");
-    return;
-  }
-  if (isNaN(lonVal) || lonVal < -180 || lonVal > 180) {
-    alert("经度输入不合法，请输入 -180 至 180 之间的数值。");
-    return;
-  }
-
+  const latVal = Number(inputLat.value);
+  const lonVal = Number(inputLon.value);
   cancelLocation();
   const revision = locationRevision;
-  showCoordsModal.value = false;
-  closeCityPicker();
+  void coordsDialog.value?.close();
   dismissAppToast("weather-coords-save");
 
   let cityName = inputLocName.value.trim() || "坐标位置";
@@ -540,8 +556,10 @@ async function submitCoords() {
 const currentUser = ref(null);
 
 // 打开手动坐标输入弹窗并回填以往输入的坐标
-function openCoordsModal() {
-  if (isCityPickerOpen.value) closeCityPicker(true);
+async function openCoordsModal(event) {
+  const trigger = isCityPickerOpen.value ? cityToggleButton.value : event.currentTarget;
+  if (isCityPickerOpen.value) await closeCityPicker();
+  if (disposed) return;
   cancelLocation();
   inputCoordinateSystem.value = "gcj02";
   if (currentCity.value && currentCity.value.isManual) {
@@ -549,14 +567,20 @@ function openCoordsModal() {
     inputLon.value = currentCity.value.longitude.toString();
     inputLocName.value = (currentCity.value.name !== "坐标位置" && currentCity.value.name !== "定位位置") ? currentCity.value.name : "";
     inputCoordinateSystem.value = currentCity.value.coordinateSystem || manualCoordinateSystem(currentCity.value.latitude, currentCity.value.longitude);
-  } else if (currentUser.value && currentUser.value.weatherLat !== null && currentUser.value.weatherLng !== undefined) {
+  } else if (currentUser.value?.weatherLat != null && currentUser.value?.weatherLng != null) {
     // 即使当前正在浏览热门城市（isManual 为假），开启弹窗时也会从数据库历史记录中回填以往输入的坐标
     inputLat.value = currentUser.value.weatherLat.toString();
     inputLon.value = currentUser.value.weatherLng.toString();
     inputLocName.value = currentUser.value.weatherCityName || "";
     inputCoordinateSystem.value = manualCoordinateSystem(currentUser.value.weatherLat, currentUser.value.weatherLng);
+  } else {
+    inputLat.value = "";
+    inputLon.value = "";
+    inputLocName.value = "";
   }
-  showCoordsModal.value = true;
+  originalCoords = coordinateDraft();
+  coordsDialog.value?.showModal(trigger);
+  syncWeatherDialogViewport();
 }
 
 // WMO 天气代码映射
@@ -1012,7 +1036,7 @@ const alertTrigger = ref(null);
 const activeAlerts = computed(() => weatherInsightsState.alerts || []);
 const primaryAlertMeta = computed(() => activeAlerts.value.length ? alertSeverityMeta(activeAlerts.value[0]) : null);
 function openAlertDialog() {
-  if (!alertDialog.value?.open) alertDialog.value?.showModal();
+  alertDialog.value?.showModal(alertTrigger.value);
 }
 function closeAlertDialog() {
   alertDialog.value?.close();
@@ -1021,9 +1045,9 @@ function closeAlertDialog() {
 const dayDialog = ref(null);
 const selectedDayIndex = ref(null);
 const selectedForecastDay = computed(() => selectedDayIndex.value != null ? forecastDays.value[selectedDayIndex.value] || null : null);
-function openDayDetails(index) {
+function openDayDetails(index, trigger) {
   selectedDayIndex.value = index;
-  if (!dayDialog.value?.open) dayDialog.value?.showModal();
+  dayDialog.value?.showModal(trigger);
 }
 function closeDayDetails() {
   dayDialog.value?.close();
@@ -1600,7 +1624,7 @@ onUnmounted(() => {
             :mobile="isMobileWeather"
             :night="isNightByTime"
             @select="selectCity"
-            @close="closeCityPicker(true)"
+            @close="closeCityPicker()"
           />
           <div id="weather-quick-cities" class="weather-quick-cities" role="group" aria-label="快捷城市">
             <button
@@ -1629,20 +1653,20 @@ onUnmounted(() => {
       </header>
 
       <Teleport to="body">
-        <dialog
+        <WeatherDialog
           id="weather-city-picker-dialog"
+          data-mobile-viewport
           ref="cityPickerDialog"
-          class="weather-city-picker-dialog weather-control-surface"
+          class="weather-city-picker-dialog"
           :style="cityPickerViewportStyle"
           aria-labelledby="weather-city-picker-title"
-          @cancel.prevent="closeCityPicker(true)"
-          @click.self="closeCityPicker(true)"
+          @close="isCityPickerOpen = false"
         >
           <header class="insight-dialog-header">
             <h2 id="weather-city-picker-title">切换城市</h2>
-            <button type="button" class="weather-control weather-control--close" aria-label="关闭城市选择" @click="closeCityPicker(true)">×</button>
+            <button type="button" class="weather-control weather-control--close" aria-label="关闭城市选择" @click="closeCityPicker()">×</button>
           </header>
-        </dialog>
+        </WeatherDialog>
       </Teleport>
 
     <!-- 首次加载/切换城市加载中：若无任何缓存天气数据，则显示全局加载 -->
@@ -1779,7 +1803,7 @@ onUnmounted(() => {
 
               <ul class="weather-daily-list" aria-labelledby="weather-trend-title">
                 <li v-for="(day, dIdx) in forecastDays" :key="day.date">
-                  <button type="button" class="weather-daily-row weather-daily-row-btn" @click="openDayDetails(dIdx)">
+                  <button type="button" class="weather-daily-row weather-daily-row-btn" @click="openDayDetails(dIdx, $event.currentTarget)">
                     <div class="weather-daily-date"><strong>{{ day.week }}</strong><span>{{ day.date }}</span></div>
                     <div class="weather-daily-condition">
                       <component :is="day.icon" :size="20" aria-hidden="true" />
@@ -1859,7 +1883,7 @@ onUnmounted(() => {
                       type="button"
                       class="weather-day-strip-btn flex flex-col items-center justify-between min-h-[72px] xl:min-h-0"
                       :title="`${day.week} (${day.date})：白天${day.label}，夜间${day.nightLabel}，点击查看详情`"
-                      @click="openDayDetails(i)"
+                      @click="openDayDetails(i, $event.currentTarget)"
                     >
                       <span class="weather-day-week text-[11px] font-bold text-slate-800 dark:text-slate-200 select-none">
                         {{ day.week }}
@@ -2119,7 +2143,7 @@ onUnmounted(() => {
       </div>
 
       <Teleport to="body">
-        <dialog ref="alertDialog" class="weather-insight-dialog weather-control-surface" aria-labelledby="weather-alert-dialog-title" @click.self="closeAlertDialog" @close="alertTrigger?.focus({ preventScroll: true })">
+        <WeatherDialog ref="alertDialog" class="weather-insight-dialog" aria-labelledby="weather-alert-dialog-title">
           <header class="insight-dialog-header">
             <div>
               <h2 id="weather-alert-dialog-title">气象灾害预警</h2>
@@ -2149,9 +2173,9 @@ onUnmounted(() => {
             <ShieldCheck :size="28" aria-hidden="true" />
             <p>当前所在地区暂无生效中的气象灾害预警。</p>
           </div>
-        </dialog>
+        </WeatherDialog>
 
-        <dialog ref="dayDialog" class="weather-insight-dialog weather-control-surface" aria-labelledby="weather-day-dialog-title" @click.self="closeDayDetails">
+        <WeatherDialog ref="dayDialog" class="weather-insight-dialog" aria-labelledby="weather-day-dialog-title">
           <header class="insight-dialog-header">
             <div>
               <h2 id="weather-day-dialog-title">{{ selectedForecastDay ? `${selectedForecastDay.week}（${selectedForecastDay.date}）气象详情` : '单日气象详情' }}</h2>
@@ -2189,9 +2213,9 @@ onUnmounted(() => {
               <div class="day-dialog-metric"><span>能见度</span><strong>{{ selectedForecastDay.visibility != null ? `${selectedForecastDay.visibility} km` : '—' }}</strong></div>
             </div>
           </div>
-        </dialog>
+        </WeatherDialog>
 
-        <dialog ref="locationDetailsDialog" class="weather-location-dialog weather-control-surface" aria-labelledby="weather-location-title" @close="!disposed && locationButton?.focus({ preventScroll: true })">
+        <WeatherDialog ref="locationDetailsDialog" class="weather-location-dialog" aria-labelledby="weather-location-title">
           <header>
             <h2 id="weather-location-title">定位帮助</h2>
             <button type="button" class="weather-control weather-control--close" autofocus aria-label="关闭定位帮助" @click="closeLocationDetails">×</button>
@@ -2206,32 +2230,27 @@ onUnmounted(() => {
           </details>
           <footer>
             <button type="button" class="weather-control" @click="closeLocationDetails">关闭</button>
-            <button type="button" class="weather-control weather-control--primary" @click="detectLocation">重新定位</button>
+            <button type="button" class="weather-control weather-control--primary" @click="retryLocation">重新定位</button>
           </footer>
-        </dialog>
+        </WeatherDialog>
 
-      <!-- 手动输入坐标弹窗：与导航分离，避免滚动与层级遮挡。 -->
-      <div v-if="showCoordsModal" class="weather-coords-modal fixed inset-0 flex items-center justify-center z-[100] p-4 animate-fade-in" :style="coordsViewportStyle">
-        <!-- 遮罩背景 -->
-        <div class="weather-coords-backdrop absolute inset-0 bg-slate-900/40 backdrop-blur-sm" aria-hidden="true" @click="showCoordsModal = false"></div>
-
-        <!-- 弹窗主体 -->
-        <div
-          class="weather-control-surface weather-coords-dialog relative bg-white/90 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/50 dark:border-slate-800/50 rounded-3xl p-6 shadow-2xl w-full max-w-sm transform transition-all duration-300 scale-100 flex flex-col space-y-4 text-slate-800 dark:text-slate-100"
-          role="dialog"
-          aria-modal="true"
+        <WeatherDialog
+          ref="coordsDialog"
+          class="weather-coords-dialog bg-white/90 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/50 dark:border-slate-800/50 rounded-3xl p-6 shadow-2xl max-w-sm flex-col space-y-4 text-slate-800 dark:text-slate-100"
+          data-mobile-viewport
+          :style="coordsViewportStyle"
           aria-labelledby="weather-coords-title"
+          @dismiss="requestCoordsClose"
         >
-
           <div class="flex justify-between items-center pb-2 border-b border-slate-100 dark:border-slate-800">
             <h3 id="weather-coords-title" class="font-bold text-base flex items-center gap-2 text-slate-800 dark:text-slate-100">
               <Compass class="text-primary animate-spin-slow" :size="18" />
               手动输入坐标获取天气
             </h3>
-            <button type="button" class="weather-control weather-control--close" aria-label="关闭坐标输入弹窗" @click="showCoordsModal = false">×</button>
+            <button type="button" class="weather-control weather-control--close" aria-label="关闭坐标输入弹窗" @click="requestCoordsClose">×</button>
           </div>
 
-          <div class="weather-coords-fields space-y-4 text-left">
+          <form id="weather-coords-form" class="weather-coords-fields space-y-4 text-left" @submit.prevent="submitCoords">
             <!-- 纬度 -->
             <div class="form-control w-full">
               <label class="label py-1" for="weather-coordinate-latitude">
@@ -2239,6 +2258,7 @@ onUnmounted(() => {
               </label>
               <input 
                 id="weather-coordinate-latitude"
+                required min="-90" max="90"
                 v-model="inputLat" 
                 type="number" 
                 inputmode="decimal"
@@ -2255,6 +2275,7 @@ onUnmounted(() => {
               </label>
               <input 
                 id="weather-coordinate-longitude"
+                required min="-180" max="180"
                 v-model="inputLon" 
                 type="number" 
                 inputmode="decimal"
@@ -2285,18 +2306,24 @@ onUnmounted(() => {
                 class="input input-bordered input-sm input-primary w-full text-sm font-semibold rounded-xl"
               />
             </div>
-          </div>
+          </form>
 
           <div class="weather-coords-actions flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" class="weather-control" @click="showCoordsModal = false">
+            <button type="button" class="weather-control" @click="requestCoordsClose">
               取消
             </button>
-            <button type="button" class="weather-control weather-control--primary" @click="submitCoords">
+            <button type="submit" form="weather-coords-form" class="weather-control weather-control--primary">
               确认获取
             </button>
           </div>
-        </div>
-      </div>
+        </WeatherDialog>
+        <WeatherDialog ref="discardDialog" class="weather-location-dialog weather-discard-dialog" aria-labelledby="weather-discard-title">
+          <h2 id="weather-discard-title">放弃未保存的坐标修改？</h2>
+          <footer>
+            <button type="button" class="weather-control" autofocus @click="discardDialog.close()">继续编辑</button>
+            <button type="button" class="weather-control" @click="discardCoords">放弃修改</button>
+          </footer>
+        </WeatherDialog>
       </Teleport>
 
     </div>
@@ -3869,12 +3896,6 @@ onUnmounted(() => {
     line-height: 1.5 !important;
   }
 
-  .weather-coords-modal {
-    z-index: 50;
-    align-items: flex-end !important;
-    padding: 0 !important;
-  }
-
   .weather-coords-dialog {
     width: 100%;
     max-width: 720px;
@@ -3960,14 +3981,6 @@ onUnmounted(() => {
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   }
 
-  .weather-coords-modal {
-    align-items: center !important;
-    padding: max(12px, env(safe-area-inset-top))
-      max(12px, env(safe-area-inset-right))
-      max(12px, env(safe-area-inset-bottom))
-      max(12px, env(safe-area-inset-left)) !important;
-  }
-
   .weather-coords-dialog {
     max-width: 560px;
     max-height: calc(100dvh - 24px);
@@ -4032,6 +4045,10 @@ onUnmounted(() => {
 .weather-locate-label { display: grid; }
 .weather-locate-label > span { grid-area: 1 / 1; }
 .weather-locate-label > .is-hidden { visibility: hidden; }
+.weather-coords-dialog { position: fixed; inset: 0; margin: auto; width: calc(100% - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
+.weather-coords-dialog[open] { display: flex; }
+.weather-coords-dialog::backdrop { background: rgb(15 23 42 / .4); backdrop-filter: blur(4px); }
+.weather-discard-dialog.weather-location-dialog { width: min(360px, calc(100% - 32px)); }
 .weather-location-dialog { position: fixed; width: min(480px, calc(100vw - 32px)); max-height: min(80dvh, 680px); margin: auto; padding: 20px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid #dce5e7; border-radius: 20px; background: #fff; color: #334155; font-size: 14px; line-height: 1.7; box-shadow: 0 20px 60px #0f172a33; }
 .weather-location-dialog:not([open]) { display: none; }
 .weather-location-dialog::backdrop { background: #0f172a66; }
@@ -4206,7 +4223,6 @@ onUnmounted(() => {
   .weather-hourly-track { margin-inline: 0; }
   .weather-hourly-track > div:last-child { font-size: 13px; }
   .weather-hourly-track > div:last-child > div > span:last-child { font-size: 12px; }
-  .weather-coords-dialog { max-height: 88vh; max-height: min(88dvh,640px); }
   :global(html.dark .weather-view) { background: #101c2b !important; }
   :global(html.dark .weather-stage-card--metrics) { color: #e2e8f0; }
   :global(html.dark .weather-location-badge), :global(html.dark .weather-mobile-scroll-hint) { color: #cbd5e1; }
@@ -4320,16 +4336,23 @@ onUnmounted(() => {
   .weather-content { flex: 0 0 auto; }
   .weather-hourly-scroll { scroll-padding-inline: 8px; }
   .weather-stage-card { border-radius: 16px !important; border-color: var(--weather-reading-border) !important; }
-  .weather-coords-modal { padding: calc(12px + env(safe-area-inset-top)) 0 0 !important; }
-  .weather-coords-dialog { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; background: var(--mobile-surface, #ffffff); color: var(--mobile-text, #243449); }
+  .weather-coords-dialog {
+    top: var(--coords-top, 0px);
+    bottom: calc(100% - var(--coords-height, 100dvh) - var(--coords-top, 0px));
+    width: 100%;
+    margin-bottom: 0;
+    max-height: calc(var(--coords-height, 100dvh) - 12px - env(safe-area-inset-top));
+    overflow-y: auto;
+    background: var(--mobile-surface, #ffffff);
+    color: var(--mobile-text, #243449);
+  }
   .weather-coords-dialog > * { flex-shrink: 0; }
   .weather-coords-fields { overflow: visible; }
   .weather-coords-dialog input, .weather-coords-dialog select { font-size: 16px !important; }
   .weather-coords-dialog button { min-height: 44px; }
 }
 @media (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
-  .weather-coords-modal { align-items: center !important; padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)) !important; }
-  .weather-coords-dialog { width: min(600px, 100%); border-radius: 20px !important; padding: 16px !important; }
+  .weather-coords-dialog { margin: auto; width: min(600px, calc(100% - 24px)); max-height: calc(var(--coords-height, 100dvh) - 24px); border-radius: 20px !important; padding: 16px !important; }
 }
 
 /* 双曲线与详细指南共享原有布局边界，消除 space-between 空白并按可用高度平滑自适应。 */

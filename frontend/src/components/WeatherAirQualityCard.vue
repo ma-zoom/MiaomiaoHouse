@@ -1,4 +1,5 @@
 <script setup>
+import WeatherDialog from "./WeatherDialog.vue";
 import { computed, ref } from "vue";
 import { Wind, ChevronRight } from "@lucide/vue";
 import { airQualityMeta } from "../utils/weatherInsights.js";
@@ -25,7 +26,7 @@ const topPollutants = computed(() => {
 
 function openDetails() {
   if (!props.airQuality || dialog.value?.open) return;
-  dialog.value?.showModal();
+  dialog.value?.showModal(trigger.value);
 }
 
 function closeDetails() {
@@ -88,12 +89,10 @@ function closeDetails() {
     </div>
 
     <Teleport to="body">
-      <dialog
+      <WeatherDialog
         ref="dialog"
-        class="weather-insight-dialog weather-control-surface"
+        class="weather-insight-dialog"
         aria-labelledby="weather-aq-dialog-title"
-        @click.self="closeDetails"
-        @close="trigger?.focus({ preventScroll: true })"
       >
         <header class="insight-dialog-header">
           <div>
@@ -140,7 +139,7 @@ function closeDetails() {
             <p v-if="airQuality.health.sensitiveAdvice" class="aq-dialog-text"><strong>敏感人群：</strong>{{ airQuality.health.sensitiveAdvice }}</p>
           </section>
         </div>
-      </dialog>
+      </WeatherDialog>
     </Teleport>
   </section>
 </template>

@@ -79,7 +79,7 @@ function onKeydown(event) {
   if (key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
-    if (props.mobile) emit("close");
+    if (props.mobile && !query.value) emit("close");
     else clear();
     return;
   }

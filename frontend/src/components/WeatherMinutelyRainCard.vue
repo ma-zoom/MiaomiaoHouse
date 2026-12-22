@@ -1,4 +1,5 @@
 <script setup>
+import WeatherDialog from "./WeatherDialog.vue";
 import { computed, ref } from "vue";
 import { CloudRain, ChevronRight } from "@lucide/vue";
 
@@ -40,7 +41,7 @@ const focusedBar = computed(() => {
 
 function openDetails() {
   if (!bars.value.length || dialog.value?.open) return;
-  dialog.value?.showModal();
+  dialog.value?.showModal(trigger.value);
 }
 
 function closeDetails() {
@@ -111,12 +112,10 @@ function closeDetails() {
     </div>
 
     <Teleport to="body">
-      <dialog
+      <WeatherDialog
         ref="dialog"
-        class="weather-insight-dialog weather-control-surface"
+        class="weather-insight-dialog"
         aria-labelledby="weather-minutely-dialog-title"
-        @click.self="closeDetails"
-        @close="trigger?.focus({ preventScroll: true })"
       >
         <header class="insight-dialog-header">
           <div>
@@ -135,7 +134,7 @@ function closeDetails() {
             <strong class="minutely-dialog-val">{{ bar.precip.toFixed(2) }} mm</strong>
           </div>
         </div>
-      </dialog>
+      </WeatherDialog>
     </Teleport>
   </section>
 </template>

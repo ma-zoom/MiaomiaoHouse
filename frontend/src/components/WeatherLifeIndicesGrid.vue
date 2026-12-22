@@ -1,4 +1,5 @@
 <script setup>
+import WeatherDialog from "./WeatherDialog.vue";
 import { computed, ref } from "vue";
 import { Activity, Car, Shirt, Sun, Smile, ShieldAlert, Navigation, Umbrella, ChevronRight } from "@lucide/vue";
 import { indexCategoryTone } from "../utils/weatherInsights.js";
@@ -10,7 +11,6 @@ const props = defineProps({
 
 const dialog = ref(null);
 const activeIndex = ref(null);
-const trigger = ref(null);
 
 const iconMap = {
   "1": Activity,
@@ -52,10 +52,10 @@ const orderedItems = computed(() => {
 
 const items = orderedItems;
 
-function openDialog(item = null) {
+function openDialog(item, button) {
   if (!items.value.length) return;
   activeIndex.value = item;
-  if (!dialog.value?.open) dialog.value?.showModal();
+  dialog.value?.showModal(button);
 }
 
 function closeDialog() {
@@ -68,12 +68,11 @@ function closeDialog() {
     <header class="indices-header">
       <h4>生活指数</h4>
       <button
-        ref="trigger"
         type="button"
         class="weather-control weather-control--detail indices-all-btn"
         aria-haspopup="dialog"
         :disabled="!items.length"
-        @click="openDialog(null)"
+        @click="openDialog(null, $event.currentTarget)"
       >
         <span>全部 {{ items.length }} 项</span>
         <ChevronRight :size="13" aria-hidden="true" />
@@ -88,7 +87,7 @@ function closeDialog() {
         class="index-tile"
         :class="[`is-${item.tone}`, { 'is-secondary': item.isSecondary }]"
         :title="item.text || `${item.name}：${item.category}`"
-        @click="openDialog(item)"
+        @click="openDialog(item, $event.currentTarget)"
       >
         <div class="index-tile-top">
           <component :is="item.icon" :size="13" aria-hidden="true" />
@@ -103,12 +102,10 @@ function closeDialog() {
     </p>
 
     <Teleport to="body">
-      <dialog
+      <WeatherDialog
         ref="dialog"
-        class="weather-insight-dialog weather-control-surface"
+        class="weather-insight-dialog"
         aria-labelledby="weather-indices-dialog-title"
-        @click.self="closeDialog"
-        @close="trigger?.focus({ preventScroll: true })"
       >
         <header class="insight-dialog-header">
           <div>
@@ -135,7 +132,7 @@ function closeDialog() {
             <p>{{ item.text || "暂无详细说明" }}</p>
           </article>
         </div>
-      </dialog>
+      </WeatherDialog>
     </Teleport>
   </section>
 </template>

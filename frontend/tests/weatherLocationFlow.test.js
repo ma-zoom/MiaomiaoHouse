@@ -12,7 +12,7 @@ import { createWeatherRefreshControl } from '../src/utils/weatherRefreshControl.
 const source = readFileSync(new URL('../src/components/WeatherView.vue', import.meta.url), 'utf8');
 const { descriptor } = parse(source);
 const script = compileScript(descriptor, { id: 'weather-flow' });
-const names = ['DEFAULT_CITY', 'locationMessage', 'locationFailed', 'locationDiagnostics', 'locationCopyMessage', 'locationDetailsDialog', 'locationButton', 'openLocationDetails', 'closeLocationDetails', 'presentLocationFeedback', 'locationRevision', 'weatherRevision', 'disposed', 'locationRequest', 'cancelInitialProfileWait', 'cancelLocation', 'cancelLocationByUser', 'copyLocationDiagnostics', 'detectLocation', 'fetchWeather', 'selectQuickCity', 'loadInitialWeatherUser', 'restoreInitialWeather', 'waitForInitialWeatherUser', 'initializeWeather', 'refreshFeedbackTimerId', 'refreshResultTimerId', 'refreshFeedbackRevision', 'applyingRefreshLocation', 'resetRefreshFeedback', 'finishRefreshFeedback', 'refreshWeather'];
+const names = ['DEFAULT_CITY', 'locationMessage', 'locationFailed', 'locationSucceeded', 'locationDiagnostics', 'locationCopyMessage', 'locationDetailsDialog', 'locationButton', 'openLocationDetails', 'closeLocationDetails', 'presentLocationFeedback', 'locationRevision', 'weatherRevision', 'disposed', 'locationRequest', 'cancelInitialProfileWait', 'cancelLocation', 'cancelLocationByUser', 'copyLocationDiagnostics', 'detectLocation', 'fetchWeather', 'selectQuickCity', 'loadInitialWeatherUser', 'restoreInitialWeather', 'waitForInitialWeatherUser', 'initializeWeather', 'refreshFeedbackTimerId', 'refreshResultTimerId', 'refreshFeedbackRevision', 'applyingRefreshLocation', 'resetRefreshFeedback', 'finishRefreshFeedback', 'refreshWeather'];
 const code = script.scriptSetupAst.filter(node =>
   node.type === 'VariableDeclaration' ? node.declarations.some(d => names.includes(d.id.name)) :
     node.type === 'FunctionDeclaration' && names.includes(node.id.name)
@@ -80,6 +80,8 @@ test('successful location starts forecast immediately and displays device locati
   s.requests[0].resolve({ latitude:31.23, longitude:121.47, current: {} }); await pending;
   assert.equal(s.isLocating.value, false);
   assert.match(s.api.locationMessage.value, /已显示/);
+  assert.equal(s.toasts.get('weather-location').duration, 2000);
+  assert.equal(s.toasts.get('weather-location').type, 'success');
 });
 
 test('permission denial preserves selected city and previous forecast', async () => {
@@ -145,6 +147,7 @@ test('location feedback uses a single floating toast and opens details only on r
   assert.equal(s.toasts.size, 1);
   const toast = s.toasts.get('weather-location');
   assert.equal(toast.type, 'error');
+  assert.equal(toast.duration, 0);
   assert.equal(toast.actionLabel, '查看详情');
   assert.equal(dialog.open, false);
   toast.onAction();
@@ -257,6 +260,7 @@ test('cancelling mobile automatic GPS retains a usable fallback and fetches it o
   assert.equal(s.weatherData.value.latitude, oldCity.latitude);
   assert.equal(s.api.locationFailed.value, false);
   assert.match(s.api.locationMessage.value, /已取消/);
+  assert.equal(s.toasts.get('weather-location').duration, 3000);
 });
 
 test('a forecast error after successful automatic GPS keeps the new coordinates for retry', async () => {
@@ -267,6 +271,7 @@ test('a forecast error after successful automatic GPS keeps the new coordinates 
   assert.equal(s.currentCity.value.isLocationFallback, undefined);
   assert.equal(s.requests.length, 1);
   assert.match(s.weatherError.value, /查询失败/);
+  assert.equal(s.toasts.has('weather-location'), false);
 });
 
 test('desktop restores saved or profile coordinates and does not automatically request GPS', async () => {
