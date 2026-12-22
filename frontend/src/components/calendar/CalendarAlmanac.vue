@@ -4,7 +4,7 @@ import { ChevronRight, CalendarDays, Sun } from "@lucide/vue";
 import { dateFacts, lunarYear } from "../../utils/calendarAlmanac.js";
 import CalendarStrip from "./CalendarStrip.vue";
 import CalendarMonthStats from "./CalendarMonthStats.vue";
-import landscape from "../../assets/calendar-landscape.png";
+import CalendarLandscape from "./CalendarLandscape.vue";
 const props = defineProps({ view: String, day: Object, days: Array, info: Object });
 const emit = defineEmits(["go", "policy", "holidays"]);
 const facts = computed(() => dateFacts(props.day.date, props.info.today));
@@ -36,7 +36,7 @@ const visibleDays = computed(() => props.days?.filter(Boolean) ?? []);
     <section class="surface alm-detail" aria-live="polite">
       <CalendarStrip v-if="view === 'day'" :days="days" @select="(value) => emit('go', 'day', value)" />
       <header>
-        <img :src="landscape" alt="" />
+        <CalendarLandscape :view="view" almanac />
         <strong>{{ day.day }}</strong>
         <div>
           <b>{{ year }} 年 {{ day.month }} 月 · {{ day.longWeekday }}</b>

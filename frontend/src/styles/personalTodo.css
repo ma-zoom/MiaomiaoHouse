@@ -1,19 +1,5 @@
 /* 个人待办视觉层。布局、手势和 821px 断点仍由组件负责。 */
-/* 只注册 400 / 600 两档 Todo Sans SC，不额外发明字重。 */
-@font-face {
-  font-family: "Todo Sans SC";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("../assets/fonts/noto-sans-sc-regular.woff2") format("woff2");
-}
-@font-face {
-  font-family: "Todo Sans SC";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("../assets/fonts/noto-sans-sc-semibold.woff2") format("woff2");
-}
+@import "../assets/fonts/todo/fonts.css";
 
 :root .todo-page.todo-modern,
 :root .workspace.is-personal-todo-workspace,

@@ -7,7 +7,7 @@ import AgendaRows from "../agenda/AgendaRows.vue";
 import { monthStats } from "../../utils/agendaItems.js";
 import { dateName, weekdays, dayOffset } from "../../utils/calendarDates.js";
 import CalendarLegend from "./CalendarLegend.vue";
-import landscape from "../../assets/calendar-landscape.png";
+import CalendarLandscape from "./CalendarLandscape.vue";
 const props = defineProps({ almanac: Object, cells: Array, day: Object, compact: Boolean, status: String, source: String });
 // 同一跨天日程只计一次，忽略月历补齐的上月和下月日期。
 const totals = computed(() => {
@@ -51,7 +51,7 @@ function focus(date) {
   <div class="mo">
     <div class="surface monthgrid" ref="table">
       <div v-if="!compact" class="month-overview">
-        <img class="landscape" :src="landscape" alt="" />
+        <CalendarLandscape view="month" />
         <template v-if="almanac">
           <strong>本月班休{{ almanac.estimated ? "（预计）" : "" }}</strong>
           <CalendarMonthStats :month="almanac.month" />
@@ -152,7 +152,7 @@ function focus(date) {
       </template>
       <template v-else>
         <div class="stamp side">
-          <img class="landscape" :src="landscape" alt="" />
+          <CalendarLandscape view="month" />
           <div class="datecopy">
             <div class="hero-num">{{ day.day }}</div>
             <div class="datewords">

@@ -4,7 +4,7 @@ import AgendaRows from "../agenda/AgendaRows.vue";
 import CalendarTodoSection from "./CalendarTodoSection.vue";
 import CalendarTimeline from "./CalendarTimeline.vue";
 import CalendarStrip from "./CalendarStrip.vue";
-import landscape from "../../assets/calendar-landscape.png";
+import CalendarLandscape from "./CalendarLandscape.vue";
 import { rangeLabel } from "../../utils/calendarDates.js";
 defineProps({ days: Array, day: Object, compact: Boolean, status: String, source: String });
 defineEmits(["go", "policy", "event", "list", "create"]);
@@ -12,7 +12,7 @@ defineEmits(["go", "policy", "event", "list", "create"]);
 <template>
   <div class="surface daypage with-events">
     <div class="banner">
-      <img class="landscape" :src="landscape" alt="" />
+      <CalendarLandscape view="day" />
       <div class="print">
         <strong>{{ day.day }}</strong>
         <div>
