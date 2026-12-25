@@ -15,21 +15,37 @@ vi.mock("../src/db.js", () => {
 
 describe("weather service", () => {
   it("keeps missing or invalid hourly rain probabilities unknown and retains real zero and 100 percent", () => {
-    const result=transformQWeatherToUnified({}, {}, { hourly: [null,"",undefined,"0","100","101","-1"].map(pop=>({fxTime:"2026-11-09T12:00+08:00",temp:"10",pop})) },36,117);
-    expect(result.hourly.precipitation_probability).toEqual([null,null,null,0,100,null,null]);
+    const hours = [null, "", undefined, 0, 1, 1.01, -1].map(probability => ({ precipitation: { probability } }));
+    const result = transformQWeatherToUnified({}, {}, { hours }, 36, 117);
+    expect(result.hourly.precipitation_probability).toEqual([null, null, null, 0, 100, null, null]);
   });
   it("keeps missing ultraviolet values unknown for clothing guidance", () => {
-    const result = transformQWeatherToUnified({}, { daily: [null, "", undefined, "0", "6", "-1"].map(uvIndex => ({ fxDate: "2026-11-09", uvIndex })) }, {}, 36, 117);
+    const days = [null, "", undefined, 0, 6, -1].map(uvIndexMax => ({ ...mockQWeatherDaily.days[0], uvIndexMax }));
+    const result = transformQWeatherToUnified({}, { days }, {}, 36, 117);
     expect(result.daily.uv_index_max).toEqual([null, null, null, 0, 6, null]);
   });
-  it("releases extra QWeather now, daily, and hourly fields without extra API calls", () => {
+  it("maps v1 units, day and night, local times and metadata without extra API calls", () => {
+    const metadata = { attributions: ["https://developer.qweather.com/attribution.html"] };
     const result = transformQWeatherToUnified(
-      { now: { temp: "22", humidity: "58", feelsLike: "21", icon: "101", text: "多云", pressure: "1015", windSpeed: "14", wind360: "135", cloud: "45", dew: "13", vis: "16", precip: "0.2", windDir: "东南风", windScale: "3", obsTime: "2026-06-12T15:00+08:00" } },
-      { daily: [{ fxDate: "2026-06-12", tempMax: "28", tempMin: "17", sunrise: "05:00", sunset: "19:00", moonrise: "20:10", moonset: "06:15", moonPhase: "盈凸月", iconDay: "100", textDay: "晴", iconNight: "305", textNight: "小雨", humidity: "62", pressure: "1014", vis: "20", cloud: "30", precip: "1.2", uvIndex: "7", windDirDay: "南风", windScaleDay: "3-4", windDirNight: "东南风", windScaleNight: "2" }] },
-      { hourly: [{ fxTime: "2026-06-12T16:00+08:00", temp: "24", icon: "305", text: "小雨", pop: "75", precip: "0.8", humidity: "70", windDir: "南风", windScale: "3", windSpeed: "15", cloud: "80", dew: "18" }] },
-      36.67,
-      117
+      { ...mockQWeatherNow, metadata, condition: { code: "101", text: "多云" }, cloudCover: 0.45,
+        wind: { direction: { degree: 135, compass: "se" }, speed: { value: 4.74, unit: "m/s" }, scale: 3 },
+        dewPoint: { value: 13 }, visibility: { value: 16020, unit: "m" } },
+      { ...mockQWeatherDaily, metadata },
+      { hours: [{ ...mockQWeatherHourly.hours[0], condition: { code: "305", text: "小雨" }, humidity: 0.70,
+        wind: { direction: { compass: "s" }, speed: { value: 5 }, scale: 3 },
+        precipitation: { amount: { value: 0.8 }, probability: 0.75 } }] },
+      36.67, 117
     );
+    expect(result.attributions).toEqual(metadata.attributions);
+    expect(result.current).toMatchObject({ wind_speed_10m: 17.06, wind_dir: "东南风", visibility: 16.02, relative_humidity_2m: 60, pressure_msl: 1013, precipitation: 0 });
+    expect(result.daily.sunrise).toEqual(["2026-06-12T05:00"]);
+    expect(result.daily.sunset).toEqual(["2026-06-12T19:00"]);
+    expect(result.daily.precipitation_probability_max).toEqual([72]);
+    expect(result.daily.precipitation_probability_day).toEqual([4]);
+    expect(result.daily.precipitation_probability_night).toEqual([72]);
+    expect(result.daily.wind_dir_night).toEqual(["东南风"]);
+    expect(result.daily.wind_scale_day).toEqual(["0"]);
+    expect(result.hourly.precipitation_probability).toEqual([75]);
     expect(result.current.weather_text).toBe("多云");
     expect(result.current.cloud_cover).toBe(45);
     expect(result.current.dew_point).toBe(13);
@@ -41,23 +57,49 @@ describe("weather service", () => {
     expect(result.daily.moonrise).toEqual(["20:10"]);
     expect(result.daily.moonset).toEqual(["06:15"]);
     expect(result.daily.humidity).toEqual([62]);
-    expect(result.daily.pressure).toEqual([1014]);
-    expect(result.daily.visibility).toEqual([20]);
+    expect(result.daily.cloud_cover).toEqual([30]);
     expect(result.daily.precipitation_sum).toEqual([1.2]);
     expect(result.hourly.weather_text).toEqual(["小雨"]);
     expect(result.hourly.humidity).toEqual([70]);
     expect(result.hourly.wind_dir).toEqual(["南风"]);
     expect(result.hourly.wind_scale).toEqual(["3"]);
-    expect(result.hourly.wind_speed).toEqual([15]);
+    expect(result.hourly.wind_speed).toEqual([18]);
     expect(result.hourly.precipitation).toEqual([0.8]);
   });
+  it("does not infer precipitation probability from rain volume or silently zero missing values", () => {
+    const daily = structuredClone(mockQWeatherDaily);
+    delete daily.days[0].nighttime.precipitation;
+    delete daily.days[0].astro.sunrise;
+    const result = transformQWeatherToUnified({ wind: { scale: 0, speed: { value: 0 } }, visibility: { value: 90 } }, daily, {}, 36, 117);
+    expect(result.current).toMatchObject({ wind_scale: "0", wind_speed_10m: 0, visibility: 0.09, relative_humidity_2m: null, cloud_cover: null, precipitation: null, dew_point: null });
+    expect(result.daily.precipitation_probability_max).toEqual([null]);
+    expect(result.daily.precipitation_sum).toEqual([null]);
+    expect(result.daily.sunrise).toEqual([null]);
+  });
+  it("keeps the forecast location's date, offset and local solar times across UTC midnight", () => {
+    const day = { ...mockQWeatherDaily.days[0], forecastStartTime: "2026-06-12T00:00+05:45",
+      astro: { sunrise: "2026-06-12T04:58+05:45", sunset: "2026-06-12T19:10+05:45", moonPhase: "waning-crescent" } };
+    const result = transformQWeatherToUnified({ validTime: "2026-06-12T02:00+05:45" }, { days: [day] }, {}, 27.72, 85.32);
+    expect(result.utc_offset_seconds).toBe(20700);
+    expect(result.daily.time).toEqual(["2026-06-12"]);
+    expect(result.daily.sunrise).toEqual(["2026-06-12T04:58"]);
+    expect(result.daily.moon_phase).toEqual(["残月"]);
+  });
+
+  it("maps v1 shower, thunderstorm, ice, snow and fog codes to the matching front-end conditions", () => {
+    const hours = ["300", "301", "302", "304", "309", "313", "407", "509"].map(code => ({ condition: { code } }));
+    expect(transformQWeatherToUnified({}, {}, { hours }, 36, 117).hourly.weather_code).toEqual([80, 82, 95, 96, 51, 66, 85, 45]);
+  });
+
   let fetchSpy;
-  let originalKey;
+  let originalKey, originalHost;
 
   beforeEach(() => {
     query.mockReset().mockResolvedValue([[]]);
     fetchSpy = vi.spyOn(globalThis, "fetch");
     originalKey = CONFIG.qweatherKey;
+    originalHost = CONFIG.qweatherHost;
+    CONFIG.qweatherHost = "fixture.qweatherapi.com";
     CONFIG.qweatherKey = "test-key"; // 启用 QWeather 选项
   });
 
@@ -65,50 +107,46 @@ describe("weather service", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     CONFIG.qweatherKey = originalKey;
+    CONFIG.qweatherHost = originalHost;
   });
 
   const mockQWeatherNow = {
-    code: "200",
-    now: {
-      temp: "25",
-      humidity: "60",
-      feelsLike: "26",
-      icon: "100",
-      pressure: "1013",
-      windSpeed: "15",
-      vis: "10",
-      precip: "0.0",
-      windDir: "东北风",
-      windScale: "3",
-      obsTime: "2026-06-12T15:00+08:00"
-    }
+    validTime: "2026-06-12T15:00+08:00",
+    temperature: { value: 25, unit: "°C" },
+    humidity: 0.6,
+    feelsLike: { value: 26 },
+    condition: { code: "100", text: "晴" },
+    pressure: { value: 1013, unit: "hPa" },
+    wind: { speed: { value: 4.2, unit: "m/s" }, direction: { compass: "ne" }, scale: 3 },
+    visibility: { value: 10000, unit: "m" },
+    precipitation: { amount: { value: 0, unit: "mm" } }
   };
 
   const mockQWeatherDaily = {
-    code: "200",
-    daily: [
-      {
-        fxDate: "2026-06-12",
-        tempMax: "30",
-        tempMin: "20",
-        sunrise: "05:00",
-        sunset: "19:00",
-        iconDay: "100",
-        precip: "0.0",
-        uvIndex: "5",
-        windDirDay: "东北风",
-        windScaleDay: "3"
+    days: [{
+      forecastStartTime: "2026-06-12T00:00+08:00",
+      temperatureMax: { value: 30, unit: "°C" },
+      temperatureMin: { value: 20, unit: "°C" },
+      uvIndexMax: 5,
+      astro: {
+        sunrise: "2026-06-12T05:00+08:00", sunset: "2026-06-12T19:00+08:00",
+        moonrise: "2026-06-12T20:10+08:00", moonset: "2026-06-12T06:15+08:00", moonPhase: "waxing-gibbous"
+      },
+      daytime: {
+        condition: { code: "100", text: "晴" }, humidity: 0.54, cloudCover: 0.1,
+        precipitation: { amount: { value: 0.1 }, probability: 0.04 }, wind: { direction: { compass: "ne" }, scale: 0 }
+      },
+      nighttime: {
+        condition: { code: "305", text: "小雨" }, humidity: 0.7, cloudCover: 0.5,
+        precipitation: { amount: { value: 1.1 }, probability: 0.72 }, wind: { direction: { compass: "se" }, scale: 2 }
       }
-    ]
+    }]
   };
 
   const mockQWeatherHourly = {
-    code: "200",
-    hourly: Array.from({ length: 24 }, (_, i) => ({
-      fxTime: `2026-06-12T${String(i).padStart(2, "0")}:00+08:00`,
-      temp: "25",
-      icon: "100",
-      pop: "10"
+    hours: Array.from({ length: 24 }, (_, i) => ({
+      forecastTime: `2026-06-12T${String(i).padStart(2, "0")}:00+08:00`,
+      temperature: { value: 25 }, condition: { code: "100" }, precipitation: { probability: 0.1 }
     }))
   };
 
@@ -158,13 +196,13 @@ describe("weather service", () => {
 
     // 拦截三次并发请求，返回正确的 JSON 报文
     fetchSpy.mockImplementation((url) => {
-      if (url.includes("/v7/weather/now")) {
+      if (url.includes("/weather/v1/current")) {
         return Promise.resolve(new Response(JSON.stringify(mockQWeatherNow), { status: 200 }));
       }
-      if (url.includes("/v7/weather/7d")) {
+      if (url.includes("/weather/v1/daily")) {
         return Promise.resolve(new Response(JSON.stringify(mockQWeatherDaily), { status: 200 }));
       }
-      if (url.includes("/v7/weather/24h")) {
+      if (url.includes("/weather/v1/hourly")) {
         return Promise.resolve(new Response(JSON.stringify(mockQWeatherHourly), { status: 200 }));
       }
       return Promise.reject(new Error("unexpected url"));
@@ -179,27 +217,58 @@ describe("weather service", () => {
     expect(result.current.is_day).toBe(0);
     expect(result.daily.temperature_2m_max[0]).toBe(30);
     expect(result.hourly.time).toHaveLength(24);
+    expect(result.observationUpdatedAt).toBe(mockQWeatherNow.validTime);
+    expect(result.forecastUpdatedAt).toBeNull();
+    const calls = fetchSpy.mock.calls.map(([input, options]) => {
+      const url = new URL(input);
+      expect(options.headers["X-QW-Api-Key"]).toBe("test-key");
+      expect(url.hostname).toBe("fixture.qweatherapi.com");
+      expect(url.pathname).toMatch(/^\/weather\/v1\/(current|daily|hourly)\/31\.23\/121\.47$/);
+      return Object.fromEntries(url.searchParams);
+    });
+    expect(calls).toEqual([{ lang: "zh", localTime: "true" }, { lang: "zh", localTime: "true", days: "7" }, { lang: "zh", localTime: "true", hours: "24" }]);
     // 共发起了 3 个并发请求
     expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not send credentials when a dedicated host is missing", async () => {
+    CONFIG.qweatherHost = "";
+    fetchSpy.mockImplementation(async () => Response.json(mockOpenMeteo));
+    const result = await createWeatherService().getWeatherForecast(31.23, 121.47, true);
+    expect(result.source).toBe("open-meteo");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][1].headers["X-QW-Api-Key"]).toBeUndefined();
+  });
+
+  it("does not repeat a denied v1 request or discard the other two sections", async () => {
+    fetchSpy.mockImplementation(async url => {
+      if (url.includes("/v1/current")) return new Response(null, { status: 429 });
+      if (url.includes("/v1/daily")) return Response.json(mockQWeatherDaily);
+      if (url.includes("/v1/hourly")) return Response.json(mockQWeatherHourly);
+      return Response.json(mockOpenMeteo);
+    });
+    const result = await createWeatherService().getWeatherForecast(31.23, 121.47, true);
+    expect(result.sources).toEqual({ current: "open-meteo", daily: "qweather", hourly: "qweather" });
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 
   it("should retry on transient failures and succeed if a later attempt works", async () => {
     let qweatherAttempts = 0;
     fetchSpy.mockImplementation((url) => {
-      if (url.includes("/v7/weather/")) {
+      if (url.includes("/weather/v1/")) {
         qweatherAttempts += 1;
         // 前 3 个并发请求（第 1 次尝试）返回 500 状态码
         if (qweatherAttempts <= 3) {
           return Promise.resolve(new Response("Internal Server Error", { status: 500 }));
         }
         // 后续并发请求（第 2 次尝试）返回成功报文
-        if (url.includes("/v7/weather/now")) {
+        if (url.includes("/weather/v1/current")) {
           return Promise.resolve(new Response(JSON.stringify(mockQWeatherNow), { status: 200 }));
         }
-        if (url.includes("/v7/weather/7d")) {
+        if (url.includes("/weather/v1/daily")) {
           return Promise.resolve(new Response(JSON.stringify(mockQWeatherDaily), { status: 200 }));
         }
-        if (url.includes("/v7/weather/24h")) {
+        if (url.includes("/weather/v1/hourly")) {
           return Promise.resolve(new Response(JSON.stringify(mockQWeatherHourly), { status: 200 }));
         }
       }
@@ -219,7 +288,7 @@ describe("weather service", () => {
   it("should retry up to 3 times and fall back to Open-Meteo if all fail", async () => {
     // 让 QWeather 总是失败
     fetchSpy.mockImplementation((url) => {
-      if (url.includes("/v7/weather/")) {
+      if (url.includes("/weather/v1/")) {
         return Promise.resolve(new Response("Service Unavailable", { status: 503 }));
       }
       if (url.includes("api.open-meteo.com")) {
@@ -241,9 +310,9 @@ describe("weather service", () => {
 
   it("retains successful QWeather daily extrema when only the hourly endpoint fails", async () => {
     fetchSpy.mockImplementation(async url => {
-      if (url.includes("/weather/now")) return Response.json(mockQWeatherNow);
-      if (url.includes("/weather/7d")) return Response.json(mockQWeatherDaily);
-      if (url.includes("/weather/24h")) return new Response("Unavailable", { status: 503 });
+      if (url.includes("/weather/v1/current")) return Response.json(mockQWeatherNow);
+      if (url.includes("/weather/v1/daily")) return Response.json(mockQWeatherDaily);
+      if (url.includes("/weather/v1/hourly")) return new Response("Unavailable", { status: 503 });
       return Response.json(mockOpenMeteo);
     });
     const result = await createWeatherService().getWeatherForecast(31.23, 121.47, true);
@@ -251,20 +320,21 @@ describe("weather service", () => {
     expect(result.sources).toEqual({ current: "qweather", daily: "qweather", hourly: "open-meteo" });
     expect(result.daily.temperature_2m_max).toEqual([30]);
     expect(result.daily.temperature_2m_min).toEqual([20]);
-    expect(fetchSpy.mock.calls.filter(([url]) => url.includes("/weather/7d"))).toHaveLength(1);
-    expect(fetchSpy.mock.calls.filter(([url]) => url.includes("/weather/24h"))).toHaveLength(3);
-    expect(result.cacheVersion).toBe(2);
+    expect(fetchSpy.mock.calls.filter(([url]) => url.includes("/weather/v1/daily"))).toHaveLength(1);
+    expect(fetchSpy.mock.calls.filter(([url]) => url.includes("/weather/v1/hourly"))).toHaveLength(3);
+    expect(result.cacheVersion).toBe(3);
   });
 
   it("identifies daily fallback separately when QWeather current observations still work", async () => {
     fetchSpy.mockImplementation(async url => {
-      if (url.includes("/weather/now")) return Response.json(mockQWeatherNow);
-      if (url.includes("/weather/24h")) return Response.json(mockQWeatherHourly);
-      if (url.includes("/weather/7d")) return Response.json({ code: "200", daily: [{ tempMax: "10", tempMin: "20" }] });
+      if (url.includes("/weather/v1/current")) return Response.json(mockQWeatherNow);
+      if (url.includes("/weather/v1/hourly")) return Response.json(mockQWeatherHourly);
+      if (url.includes("/weather/v1/daily")) return Response.json({ days: [{ ...mockQWeatherDaily.days[0], temperatureMax: { value: 10 }, temperatureMin: { value: 20 } }] });
       return Response.json(mockOpenMeteo);
     });
     const result = await createWeatherService().getWeatherForecast(31.23, 121.47, true);
     expect(result.sources).toEqual({ current: "qweather", daily: "open-meteo", hourly: "qweather" });
+    expect(result.current.is_day).toBe(mockOpenMeteo.current.is_day);
     expect(result.daily.temperature_2m_max).toEqual([28]);
     expect(result.daily.temperature_2m_min).toEqual([18]);
     expect(result.hourly.time).toHaveLength(24);
@@ -272,10 +342,10 @@ describe("weather service", () => {
 
   function mockCache(data, updatedAt) {
     query.mockImplementation(async sql => sql.startsWith("SELECT forecast_json") ? [[{ forecast_json: JSON.stringify(data), updated_at: updatedAt }]] : [[]]);
-    fetchSpy.mockImplementation(async url => Response.json(url.includes("/weather/now") ? mockQWeatherNow : url.includes("/weather/7d") ? mockQWeatherDaily : mockQWeatherHourly));
+    fetchSpy.mockImplementation(async url => Response.json(url.includes("/weather/v1/current") ? mockQWeatherNow : url.includes("/weather/v1/daily") ? mockQWeatherDaily : mockQWeatherHourly));
   }
 
-  const cachedForecast = () => ({ ...structuredClone(mockOpenMeteo), source: "qweather", sources: { daily: "qweather" }, cacheVersion: 2 });
+  const cachedForecast = () => ({ ...structuredClone(mockOpenMeteo), source: "qweather", sources: { daily: "qweather" }, cacheVersion: 3 });
 
   it("uses a fresh forecast cache on the same location date", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-06-12T12:00Z"));
@@ -303,9 +373,9 @@ describe("weather service", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 
-  it("does not reuse forecasts produced by the old all-or-nothing fallback path", async () => {
+  it("does not reuse v7 forecasts after the v1 upgrade", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-06-12T12:00Z"));
-    mockCache({ ...cachedForecast(), cacheVersion: undefined }, "2026-06-12T11:59Z");
+    mockCache({ ...cachedForecast(), cacheVersion: 2 }, "2026-06-12T11:59Z");
     expect((await createWeatherService().getWeatherForecast(1, 31.23, 121.47)).cached).toBe(false);
     expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
@@ -328,7 +398,7 @@ describe("weather service", () => {
 
   it("coalesces concurrent cache misses and prevents repeated forced or ordinary calls from refetching", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-06-12T12:00Z"));
-    fetchSpy.mockImplementation(async url => Response.json(url.includes("/weather/now") ? mockQWeatherNow : url.includes("/weather/7d") ? mockQWeatherDaily : mockQWeatherHourly));
+    fetchSpy.mockImplementation(async url => Response.json(url.includes("/weather/v1/current") ? mockQWeatherNow : url.includes("/weather/v1/daily") ? mockQWeatherDaily : mockQWeatherHourly));
     const service = createWeatherService();
     const results = await Promise.all(Array.from({ length: 20 }, () => service.getWeatherForecast(1, 31.231, 121.471, true)));
     expect(fetchSpy).toHaveBeenCalledTimes(3);
@@ -363,7 +433,7 @@ describe("weather service", () => {
 
   it("limits new-location query batches per account without charging cache hits to the budget", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-06-12T12:00Z"));
-    fetchSpy.mockImplementation(async url => Response.json(url.includes("/weather/now") ? mockQWeatherNow : url.includes("/weather/7d") ? mockQWeatherDaily : mockQWeatherHourly));
+    fetchSpy.mockImplementation(async url => Response.json(url.includes("/weather/v1/current") ? mockQWeatherNow : url.includes("/weather/v1/daily") ? mockQWeatherDaily : mockQWeatherHourly));
     const service = createWeatherService();
     for (let i = 0; i < 6; i++) await service.getWeatherForecast(1, 31 + i, 121, true);
     await service.getWeatherForecast(1, 36, 121, true);
@@ -378,7 +448,7 @@ describe("weather service", () => {
 
   it("does not let the in-memory cooldown retain yesterday's forecast after local midnight", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-06-12T15:59Z"));
-    fetchSpy.mockImplementation(async url => Response.json(url.includes("/weather/now") ? mockQWeatherNow : url.includes("/weather/7d") ? mockQWeatherDaily : mockQWeatherHourly));
+    fetchSpy.mockImplementation(async url => Response.json(url.includes("/weather/v1/current") ? mockQWeatherNow : url.includes("/weather/v1/daily") ? mockQWeatherDaily : mockQWeatherHourly));
     const service = createWeatherService();
     await service.getWeatherForecast(1, 31.23, 121.47, true);
     vi.setSystemTime(new Date("2026-06-12T16:01Z"));

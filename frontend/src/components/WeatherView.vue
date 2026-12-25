@@ -5,7 +5,8 @@ import {
   Sun, 
   Cloud, 
   CloudRain, 
-  CloudSun, 
+  CloudSun,
+  CloudMoon,
   CloudDrizzle, 
   CloudSnow, 
   CloudFog, 
@@ -46,7 +47,7 @@ import { weatherDateAt } from "../../../shared/weatherComparison.mjs";
 import { getScopedStorageItem, setScopedStorageItem, removeScopedStorageItem } from "../utils/userStorage.js";
 import { showAppToast, dismissAppToast, useAppToastSource } from "../utils/appToast.js";
 import { createWeatherRefreshControl } from "../utils/weatherRefreshControl.js";
-import { weatherGridKey } from "../../../shared/weatherRefreshPolicy.mjs";
+import { FORECAST_CACHE_VERSION, weatherGridKey } from "../../../shared/weatherRefreshPolicy.mjs";
 
 const props = defineProps({
   weatherSession: {type:Object,default:null},
@@ -628,7 +629,9 @@ function getWeatherMeta(code, isDay = 1) {
 
   const info = mapping[code] || { label: "多云", icon: Cloud, color: "text-blue-300" };
   
-  // 夜晚且为晴/晴间多云，切换为夜间模式 (Lucide无专属月亮，但可以用 Cloud 或者我们这里不强求)
+  if (!isDay && (code === 0 || code === 1 || code === 2)) {
+    return { ...info, icon: code === 0 ? Moon : CloudMoon, color: "text-indigo-200" };
+  }
   return info;
 }
 
@@ -940,27 +943,24 @@ const currentWeather = computed(() => {
   const isDay = isNightByTime.value ? 0 : 1;
   const meta = getWeatherMeta(cur.weather_code, isDay);
   
-  // 能见度兼容处理 (Open-Meteo 返回米，和风返回千米)
-  let visibility = 10;
-  if (cur.visibility !== undefined) {
-    visibility = cur.visibility > 200 ? Math.round(cur.visibility / 1000) : cur.visibility;
-  }
-  
-  // 降水量兼容
-  const precipitation = cur.precipitation !== undefined ? cur.precipitation : 0;
-  
+  // 按来源换算，低能见度时不能根据数值大小猜测单位。
+  const fromOpenMeteo = (weatherData.value.sources?.current || weatherData.value.source) === "open-meteo";
+  const visibility = Number.isFinite(cur.visibility)
+    ? Number((fromOpenMeteo ? cur.visibility / 1000 : cur.visibility).toFixed(2))
+    : null;
+
   // 风向风力兼容
   let windDir = cur.wind_dir || "";
   let windScale = cur.wind_scale || "";
   
-  if (!windDir && cur.wind_direction_10m !== undefined) {
+  if (!windDir && Number.isFinite(cur.wind_direction_10m)) {
     // 从 Open-Meteo 的风向度数转换
     const directions = ["北风", "东北风", "东风", "东南风", "南风", "西南风", "西风", "西北风"];
     const index = Math.round(cur.wind_direction_10m / 45) % 8;
     windDir = directions[index];
   }
   
-  if (!windScale && cur.wind_speed_10m !== undefined) {
+  if (!windScale && Number.isFinite(cur.wind_speed_10m)) {
     // 从 Open-Meteo 的风向度数转换
     const speed = cur.wind_speed_10m;
     if (speed < 1) windScale = "0";
@@ -982,22 +982,31 @@ const currentWeather = computed(() => {
   return {
     temp: Math.round(cur.temperature_2m),
     humidity: cur.relative_humidity_2m,
-    apparentTemp: Math.round(cur.apparent_temperature),
+    apparentTemp: Number.isFinite(cur.apparent_temperature) ? Math.round(cur.apparent_temperature) : null,
     windSpeed: cur.wind_speed_10m,
-    windDeg: Number.isFinite(Number(cur.wind_direction_10m)) ? Math.round(Number(cur.wind_direction_10m)) : null,
-    pressure: cur.pressure_msl,
+    windDeg: Number.isFinite(cur.wind_direction_10m) ? Math.round(Number(cur.wind_direction_10m)) : null,
+    pressure: Number.isFinite(cur.pressure_msl) ? Math.round(cur.pressure_msl) : null,
     isDay,
     label: (typeof cur.weather_text === "string" && cur.weather_text.trim()) || meta.label,
     icon: meta.icon,
     iconColor: meta.color,
     visibility,
-    precipitation,
-    cloudCover: Number.isFinite(Number(cur.cloud_cover)) ? Math.round(Number(cur.cloud_cover)) : null,
-    dewPoint: Number.isFinite(Number(cur.dew_point)) ? Math.round(Number(cur.dew_point)) : null,
+    precipitation: cur.precipitation,
+    cloudCover: Number.isFinite(cur.cloud_cover) ? Math.round(Number(cur.cloud_cover)) : null,
+    dewPoint: Number.isFinite(cur.dew_point) ? Math.round(Number(cur.dew_point)) : null,
     windDir,
     windScale,
     obsTime
   };
+});
+
+const weatherAttribution = computed(() => weatherData.value?.attributions?.find(url =>
+  typeof url === "string" && /^https:\/\/(?:developer|dev)\.qweather\.com\//i.test(url)
+));
+const hourlyOnlyAttribution = computed(() => {
+  const providers = weatherData.value?.sources;
+  return providers?.hourly === "qweather" && providers.daily !== "qweather" && providers.current !== "qweather"
+    ? weatherAttribution.value : null;
 });
 
 // 计算当前天气数据源标签
@@ -1107,17 +1116,18 @@ const forecastDays = computed(() => {
       icon: meta.icon,
       tempMax: Math.round(daily.temperature_2m_max[i]),
       tempMin: Math.round(daily.temperature_2m_min[i]),
-      precipProb: daily.precipitation_probability_max[i],
-      precipSum: Number.isFinite(Number(daily.precipitation_sum?.[i])) ? Number(daily.precipitation_sum[i]) : null,
+      precipProb: daily.precipitation_probability_max?.[i],
+      hasPeriods: Array.isArray(daily.precipitation_probability_day),
+      dayProbability: daily.precipitation_probability_day?.[i],
+      nightProbability: daily.precipitation_probability_night?.[i],
+      precipSum: daily.precipitation_sum?.[i] ?? null,
       sunrise: daily.sunrise?.[i]?.split("T")[1] || "--:--",
       sunset: daily.sunset?.[i]?.split("T")[1] || "--:--",
       moonrise: daily.moonrise?.[i] || "",
       moonset: daily.moonset?.[i] || "",
       moonPhase: daily.moon_phase?.[i] || "",
-      humidity: Number.isFinite(Number(daily.humidity?.[i])) ? Math.round(Number(daily.humidity[i])) : null,
-      pressure: Number.isFinite(Number(daily.pressure?.[i])) ? Math.round(Number(daily.pressure[i])) : null,
-      visibility: Number.isFinite(Number(daily.visibility?.[i])) ? Number(daily.visibility[i]) : null,
-      cloudCover: Number.isFinite(Number(daily.cloud_cover?.[i])) ? Math.round(Number(daily.cloud_cover[i])) : null,
+      humidity: Number.isFinite(daily.humidity?.[i]) ? Math.round(Number(daily.humidity[i])) : null,
+      cloudCover: Number.isFinite(daily.cloud_cover?.[i]) ? Math.round(Number(daily.cloud_cover[i])) : null,
       uvIndex: uvVal,
       uvLabel: getUvLabel(uvVal),
       windDir: (daily.wind_dir_day && daily.wind_dir_day[i]) ? daily.wind_dir_day[i] : "",
@@ -1207,7 +1217,7 @@ const svgPoints = computed(() => {
 
 // 相对湿度状态舒适度评估
 const humidityStatus = computed(() => {
-  if (!currentWeather.value) return { text: "未知", desc: "", color: "text-slate-500" };
+  if (currentWeather.value?.humidity == null) return { text: "未知", desc: "", color: "text-slate-500" };
   const h = currentWeather.value.humidity;
   if (h < 35) return { text: "干燥", desc: "建议开启室内加湿", color: "text-amber-600 bg-amber-50/50 border-amber-200/50" };
   if (h <= 65) return { text: "舒适", desc: "当前环境湿度宜人", color: "text-green-600 bg-green-50/50 border-green-200/50" };
@@ -1217,7 +1227,7 @@ const humidityStatus = computed(() => {
 
 // 风速与风力等级换算
 const windStatus = computed(() => {
-  if (!currentWeather.value) return { level: 0, text: "无风", desc: "", spinSpeed: "0s" };
+  if (currentWeather.value?.windSpeed == null) return { level: "—", text: "未知", desc: "", spinSpeed: "0s" };
   const speed = currentWeather.value.windSpeed;
   
   let spinSpeed = "0s";
@@ -1261,7 +1271,7 @@ const windStatus = computed(() => {
 
 // 大气气压与仪表盘指针角度
 const pressureStatus = computed(() => {
-  if (!currentWeather.value) return { text: "未知", desc: "", degree: 0 };
+  if (currentWeather.value?.pressure == null) return { text: "未知", desc: "", degree: 0 };
   const p = currentWeather.value.pressure;
   
   const minP = 950;
@@ -1414,7 +1424,7 @@ function restoreInitialWeather(user, fallback = false) {
   currentCity.value.isPreviousLocation = !!(savedCoords || manualCoords);
   try {
     const cached = JSON.parse(getScopedStorageItem("ma_weather_data", props.storageScope) || "null");
-    if (cached?.cacheVersion === 2 && cached.current && normalizeWeatherCoords(cached.latitude, cached.longitude) &&
+    if (cached?.cacheVersion === FORECAST_CACHE_VERSION && cached.current && normalizeWeatherCoords(cached.latitude, cached.longitude) &&
         cached.latitude.toFixed(2) === Number(currentCity.value.latitude).toFixed(2) &&
         cached.longitude.toFixed(2) === Number(currentCity.value.longitude).toFixed(2) &&
         Date.now() - Date.parse(cached.fetchedAt) >= 0 && Date.now() - Date.parse(cached.fetchedAt) < 15 * 60_000 &&
@@ -1735,7 +1745,8 @@ onUnmounted(() => {
                 <div class="weather-live-badges">
                   <div class="weather-live-heading">
                     <h3 class="weather-section-title">实时天气</h3>
-                    <span v-if="weatherSourceLabel" class="weather-source-label" :title="weatherSourceLabel">{{ weatherSourceLabel }}</span>
+                    <a v-if="weatherAttribution && weatherData.sources?.current === 'qweather'" class="weather-source-label" :href="weatherAttribution" target="_blank" rel="noopener noreferrer" title="查看和风天气数据来源">{{ weatherSourceLabel }}</a>
+                    <span v-else-if="weatherSourceLabel" class="weather-source-label" :title="weatherSourceLabel">{{ weatherSourceLabel }}</span>
                   </div>
                   <button
                     v-if="activeAlerts.length"
@@ -1772,7 +1783,7 @@ onUnmounted(() => {
                   </div>
                   <p class="text-sm xl:text-base font-bold opacity-95 flex items-center gap-1.5 drop-shadow-sm select-none truncate">
                     {{ currentWeather.label }}
-                    <span class="text-[11px] opacity-80 font-semibold">
+                    <span v-if="currentWeather.apparentTemp != null" class="text-[11px] opacity-80 font-semibold">
                       (体感 {{ currentWeather.apparentTemp }}°C)
                     </span>
                   </p>
@@ -1828,6 +1839,7 @@ onUnmounted(() => {
                   <ChartNoAxesCombined class="text-slate-500" :size="16" aria-hidden="true" />
                   24小时变化趋势图
                 </h3>
+                <a v-if="hourlyOnlyAttribution" class="weather-source-label" :href="hourlyOnlyAttribution" target="_blank" rel="noopener noreferrer">和风天气</a>
               </div>
 
               <WeatherHourlyTrend :weather="weatherData" :now="weatherClock" :fill-card="!isMobileWeather" />
@@ -1839,7 +1851,10 @@ onUnmounted(() => {
             <div class="weather-trend-body card-body p-4 xl:p-3 flex flex-col gap-2 xl:gap-1.5 xl:h-full">
               <h3 id="weather-trend-title" class="weather-section-title weather-trend-heading text-md font-bold text-slate-800 dark:text-slate-100">
                 <span>未来 7 天天气</span>
-                <small class="weather-forecast-origin">{{ dailyForecastSource }} · 点击日期看昼夜详情</small>
+                <small class="weather-forecast-origin">
+                  <a v-if="weatherAttribution && weatherData.sources?.daily === 'qweather'" :href="weatherAttribution" target="_blank" rel="noopener noreferrer" title="查看和风天气数据来源">{{ dailyForecastSource }}</a>
+                  <template v-else>{{ dailyForecastSource }}</template> · 点击日期看昼夜详情
+                </small>
               </h3>
 
               <ul class="weather-daily-list" aria-labelledby="weather-trend-title">
@@ -1850,7 +1865,7 @@ onUnmounted(() => {
                       <component :is="day.icon" :size="20" aria-hidden="true" />
                       <div>
                         <span>{{ day.nightLabel && day.nightLabel !== day.label ? `${day.label}转${day.nightLabel}` : day.label }}</span>
-                        <small v-if="day.precipSum > 0"><span>{{ day.precipSum }}mm</span><span>降水{{ day.precipProb }}%</span></small>
+                        <small v-if="day.precipSum > 0"><span>{{ day.precipSum }}mm</span><span v-if="day.precipProb != null">降水{{ day.precipProb }}%</span></small>
                         <small v-else-if="day.precipProb > 0">降水 {{ day.precipProb }}%</small>
                       </div>
                     </div>
@@ -1952,7 +1967,7 @@ onUnmounted(() => {
                             U{{ day.uvIndex }}
                           </span>
                           <span
-                            v-if="day.precipProb > 10"
+                            v-if="day.precipSum > 0 || day.precipProb > 10"
                             class="weather-metric-badge text-[9px] font-bold text-blue-500 bg-blue-50 dark:bg-blue-950/40 px-1 py-[1px] rounded leading-none"
                             :title="day.precipSum > 0 ? `预计降水量 ${day.precipSum}mm` : '最高降水概率'"
                           >
@@ -2004,17 +2019,17 @@ onUnmounted(() => {
                     <rect x="5" :y="72 - (currentWeather.humidity / 100) * 62" width="90" :height="(currentWeather.humidity / 100) * 62" fill="url(#waterGrad)" class="transition-all duration-1000 ease-out" />
                   </g>
                   <text x="50" y="52" text-anchor="middle" fill="currentColor" class="text-sm font-black select-none" opacity="0.9">
-                    {{ currentWeather.humidity }}%
+                    {{ currentWeather.humidity == null ? '—' : currentWeather.humidity + '%' }}
                   </text>
                 </svg>
                 <div class="text-xs font-bold mt-0.5 xl:mt-0 text-center">
-                  <span v-if="!isMobileWeather" class="weather-metric-value block">{{ currentWeather.humidity }}%</span>
+                  <span v-if="!isMobileWeather" class="weather-metric-value block">{{ currentWeather.humidity == null ? '—' : currentWeather.humidity + '%' }}</span>
                   {{ humidityStatus.text }}
                 </div>
               </div>
 
               <div class="weather-metric-footer flex justify-between items-center text-[10px] xl:text-[9px] font-bold opacity-60 w-full">
-                <span>{{ currentWeather.dewPoint != null ? `露点: ${currentWeather.dewPoint}°` : `当前: ${currentWeather.humidity}%` }}</span>
+                <span>{{ currentWeather.dewPoint != null ? `露点: ${currentWeather.dewPoint}°` : currentWeather.humidity != null ? `当前: ${currentWeather.humidity}%` : '暂无数据' }}</span>
                 <span>适宜: 30-60%</span>
               </div>
             </div>
@@ -2040,15 +2055,15 @@ onUnmounted(() => {
               </div>
 
               <div class="weather-metric-footer flex flex-col items-center text-[10px] xl:text-[9px] font-bold opacity-60 w-full gap-0 text-center leading-tight">
-                <span>{{ currentWeather.windDir || '微风' }}{{ currentWeather.windDeg != null ? ` (${currentWeather.windDeg}°)` : '' }}</span>
-                <span>{{ currentWeather.windScale || windStatus.level }}级 ({{ currentWeather.windSpeed.toFixed(0) }}km/h)</span>
+                <span>{{ currentWeather.windDir || '—' }}{{ currentWeather.windDeg != null ? ` (${currentWeather.windDeg}°)` : '' }}</span>
+                <span>{{ currentWeather.windScale || windStatus.level }}级 ({{ currentWeather.windSpeed?.toFixed(0) ?? '—' }}km/h)</span>
               </div>
             </div>
 
             <!-- 大气气压微卡 -->
             <div class="weather-metric-card bg-white/20 dark:bg-black/15 border border-white/20 dark:border-black/10 backdrop-blur-md rounded-2xl p-2.5 xl:p-2 flex flex-col justify-between min-h-44 xl:min-h-[140px] transition-colors duration-300">
               <div class="weather-metric-heading flex justify-between items-center text-xs opacity-75 font-bold w-full">
-                <span>大气气压</span>
+                <span title="海平面气压">大气气压</span>
                 <Compass :size="14" stroke-width="2.5" />
               </div>
               
@@ -2074,13 +2089,13 @@ onUnmounted(() => {
                   <circle cx="50" cy="60" r="1.8" fill="#ffffff" />
                 </svg>
                 <div class="text-center flex flex-col items-center leading-none mt-0.5 xl:mt-0">
-                  <span class="weather-metric-value text-xs font-black">{{ currentWeather.pressure }} <span class="weather-metric-unit">hPa</span></span>
+                  <span class="weather-metric-value text-xs font-black">{{ currentWeather.pressure ?? '—' }} <span class="weather-metric-unit">hPa</span></span>
                   <span class="text-[10px] xl:text-[9px] font-bold opacity-75 mt-0.5">{{ pressureStatus.text }}</span>
                 </div>
               </div>
 
               <div class="weather-metric-footer flex justify-between items-center text-[10px] xl:text-[9px] font-bold opacity-60 w-full">
-                <span>当前: {{ currentWeather.pressure }}</span>
+                <span>当前: {{ currentWeather.pressure ?? '—' }}</span>
                 <span>标准: 1013</span>
               </div>
             </div>
@@ -2138,13 +2153,13 @@ onUnmounted(() => {
                   <Eye :size="26" stroke-width="2.2" />
                 </div>
                 <div class="text-xs font-bold mt-1 xl:mt-0.5 text-center">
-                  <span class="weather-metric-value">{{ currentWeather.visibility }} <span class="weather-metric-unit">km</span></span>
+                  <span class="weather-metric-value">{{ currentWeather.visibility ?? '—' }} <span class="weather-metric-unit">km</span></span>
                 </div>
               </div>
 
               <div class="weather-metric-footer flex justify-between items-center text-[10px] xl:text-[9px] font-bold opacity-60 w-full">
-                <span>当前: {{ currentWeather.visibility }} km</span>
-                <span>状态: {{ currentWeather.visibility >= 10 ? '清晰' : '有雾' }}</span>
+                <span>当前: {{ currentWeather.visibility ?? '—' }} km</span>
+                <span>状态: {{ currentWeather.visibility == null ? '未知' : currentWeather.visibility >= 10 ? '清晰' : '较低' }}</span>
               </div>
             </div>
 
@@ -2160,12 +2175,12 @@ onUnmounted(() => {
                   <Droplets :size="26" stroke-width="2.2" />
                 </div>
                 <div class="text-xs font-bold mt-1 xl:mt-0.5 text-center">
-                  <span class="weather-metric-value">{{ currentWeather.precipitation }} <span class="weather-metric-unit">mm</span></span>
+                  <span class="weather-metric-value">{{ currentWeather.precipitation ?? '—' }} <span class="weather-metric-unit">mm</span></span>
                 </div>
               </div>
 
               <div class="weather-metric-footer flex justify-between items-center text-[10px] xl:text-[9px] font-bold opacity-60 w-full">
-                <span>{{ currentWeather.precipitation > 0 ? `近1h: ${currentWeather.precipitation}mm` : '近1h无降水' }}</span>
+                <span>{{ currentWeather.precipitation == null ? '近1h暂无数据' : currentWeather.precipitation > 0 ? `近1h: ${currentWeather.precipitation}mm` : '近1h无降水' }}</span>
                 <span>{{ currentWeather.cloudCover != null ? `云量: ${currentWeather.cloudCover}%` : '实时观测' }}</span>
               </div>
             </div>
@@ -2248,10 +2263,11 @@ onUnmounted(() => {
               <div class="day-dialog-metric"><span>月相</span><strong>{{ selectedForecastDay.moonPhase || '—' }}</strong></div>
               <div v-if="selectedForecastDay.moonrise || selectedForecastDay.moonset" class="day-dialog-metric"><span>月升 / 月落</span><strong>{{ selectedForecastDay.moonrise || '--:--' }} / {{ selectedForecastDay.moonset || '--:--' }}</strong></div>
               <div class="day-dialog-metric"><span>紫外线指数</span><strong>{{ selectedForecastDay.uvIndex != null ? `${selectedForecastDay.uvIndex} (${selectedForecastDay.uvLabel})` : '—' }}</strong></div>
-              <div class="day-dialog-metric"><span>日降水量</span><strong>{{ selectedForecastDay.precipSum != null ? `${selectedForecastDay.precipSum} mm` : '—' }}</strong></div>
-              <div class="day-dialog-metric"><span>相对湿度</span><strong>{{ selectedForecastDay.humidity != null ? `${selectedForecastDay.humidity}%` : '—' }}</strong></div>
-              <div class="day-dialog-metric"><span>大气气压</span><strong>{{ selectedForecastDay.pressure != null ? `${selectedForecastDay.pressure} hPa` : '—' }}</strong></div>
-              <div class="day-dialog-metric"><span>能见度</span><strong>{{ selectedForecastDay.visibility != null ? `${selectedForecastDay.visibility} km` : '—' }}</strong></div>
+              <div class="day-dialog-metric"><span>{{ selectedForecastDay.hasPeriods ? '昼夜降水量' : '日降水量' }}</span><strong>{{ selectedForecastDay.precipSum != null ? `${selectedForecastDay.precipSum} mm` : '—' }}</strong></div>
+              <div v-if="selectedForecastDay.humidity != null" class="day-dialog-metric"><span>昼夜平均湿度</span><strong>{{ selectedForecastDay.humidity }}%</strong></div>
+              <div v-if="!selectedForecastDay.hasPeriods && selectedForecastDay.precipProb != null" class="day-dialog-metric"><span>最高降水概率</span><strong>{{ selectedForecastDay.precipProb }}%</strong></div>
+              <div v-if="selectedForecastDay.dayProbability != null" class="day-dialog-metric"><span>白天降水概率</span><strong>{{ selectedForecastDay.dayProbability }}%</strong></div>
+              <div v-if="selectedForecastDay.nightProbability != null" class="day-dialog-metric"><span>夜间降水概率</span><strong>{{ selectedForecastDay.nightProbability }}%</strong></div>
             </div>
           </div>
         </WeatherDialog>

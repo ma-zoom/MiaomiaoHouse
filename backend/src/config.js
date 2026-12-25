@@ -33,13 +33,17 @@ function trimTrailingSlash(value) {
 
 const frontendOrigins = readList("FRONTEND_ORIGIN", DEFAULT_FRONTEND_ORIGINS);
 
+// 只使用已配置的独立 API Host，避免缺少配置时把凭据发送到旧公共域名。
+const weatherHost = trimTrailingSlash(process.env.QWEATHER_HOST?.trim()).replace(/^https:\/\//i, "");
+const dedicatedWeatherHost = /^[a-z0-9.-]+\.qweatherapi\.com$/i.test(weatherHost) ? weatherHost : "";
+
 export const CONFIG = {
   port: readInt("PORT", 8889),
   frontendOrigin: frontendOrigins[0],
   frontendOrigins,
   sessionIdleMinutes: readInt("SESSION_IDLE_MINUTES", 10),
   qweatherKey: process.env.QWEATHER_KEY || "", // 和风天气 API Key
-  qweatherHost: process.env.QWEATHER_HOST || "devapi.qweather.com", // 和风天气 API Host
+  qweatherHost: dedicatedWeatherHost,
   amapKey: process.env.AMAP_KEY || "", // 高德 Web 服务 API Key
   aiChat: {
     maxMessageChars: readInt("AI_CHAT_MAX_MESSAGE_CHARS", 12000),

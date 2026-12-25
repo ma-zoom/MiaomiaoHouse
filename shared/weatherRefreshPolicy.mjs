@@ -1,3 +1,5 @@
+export const FORECAST_CACHE_VERSION = 3;
+
 // Manual refresh must not bypass the minimum interval between paid forecast batches.
 export const WEATHER_REFRESH_COOLDOWN_MS = 3 * 60_000;
 export const WEATHER_RETRY_COOLDOWN_MS = 60_000;

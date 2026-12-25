@@ -11,7 +11,7 @@ function setup({ deniedHistory = false, far = false, missingHistoryDate = false,
   });
   const request = vi.fn(async input => {
     const url = new URL(input);
-    if (url.pathname.includes("lookup")) return Response.json({ code: "200", location: [{ id: "101120101", type: "city", lat: far ? "10" : "36.67", lon: "117", tz: "Asia/Shanghai", name: "济南" }] });
+    if (url.pathname.includes("lookup")) return Response.json({ code: "200", location: [{ id: "101120101", type: "city", lat: far ? "10" : "36.684", lon: "117.037", tz: "Asia/Shanghai", name: "济南" }] });
     if (url.pathname.includes("historical")) {
       if (deniedHistory) return Response.json({ code: "403" });
       const text = url.searchParams.get("date");
@@ -19,22 +19,26 @@ function setup({ deniedHistory = false, far = false, missingHistoryDate = false,
       return Response.json({ code: "200", weatherDaily: { date: missingHistoryDate ? "2020-01-01" : date, tempMax: "17", tempMin: "2" } });
     }
     if (dailyError) return new Response("Unavailable", { status: 503 });
-    return Response.json({ code: "200", updateTime: time.toISOString(), daily: [
-      { fxDate: "2026-11-06", tempMin: "0", tempMax: "13" }, { fxDate: "2026-11-07", tempMin: "-3", tempMax: "9" }, { fxDate: "2026-11-08", tempMin: "-4", tempMax: "10" }
-    ] });
+    return Response.json({ days: [[6, 0, 13.4], [7, -3, 9], [8, -4, 10]].map(([day, min, max]) => ({
+      forecastStartTime: `2026-11-0${day}T00:00+08:00`, temperatureMin: { value: min }, temperatureMax: { value: max }
+    })) });
   });
   const options = { config: { qweatherKey: "test-only", qweatherHost: "fixture.invalid" }, pool: () => ({ query }), request, now: () => time };
   return { service: createWeatherComparisonService(options), options, request, query, rows, setTime: value => { time = new Date(value); } };
 }
 
 describe("regional weather comparisons", () => {
-  it("uses the same LocationID for history and forecast and explicitly identifies regional scope", async () => {
+  it("uses matched regional coordinates for v1 and keeps the same region ID for v7 history", async () => {
     const s = setup();
     const data = await s.service.getComparison(36.67, 117);
     expect(data).toMatchObject({ status: "available", historyStatus: "available", referenceDate: "2026-11-06", scope: "region", unit: "celsius", source: "qweather", locationName: "济南", today: { min: 0, max: 13 }, yesterday: { min: 2, max: 17 }, tomorrow: { min: -3, max: 9 } });
     const calls = s.request.mock.calls.map(([url]) => new URL(url));
     expect(calls.find(url => url.pathname.includes("lookup")).searchParams.get("location")).toBe("117,36.67");
-    expect(calls.filter(url => !url.pathname.includes("lookup")).every(url => url.searchParams.get("location") === "101120101")).toBe(true);
+    const forecast = calls.find(url => url.pathname.startsWith("/weather/v1/daily/"));
+    expect(forecast.pathname).toBe("/weather/v1/daily/36.68/117.04");
+    expect(Object.fromEntries(forecast.searchParams)).toEqual({ localTime: "true", lang: "zh", days: "7" });
+    expect(calls.find(url => url.pathname === "/v7/historical/weather").searchParams.get("location")).toBe("101120101");
+    expect(s.request.mock.calls.every(([, options]) => options.headers["X-QW-Api-Key"] === "test-only")).toBe(true);
     expect(calls.find(url => url.pathname.includes("historical")).searchParams.get("date")).toBe("20261105");
     expect([...s.rows.values()].every(row => !row.data_json.includes("济南") && !row.data_json.includes("Asia/Shanghai"))).toBe(true);
   });
@@ -45,7 +49,7 @@ describe("regional weather comparisons", () => {
     const restarted = createWeatherComparisonService(s.options);
     await restarted.getComparison(36.67, 117);
     expect(s.request.mock.calls.filter(([url]) => url.includes("historical"))).toHaveLength(1);
-    expect(s.request.mock.calls.filter(([url]) => url.includes("weather/7d"))).toHaveLength(1);
+    expect(s.request.mock.calls.filter(([url]) => url.includes("weather/v1/daily"))).toHaveLength(1);
     expect(s.request.mock.calls.filter(([url]) => url.includes("lookup"))).toHaveLength(2);
   });
 

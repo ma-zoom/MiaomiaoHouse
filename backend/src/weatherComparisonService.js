@@ -1,4 +1,5 @@
 import { createWeatherLocationService } from "./weatherLocationService.js";
+import { dailyTemperatures, forecastUrl } from "./qweatherForecast.js";
 import { CONFIG } from "./config.js";
 import { getPool } from "./db.js";
 import { normalizeWeatherDay, shiftWeatherDate, weatherDateAt } from "../../shared/weatherComparison.mjs";
@@ -36,16 +37,14 @@ export function createWeatherComparisonService({ config = CONFIG, pool = getPool
     await tablePromise;
   }
 
-  async function upstream(path, params) {
+  async function upstream(url, historical = false) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
     try {
-      const url = new URL(path, `https://${config.qweatherHost}`);
-      url.search = new URLSearchParams({ ...params, lang: "zh", unit: "m" }).toString();
       const response = await request(url.toString(), { signal: controller.signal, headers: { "X-QW-Api-Key": config.qweatherKey, Accept: "application/json" } });
       if (!response.ok) throw error([401, 402, 403].includes(response.status) ? "access_denied" : response.status === 429 ? "rate_limited" : "upstream_error");
       const data = await response.json();
-      if (String(data.code) !== "200") throw error(["401", "402", "403"].includes(String(data.code)) ? "access_denied" : String(data.code) === "429" ? "rate_limited" : "no_data");
+      if ((historical || data.code != null) && String(data.code) !== "200") throw error(["401", "402", "403"].includes(String(data.code)) ? "access_denied" : String(data.code) === "429" ? "rate_limited" : "no_data");
       return data;
     } catch (err) {
       throw err.reason ? err : error("upstream_error");
@@ -94,7 +93,7 @@ export function createWeatherComparisonService({ config = CONFIG, pool = getPool
       throw Object.assign(new Error("无效的经纬度参数。"), { status: 400 });
     }
     const coordinates = { latitude: Number(lat.toFixed(2)), longitude: Number(lon.toFixed(2)) };
-    if (!config.qweatherKey) return { ...coordinates, ...unavailable("not_configured") };
+    if (!config.qweatherKey || !config.qweatherHost) return { ...coordinates, ...unavailable("not_configured") };
     // Only merge concurrent lookups. Do not build a persistent GeoAPI index.
     return singleFlight(`request:${coordinates.latitude},${coordinates.longitude}`, async () => {
       try {
@@ -106,12 +105,18 @@ export function createWeatherComparisonService({ config = CONFIG, pool = getPool
         const tomorrowDate = shiftWeatherDate(referenceDate, 1);
         const base = { ...coordinates, referenceDate, timezone: location.tz, source: "qweather", unit: "celsius", locationId: location.id, locationName: location.name, scope: "region", fetchedAt: now().toISOString() };
         const [daily, history] = await Promise.allSettled([
-          cached(`daily:${location.id}:${referenceDate}:m`, 15 * MINUTE, async () => {
-            const response = await upstream("/v7/weather/7d", { location: location.id });
-            return { days: (response.daily || []).map(day => normalizeWeatherDay(day.fxDate, day.tempMin, day.tempMax)).filter(Boolean), updateTime: response.updateTime || null, attribution: response.refer || null };
+          // 预报改用同一地区的代表坐标，历史仍按地区 ID 查询，不混入用户所在网格的极值。
+          cached(`daily:v1:${location.id}:${referenceDate}:m`, 15 * MINUTE, async () => {
+            const url = forecastUrl(config.qweatherHost, "daily", location.latitude, location.longitude);
+            const response = await upstream(url);
+            const days = (response.days || []).map(dailyTemperatures).filter(Boolean)
+              .map(day => normalizeWeatherDay(day.date, day.min, day.max)).filter(Boolean);
+            return { days, attribution: response.metadata?.attributions || null };
           }, data => Array.isArray(data?.days) && data.days.some(day => day.date === referenceDate && normalizeWeatherDay(day.date, day.min, day.max))),
           cached(`history:${location.id}:${yesterdayDate}:m`, 6 * 60 * MINUTE, async () => {
-            const response = await upstream("/v7/historical/weather", { location: location.id, date: yesterdayDate.replaceAll("-", "") });
+            const url = new URL("/v7/historical/weather", `https://${config.qweatherHost}`);
+            url.search = new URLSearchParams({ location: location.id, date: yesterdayDate.replaceAll("-", ""), lang: "zh", unit: "m" }).toString();
+            const response = await upstream(url, true);
             const day = response.weatherDaily;
             return { day: normalizeWeatherDay(day?.date, day?.tempMin, day?.tempMax), attribution: response.refer || null };
           }, data => data?.day?.date === yesterdayDate && !!normalizeWeatherDay(data.day.date, data.day.min, data.day.max))
@@ -122,7 +127,7 @@ export function createWeatherComparisonService({ config = CONFIG, pool = getPool
         const yesterday = history.status === "fulfilled" ? history.value.day : null;
         return { ...base, status: today ? "available" : "unavailable", reason: today ? null : daily.reason?.reason || "no_data", today, tomorrow, yesterday,
           historyStatus: yesterday ? "available" : "unavailable", historyReason: yesterday ? null : history.reason?.reason || "no_data",
-          forecastUpdatedAt: daily.status === "fulfilled" ? daily.value.updateTime : null,
+          forecastUpdatedAt: null,
           attribution: { forecast: daily.status === "fulfilled" ? daily.value.attribution : null, history: history.status === "fulfilled" ? history.value.attribution : null } };
       } catch (err) {
         return { ...coordinates, ...unavailable(err.reason || "temporarily_unavailable") };

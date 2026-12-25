@@ -12,7 +12,7 @@ export function createWeatherLocationService({ config = CONFIG, request = (...ar
     const lat = Number(latitude), lon = Number(longitude);
     if (![latitude, longitude].every(value => ["string", "number"].includes(typeof value) && String(value).trim()) || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) throw Object.assign(new Error("无效的经纬度参数。"), { status: 400 });
     const coordinates = { latitude: lat, longitude: lon };
-    if (!config.qweatherKey) return { ...coordinates, status: "unavailable", reason: "not_configured" };
+    if (!config.qweatherKey || !config.qweatherHost) return { ...coordinates, status: "unavailable", reason: "not_configured" };
     const key = `${lat},${lon}`;
     if (flights.has(key)) return flights.get(key);
     const task = (async () => {
@@ -29,7 +29,7 @@ export function createWeatherLocationService({ config = CONFIG, request = (...ar
           .map(item => ({ ...item, distance: distanceKm(lat, lon, Number(item.lat), Number(item.lon)) })).sort((a, b) => a.distance - b.distance)[0];
         if (!location || location.distance > 50 || !location.tz) return { ...coordinates, status: "unavailable", reason: "location_unmatched" };
         try { new Intl.DateTimeFormat("en-US", { timeZone: location.tz }).format(new Date()); } catch { return { ...coordinates, status: "unavailable", reason: "location_unmatched" }; }
-        return { ...coordinates, status: "available", location: { id: location.id, name: location.name || "附近地区", admin1: location.adm1 || "", admin2: location.adm2 || "", country: location.country || "", timezone: location.tz, distanceKm: Math.round(location.distance * 10) / 10, scope: "region" } };
+        return { ...coordinates, status: "available", location: { id: location.id, latitude: Number(location.lat), longitude: Number(location.lon), name: location.name || "附近地区", admin1: location.adm1 || "", admin2: location.adm2 || "", country: location.country || "", timezone: location.tz, distanceKm: Math.round(location.distance * 10) / 10, scope: "region" } };
       } catch { return { ...coordinates, status: "unavailable", reason: "upstream_error" }; }
       finally { clearTimeout(timer); }
     })().finally(() => flights.delete(key));

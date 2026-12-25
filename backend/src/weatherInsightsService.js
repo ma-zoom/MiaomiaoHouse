@@ -298,7 +298,7 @@ export function createWeatherInsightsService({ config = CONFIG, pool = getPool, 
       fetchedAt: now().toISOString()
     };
 
-    if (!config.qweatherKey) {
+    if (!config.qweatherKey || !config.qweatherHost) {
       return {
         ...base,
         status: "unavailable",

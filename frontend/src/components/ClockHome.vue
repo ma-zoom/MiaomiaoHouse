@@ -18,6 +18,7 @@ import {
   Cloud,
   CloudRain,
   CloudSun,
+  CloudMoon,
   CloudDrizzle,
   CloudSnow,
   CloudFog,
@@ -626,9 +627,9 @@ const DEFAULT_CITY = {
 const homeWeather = ref(null);
 let weatherAlive=true;
 watch(()=>[props.sessionToken,props.storageScope],()=>{void loadHomeWeather();});
-watch(()=>props.weatherSession?.state.weather,value=>{if(value){const meta=getWeatherMeta(value.weatherCode);homeWeather.value={...value,icon:meta.icon,iconColor:meta.iconColor||meta.color};}else if(props.weatherSession)homeWeather.value=null;},{immediate:true});
+watch(()=>props.weatherSession?.state.weather,value=>{if(value){const meta=getWeatherMeta(value.weatherCode, value.isDay);homeWeather.value={...value,icon:meta.icon,iconColor:meta.iconColor||meta.color};}else if(props.weatherSession)homeWeather.value=null;},{immediate:true});
 
-function getWeatherMeta(code) {
+function getWeatherMeta(code, isDay) {
   const mapping = {
     0: { label: "晴朗", icon: Sun, color: "text-amber-500" },
     1: { label: "晴间多云", icon: CloudSun, color: "text-amber-500" },
@@ -651,7 +652,11 @@ function getWeatherMeta(code) {
     56: {label:"冻雨",icon:CloudSnow,color:"text-sky-500"},57:{label:"冻雨",icon:CloudSnow,color:"text-sky-500"},66:{label:"冻雨",icon:CloudSnow,color:"text-sky-500"},67:{label:"冻雨",icon:CloudSnow,color:"text-sky-500"},77:{label:"冰粒",icon:CloudSnow,color:"text-slate-400"},85:{label:"阵雪",icon:CloudSnow,color:"text-slate-400"},86:{label:"大阵雪",icon:CloudSnow,color:"text-slate-400"},96:{label:"雷雨伴雹",icon:CloudLightning,color:"text-purple-500"},99:{label:"强雷雨伴雹",icon:CloudLightning,color:"text-purple-500"},
     95: { label: "雷阵雨", icon: CloudLightning, color: "text-purple-500" }
   };
-  return mapping[code] || { label: "多云", icon: Cloud, color: "text-teal-600" };
+  const info = mapping[code] || { label: "多云", icon: Cloud, color: "text-teal-600" };
+  if (isDay === false && [0, 1, 2].includes(code)) {
+    return { ...info, icon: code === 0 ? Moon : CloudMoon, color: "text-indigo-400" };
+  }
+  return info;
 }
 
 async function detectHomeLocation() {
@@ -732,9 +737,10 @@ async function loadHomeWeatherWithCity(city) {
     if (data && data.current) {
       const cur = data.current;
       const daily = data.daily || {};
-      const meta = getWeatherMeta(cur.weather_code);
+      const meta = getWeatherMeta(cur.weather_code, cur.is_day !== 0);
       const nextWeather = {
         weatherCode: cur.weather_code,
+        isDay: cur.is_day !== 0,
         temp: Math.round(cur.temperature_2m),
         label: meta.label,
         icon: meta.icon,
@@ -743,7 +749,7 @@ async function loadHomeWeatherWithCity(city) {
         tempMax: daily.temperature_2m_max ? Math.round(daily.temperature_2m_max[0]) : null,
         tempMin: daily.temperature_2m_min ? Math.round(daily.temperature_2m_min[0]) : null,
         humidity: cur.relative_humidity_2m,
-        windSpeed: cur.wind_speed_10m.toFixed(1)
+        windSpeed: cur.wind_speed_10m?.toFixed(1) ?? "—"
       };
       homeWeather.value = nextWeather;
       setScopedStorageItem("ma_home_weather_cache", props.storageScope, JSON.stringify(nextWeather));
@@ -760,7 +766,7 @@ async function loadHomeWeather() {
     try {
       const cached = JSON.parse(savedWeather);
       if (cached && cached.weatherCode !== undefined) {
-        const meta = getWeatherMeta(cached.weatherCode);
+        const meta = getWeatherMeta(cached.weatherCode, cached.isDay);
         cached.icon = meta.icon;
         cached.iconColor = meta.iconColor || meta.color;
         homeWeather.value = cached;
@@ -2163,7 +2169,7 @@ watch([workPreferencesSyncError, isWorkScheduleModalOpen], ([message, inDialog])
                 </span>
                 <span class="detail-item">
                   <span class="detail-label">湿度</span>
-                  <span class="detail-val">{{ homeWeather.humidity }}%</span>
+                  <span class="detail-val">{{ homeWeather.humidity == null ? '—' : homeWeather.humidity + '%' }}</span>
                 </span>
                 <span class="detail-item">
                   <span class="detail-label">风速</span>

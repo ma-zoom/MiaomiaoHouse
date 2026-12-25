@@ -110,7 +110,7 @@ describe("weather insights service", () => {
 
   it("rejects invalid coordinates and handles unconfigured keys", async () => {
     const { pool } = mockPool();
-    const service = createWeatherInsightsService({ config: { qweatherKey: "", qweatherHost: "devapi.qweather.com" }, pool });
+    const service = createWeatherInsightsService({ config: { qweatherKey: "", qweatherHost: "fixture.invalid" }, pool });
     await expect(service.getInsights("invalid", 117)).rejects.toMatchObject({ status: 400 });
     const unconfigured = await service.getInsights(36.67, 117);
     expect(unconfigured.status).toBe("unavailable");

@@ -6,7 +6,7 @@ import { ref, reactive, watch, effectScope, nextTick } from 'vue';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { normalizeWeatherCoords, weatherLocationErrorMessage, formatWeatherLocationDiagnostics } from '../src/utils/weatherLocation.js';
 import { weatherDateAt } from '../../shared/weatherComparison.mjs';
-import { weatherGridKey } from '../../shared/weatherRefreshPolicy.mjs';
+import { FORECAST_CACHE_VERSION, weatherGridKey } from '../../shared/weatherRefreshPolicy.mjs';
 import { createWeatherRefreshControl } from '../src/utils/weatherRefreshControl.js';
 
 const source = readFileSync(new URL('../src/components/WeatherView.vue', import.meta.url), 'utf8');
@@ -46,7 +46,7 @@ function setup({ mobile = true, savedCity, cachedWeather, refreshControl = false
     manualCoordinateSystem: () => 'gcj02', updateContainerWidth() {},
     getCurrentUser: () => { calls.push('profile'); return profile.promise; },
     window: { setTimeout(fn, delay = 0) { timers.set(++timerId, fn); timerDue.set(timerId, clock + delay); return timerId; }, clearTimeout(id) { timers.delete(id); timerDue.delete(id); } },
-    performance: { now: () => clock }, weatherGridKey,
+    performance: { now: () => clock }, FORECAST_CACHE_VERSION, weatherGridKey,
     navigator: { userAgent: 'iPhone', platform: 'iPhone', maxTouchPoints: 5 },
     DEFAULT_WEATHER_TIME_ZONE: 'Asia/Shanghai', weatherLocationErrorMessage, normalizeWeatherCoords, formatWeatherLocationDiagnostics,
     requestWeatherLocation: () => { calls.push('gps'); return { promise: location.promise, cancel: () => location.reject({ code: 'cancelled' }) }; },
@@ -195,7 +195,7 @@ test('each mobile login or page remount obtains location again even with saved G
 });
 
 test('mobile cached forecast is a preview while GPS is pending; denial falls back once', async () => {
-  const cachedWeather = { ...forecast(oldCity), cacheVersion: 2, fetchedAt: new Date().toISOString(), timezone: 'Asia/Shanghai', daily: { time: [weatherDateAt(new Date(), 'Asia/Shanghai')] } };
+  const cachedWeather = { ...forecast(oldCity), cacheVersion: FORECAST_CACHE_VERSION, fetchedAt: new Date().toISOString(), timezone: 'Asia/Shanghai', daily: { time: [weatherDateAt(new Date(), 'Asia/Shanghai')] } };
   const s = setup({ savedCity: oldCity, cachedWeather });
   const pending = s.api.initializeWeather();
   assert.equal(s.weatherData.value.current.temperature_2m, 16);

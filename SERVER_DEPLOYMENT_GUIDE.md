@@ -269,9 +269,11 @@ LOGIN_LOCK_MINUTES=10
 
 TRUST_PROXY=loopback
 
-# 可选：和风天气；未配置时项目会使用 Open-Meteo
+# 可选的和风天气配置。两项需同时填写，缺少任一项时基础预报使用 Open-Meteo。
+# 在和风天气控制台的“设置”复制独立 API Host，仅填以 .qweatherapi.com 结尾的域名。
+# 实况、逐小时和逐日预报使用 Weather v1，昨日温差仍需天气时光机 v7 的访问权限。
 QWEATHER_KEY=
-QWEATHER_HOST=devapi.qweather.com
+QWEATHER_HOST=
 
 # 可选：附近美食功能
 AMAP_KEY=
