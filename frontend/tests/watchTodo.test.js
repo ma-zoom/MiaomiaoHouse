@@ -13,10 +13,10 @@ const items = [
   { id: "4", title: "<img src=x>", reminder: "2026-12-30 14:30:00" }
 ];
 
-async function load(t, { allowComplete = false, shared = false, fragment = "#t=" + token, fail = false,
+async function load(t, { allowComplete = false, shared = false, fragment = "#t=" + token, directory = "", fail = false,
   today = items, persistentItems = [{ title: "长期保留" }] } = {}) {
   const { window } = new JSDOM(read("index.html"), {
-    url: "https://example.com/api/watch/" + fragment, runScripts: "outside-only"
+    url: "https://example.com/api/watch/" + directory + fragment, runScripts: "outside-only"
   });
   t.after(() => window.close());
   const requests = [];
@@ -32,10 +32,88 @@ async function load(t, { allowComplete = false, shared = false, fragment = "#t="
     if (fail && options.method === "POST") return Response.json({ message: "暂时无法完成" }, { status: 503 });
     return Response.json({ date: "2026-12-30", shared, allowComplete, items: today, persistentItems });
   };
-  window.eval(read("watch.js"));
+  // jsdom 不执行跨文档导航，记录 replace 的目标，其他地址操作仍使用真实 DOM。
+  const navigations = [];
+  const location = {
+    get pathname() { return window.location.pathname; },
+    get hash() { return window.location.hash; },
+    replace(url) { navigations.push(url); }
+  };
+  window.Function("location", read("watch.js"))(location);
   await tick();
-  return { find, requests };
+  return { find, requests, navigations, window };
 }
+
+test("spaced refresh taps only read data, the third tap within two seconds reloads the page", async t => {
+  const { find, requests, navigations, window } = await load(t);
+  const refresh = find("#refresh");
+  let time = 0;
+  window.performance.now = () => time;
+  for (time of [0, 1300, 2100]) {
+    refresh.click();
+    await tick();
+  }
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(req => req.path === "/api/watch/todos" && req.method === "GET" && req.cache === "no-store"));
+  assert.deepEqual(navigations, []);
+  time = 2800;
+  refresh.click();
+  assert.equal(navigations.length, 1);
+  const target = new URL(navigations[0], window.location.href);
+  assert.match(target.pathname, /^\/api\/watch\/refresh\/\d{13}\/$/);
+  assert.equal(target.search, "");
+  assert.equal(target.hash, "#t=" + token);
+});
+
+test("rapid taps work during a slow read without overlapping requests or reporting an abort", async t => {
+  const { find, requests, navigations } = await load(t);
+  const refresh = find("#refresh");
+  refresh.click();
+  assert.equal(refresh.disabled, false);
+  assert.equal(refresh.getAttribute("aria-busy"), "true");
+  refresh.click();
+  refresh.click();
+  refresh.click();
+  await tick();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].signal.aborted, true);
+  assert.equal(navigations.length, 1);
+  assert.equal(find("dialog").open, false);
+});
+
+test("automatic reads, interrupted tap sequences and task completion do not trigger a page reload", async t => {
+  const { find, requests, navigations, window } = await load(t, { allowComplete: true });
+  const refresh = find("#refresh");
+  for (let i = 0; i < 3; i++) {
+    window.dispatchEvent(new window.PageTransitionEvent("pageshow", { persisted: true }));
+    await tick();
+  }
+  refresh.click();
+  refresh.click();
+  await tick();
+  find("#today button").click();
+  assert.equal(refresh.disabled, true);
+  refresh.click();
+  refresh.click();
+  refresh.click();
+  await tick();
+  assert.equal(requests.at(-1).method, "POST");
+  assert.equal(requests.at(-1).signal.aborted, false);
+  assert.equal(refresh.disabled, false);
+  refresh.click();
+  await tick();
+  assert.equal(requests.at(-1).method, "GET");
+  assert.deepEqual(navigations, []);
+});
+
+test("the refreshed document restores the bookmark without changing the watch authorization", async t => {
+  const { window, requests, navigations } = await load(t, { directory: "refresh/1798628800000/" });
+  assert.equal(window.location.href, "https://example.com/api/watch/#t=" + token);
+  assert.equal(window.history.length, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].headers.Authorization, "Watch " + token);
+  assert.deepEqual(navigations, []);
+});
 
 test("a shared watch list shows progress, the date and permissions in the header", async t => {
   const { find } = await load(t, { shared: true });

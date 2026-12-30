@@ -52,8 +52,15 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
     if (Object.keys(req.query).length) return res.status(400).json({ message: "请使用完整的手表链接。" });
     next();
   });
+  // 强制刷新只为这三个静态文件提供新路径，数据和授权接口仍使用原地址。
   for (const [route, name] of [["/", "index.html"], ["/watch.css", "watch.css"], ["/watch.js", "watch.js"]]) {
-    router.get(route, (_req, res) => res.sendFile(name, { root: watchDir, cacheControl: false }));
+    router.get([route, "/refresh/:stamp(\\d{13})" + route], (req, res) => {
+      // 相对资源地址需要以目录结尾，兼容没有尾斜杠的旧书签。
+      if (name === "index.html" && !req.originalUrl.split("?")[0].endsWith("/")) {
+        return res.redirect(req.baseUrl + (req.params.stamp ? "/refresh/" + req.params.stamp : "") + "/");
+      }
+      res.sendFile(name, { root: watchDir, cacheControl: false });
+    });
   }
 
   // 只有主站会话可以配置授权。链接本身不能换取会话，也不能读取设置。

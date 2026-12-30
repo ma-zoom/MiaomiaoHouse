@@ -72,7 +72,7 @@ button:active { opacity: .65; }
 #refresh svg { width: 2.1rem; height: 2.1rem; fill: none; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; }
 #refresh path { stroke-width: 2.3; stroke-linecap: round; }
 #refresh .base { opacity: .2; }
-button:disabled { opacity: .6; }
+button:disabled, #refresh[aria-busy="true"] { opacity: .6; }
 ul { margin: 0; padding: 0; border-radius: .98rem; list-style: none; background: var(--panel); }
 li { display: flex; align-items: center; min-height: var(--hit); }
 li + li { border-top: 1px solid var(--border); }

@@ -154,6 +154,26 @@ it("serves a standalone, uncached watch page and keeps credentials separate", as
   await read(key).expect(200).expect("Cache-Control", /no-store/);
 });
 
+it("reloads only the watch document, style and script under a fresh directory", async () => {
+  const { api } = await fixture();
+  const fresh = base + "/refresh/1798628800000";
+  await api.get(base).expect(302).expect("Location", base + "/");
+  await api.get(fresh).expect(302).expect("Location", fresh + "/");
+  for (const name of ["", "watch.css", "watch.js"]) {
+    const normal = await api.get(base + "/" + name).expect(200);
+    const reload = await api.get(fresh + "/" + name).expect(200).expect("Cache-Control", /no-store/);
+    expect(reload.text).toBe(normal.text);
+    if (!name) {
+      expect(reload.text).toContain('href="./watch.css"');
+      expect(reload.text).toContain('src="./watch.js"');
+    }
+    await api.get(fresh + "/" + name + "?t=invalid").expect(400);
+  }
+  await api.get(base + "/refresh/invalid/watch.css").expect(404);
+  await api.get(fresh + "/todos").expect(404);
+  await api.get(fresh + "/link").expect(404);
+});
+
 it("lists only today's tasks without carrying or exposing account fields and refuses cross-account writes", async () => {
   const { issue, read, complete, add, todos, mama, workspace } = await fixture();
   const item = await add("今天的事");

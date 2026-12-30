@@ -2,16 +2,28 @@
   "use strict";
   const el = id => document.getElementById(id);
   const dialog = el("feedback");
+  const refresh = el("refresh");
   let model = null;
   let pending = null;
+  let taps = [];
+
+  // 样式与脚本已按本次刷新目录加载，地址栏恢复为原书签。
+  if (/^\/api\/watch\/refresh\/\d{13}\/$/.test(location.pathname)) {
+    try {
+      history.replaceState(null, "", "/api/watch/" + location.hash);
+    } catch {
+      // 部分手表浏览器不允许改写历史记录，保留当前地址也能继续读取。
+    }
+  }
 
   function feedback(message, retry = true, control) {
+    taps = [];
     el("message").textContent = message;
     el("retry").hidden = !retry;
     if (dialog.open) return;
     // 请求期间按钮被禁用会丢失焦点，原生弹窗关闭时无法自动回到它。
     dialog.addEventListener("close", () => {
-      const target = control?.isConnected ? control : el("refresh");
+      const target = control?.isConnected ? control : refresh;
       target.focus({ preventScroll: true });
     }, { once: true });
     dialog.showModal();
@@ -101,7 +113,7 @@
   }
 
   async function sync(item, control) {
-    if (pending) return;
+    if (pending || refresh.disabled) return;
     const token = /^#t=([\w-]{43})$/.exec(location.hash)?.[1];
     if (!token) {
       clear();
@@ -111,8 +123,12 @@
     const controller = new AbortController();
     pending = controller;
     const timeout = setTimeout(() => controller.abort(), 15000);
-    el("refresh").disabled = true;
-    if (control) control.disabled = true;
+    // 读取时保留连点入口，写入时禁止刷新打断提交。
+    refresh.setAttribute("aria-busy", "true");
+    if (control) {
+      taps = [];
+      refresh.disabled = control.disabled = true;
+    }
     try {
       const response = await fetch("/api/watch/todos" + (item ? "/" + encodeURIComponent(item.id) + "/complete" : ""), {
         signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error",
@@ -144,7 +160,8 @@
       clearTimeout(timeout);
       if (pending === controller) {
         pending = null;
-        el("refresh").disabled = false;
+        refresh.removeAttribute("aria-busy");
+        refresh.disabled = false;
         if (control) control.disabled = false;
       }
     }
@@ -152,16 +169,38 @@
 
   el("close").onclick = () => dialog.close();
   el("retry").onclick = () => { dialog.close(); sync(); };
-  el("refresh").onclick = () => sync();
+  refresh.onclick = () => {
+    if (refresh.disabled) return;
+    const now = performance.now();
+    taps = taps.filter(time => now - time <= 2000);
+    taps.push(now);
+    if (taps.length < 3) return sync();
+
+    // 第三次点击用新路径绕过页面、CSS 和 JS 缓存，凭证仅保留在片段中。
+    taps = [];
+    pending?.abort();
+    pending = null;
+    refresh.disabled = true;
+    location.replace("/api/watch/refresh/" + Date.now() + "/" + location.hash);
+  };
   window.addEventListener("hashchange", () => {
+    taps = [];
     if (pending) pending.abort();
     pending = null;
+    refresh.disabled = false;
+    refresh.removeAttribute("aria-busy");
     dialog.close();
     clear();
     sync();
   });
-  window.addEventListener("pageshow", event => { if (event.persisted) sync(); });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) {
+      taps = [];
+      sync();
+    }
+  });
   document.addEventListener("visibilitychange", () => {
+    taps = [];
     if (!document.hidden && !dialog.open) sync();
   });
   sync();
