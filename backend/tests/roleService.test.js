@@ -127,6 +127,24 @@ describe("差异对比菜单权限", () => {
     expect(normalizeMenuKeys(["text-diff"])).toEqual(["home", "tools", "text-diff"]);
   });
 
+  it.each([
+    ["AI早报", "每日最新 AI 行业动态与前沿技术资讯", "每日资讯", "今日要闻、平台热榜与 AI 早报"],
+    ["我的阅读", "我的订阅", "我的阅读", "我的订阅"]
+  ])("每日资讯兼容旧库并保留自定义菜单 %s", async (label, description, name, detail) => {
+    const store = new MySqlRoleStore({
+      execute: async () => [[{ menu_key: "ai-news", label, description, path: "/ai-news", type: "page" }]]
+    });
+    store.ensureDefaults = async () => {};
+    try {
+      const menus = await store.listMenus();
+      expect(menus.find((menu) => menu.key === "ai-news")).toMatchObject({
+        label: name, description: detail, path: "/ai-news"
+      });
+    } finally {
+      syncGlobalMenuConstants(MENU_CATALOG);
+    }
+  });
+
   it("旧菜单目录缺少差异对比时仍补齐新路径及默认权限", () => {
     try {
       const merged = syncGlobalMenuConstants(MENU_CATALOG.filter(item => item.key !== "text-diff"));
@@ -240,7 +258,7 @@ describe("系统角色默认菜单排序", () => {
     syncGlobalMenuConstants(MENU_CATALOG);
   });
 
-  it("将开发指南插入 AI 早报与工具箱之间", () => {
+  it("将开发指南插入每日资讯与工具箱之间", () => {
     const adminKeys = createDefaultRole("super_admin").menuKeys;
     const userKeys = createDefaultRole("user").menuKeys;
     const sortOf = (roleKey, keys, menuKey) => getDefaultRoleMenuSortOrder(

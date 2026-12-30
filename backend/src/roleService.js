@@ -170,8 +170,8 @@ export const MENU_CATALOG = [
     key: "ai-news",
     path: "/ai-news",
     parentKey: "daily",
-    label: "AI早报",
-    description: "每日最新 AI 行业动态与前沿技术资讯",
+    label: "每日资讯",
+    description: "今日要闻、平台热榜与 AI 早报",
     type: "page",
     iconName: "Newspaper",
     sortOrder: 70
@@ -1542,12 +1542,17 @@ export class MySqlRoleStore {
         ORDER BY sort_order ASC, menu_key ASC`
     );
     // 旧库沿用原操作权限，只替换内置文案，保留管理员自定义的名称和角色授权。
+    const newsMenu = MENU_CATALOG.find((item) => item.key === "ai-news");
     const holidayMenu = MENU_CATALOG.find((item) => item.key === "holiday-override-edit");
     const menus = rows.map((row) => ({
       key: row.menu_key,
-      label: row.menu_key === holidayMenu.key && row.label === "主页：假期设置操作" ? holidayMenu.label : row.label,
+      label: row.menu_key === newsMenu.key && ["AI早报", "AI 早报"].includes(row.label)
+        ? newsMenu.label
+        : row.menu_key === holidayMenu.key && row.label === "主页：假期设置操作" ? holidayMenu.label : row.label,
       description: row.menu_key === holidayMenu.key && row.description === "控制是否可以修改或删除主页中的假期与工作状态设置"
-        ? holidayMenu.description : row.description,
+        ? holidayMenu.description
+        : row.menu_key === newsMenu.key && row.description === "每日最新 AI 行业动态与前沿技术资讯"
+          ? newsMenu.description : row.description,
       parentKey: row.parent_key || null,
       type: row.type,
       path: row.path,

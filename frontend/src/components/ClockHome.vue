@@ -114,7 +114,7 @@ const homeShortcuts = computed(() => [
   { key: "doc-schedule", label: "工作日报", icon: Notebook, allowed: props.canOpenReport },
   { key: "personal-todo", label: "个人待办", icon: ListChecks, allowed: props.canOpenTodos },
   { key: "weather", label: "天气预报", icon: CloudSun, allowed: props.canOpenWeather },
-  { key: "ai-news", label: "AI 早报", icon: Newspaper, allowed: props.canOpenAiNews }
+  { key: "ai-news", label: "每日资讯", icon: Newspaper, allowed: props.canOpenAiNews }
 ].filter(item => item.allowed));
 
 const pixelPetRef = ref(null);

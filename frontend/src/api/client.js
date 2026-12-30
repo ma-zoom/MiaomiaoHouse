@@ -870,6 +870,11 @@ export function getFundKline(token, code, limit = 100) {
   return request(`/api/stock/fund/kline?code=${encodeURIComponent(code)}&limit=${limit}`, { token });
 }
 
+export function getDailyNews(token, source, refresh = false, signal) {
+  const path = source === "headlines" ? "headlines" : `boards/${encodeURIComponent(source)}`;
+  return request(`/api/ai-news/${path}${refresh ? "?refresh=1" : ""}`, { token, signal, cache: "no-store" });
+}
+
 export async function getAiNewsRss(token) {
   const headers = {};
   if (token) {

@@ -26,6 +26,7 @@ import { MemoryHomePreferencesStore, MySqlHomePreferencesStore } from "./homePre
 import { MemoryTodoPreferencesStore, MySqlTodoPreferencesStore } from "./todoPreferencesStore.js";
 import { normalizeTodoPreferences } from "../../shared/todoPreferences.mjs";
 import { normalizeStockPurchaseBasis } from "../../shared/stockHolding.mjs";
+import { createDailyNewsService } from "./dailyNewsService.js";
 import { createExchangeRateService } from "./exchangeRateService.js";
 import { MySqlHolidayOverrideStore } from "./holidayOverrideStore.js";
 import { LoginAttemptLimiter } from "./loginAttemptLimiter.js";
@@ -599,6 +600,7 @@ export function createApp(options = {}) {
   const userService = options.userService ?? createUserService({ store: userStore, roleService });
   const holidayOverrideStore =
     options.holidayOverrideStore ?? new MySqlHolidayOverrideStore(getPool());
+  const dailyNewsService = options.dailyNewsService ?? createDailyNewsService();
   const exchangeRateService = options.exchangeRateService ?? createExchangeRateService();
   const weatherService = options.weatherService ?? createWeatherService();
   const weatherLocationService = options.weatherLocationService ?? createWeatherLocationService();
@@ -3600,6 +3602,24 @@ export function createApp(options = {}) {
     }
   });
 
+  app.get("/api/ai-news/headlines", requireAuth, requireMenuAccess("ai-news"), async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      res.json(await dailyNewsService.getHeadlines(req.query.refresh === "1"));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/ai-news/boards/:source", requireAuth, requireMenuAccess("ai-news"), async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      res.json(await dailyNewsService.getBoard(req.params.source, req.query.refresh === "1"));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // 动态拼装最新 RSS XML 报文
   async function buildMergedRssXml() {
     const db = getPool();
@@ -3622,22 +3642,18 @@ export function createApp(options = {}) {
 
   // 抓取上游 RSS 数据并分日拆解存入数据库
   async function fetchAndSaveRss() {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000); // 10秒超时
-    
     try {
       const response = await fetch("https://daily.juya.uk/rss.xml", {
         headers: {
           "User-Agent": "Ma-Light-App/0.1",
           Accept: "application/xml, text/xml"
         },
-        signal: controller.signal
+        signal: AbortSignal.timeout(10000)
       });
-      
-      clearTimeout(timeoutId);
 
       if (response.ok) {
         const xmlText = await response.text();
+        if (!/<\/rss>\s*$/i.test(xmlText)) throw new Error("上游早报格式异常");
         
         // 正则切分所有的 <item> 段落
         const itemRegex = /<item>[\s\S]*?<\/item>/g;
@@ -3646,7 +3662,8 @@ export function createApp(options = {}) {
         const db = getPool();
         const cleanCdata = (str) => str.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").trim();
         
-        // 遍历并分条目持久化写入数据库
+        // 上游可能以 HTTP 200 返回空频道或验证页，保留已有归档。
+        let saved = 0;
         for (const itemStr of items) {
           const titleMatch = itemStr.match(/<title>([\s\S]*?)<\/title>/);
           const title = titleMatch ? cleanCdata(titleMatch[1]) : "";
@@ -3657,7 +3674,12 @@ export function createApp(options = {}) {
           const dateMatch = title.match(/\d{4}-\d{2}-\d{2}/);
           const issueDate = dateMatch ? dateMatch[0] : "";
           
-          if (issueDate) {
+          // 概览里也有 h3。与前端一致，正文标题内需要有带 # 的编号。
+          const content = itemStr.match(/<content:encoded>([\s\S]*?)<\/content:encoded>/)?.[1] || "";
+          const html = content.replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+          const hasArticle = html.match(/<h3\b[^>]*>[\s\S]*?<\/h3>/gi)
+            ?.some((heading) => /<code\b[^>]*>\s*#/i.test(heading));
+          if (issueDate && hasArticle && /<h2\b/i.test(html)) {
             await db.query(
               `INSERT INTO ai_news (issue_date, pub_date, title, xml_content, updated_at) 
                VALUES (?, ?, ?, ?, NOW(3)) 
@@ -3668,10 +3690,12 @@ export function createApp(options = {}) {
                  updated_at = NOW(3)`,
               [issueDate, pubDate, title, itemStr]
             );
+            saved++;
           }
         }
         
-        console.log(`成功从外部抓取并解析写入了 ${items.length} 条 AI早报日报记录`);
+        if (!saved) throw new Error("上游未返回可用的 AI 早报");
+        console.log(`成功从外部抓取并解析写入了 ${saved} 条 AI早报日报记录`);
         
         // 返回最新拼装出来的 RSS XML 报文
         return await buildMergedRssXml();
@@ -3679,7 +3703,6 @@ export function createApp(options = {}) {
         throw new Error(`上游服务器返回异常状态: ${response.status}`);
       }
     } catch (error) {
-      clearTimeout(timeoutId);
       console.error("分拆抓取上游 AI 早报错误:", error.message);
       throw error;
     }

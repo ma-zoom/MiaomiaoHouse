@@ -217,8 +217,8 @@ export const DEFAULT_MENU_CATALOG = [
     key: "ai-news",
     path: "/ai-news",
     parentKey: "daily",
-    label: "AI早报",
-    description: "每日最新 AI 行业动态与前沿技术资讯",
+    label: "每日资讯",
+    description: "今日要闻、平台热榜与 AI 早报",
     type: "page",
     icon: "Newspaper"
   },

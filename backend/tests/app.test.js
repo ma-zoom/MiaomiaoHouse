@@ -6,6 +6,7 @@ import { DEFAULT_HOME_PREFERENCES, normalizeHomePreferences } from "../../shared
 import { DEFAULT_WORK_SCHEDULE, normalizeWorkPreferences } from "../../shared/workPreferences.mjs";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import * as database from "../src/db.js";
 import { generateDynamicToken, getAcceptedDynamicTokens } from "../src/dynamicToken.js";
 import { MemoryDocScheduleStore } from "../src/docScheduleStore.js";
 import { MemoryHolidayOverrideStore } from "../src/holidayOverrideStore.js";
@@ -83,6 +84,7 @@ function createTestApp(options = {}) {
       weatherComparisonService: options.weatherComparisonService,
       weatherLocationService: options.weatherLocationService,
       weatherAddressService: options.weatherAddressService,
+      dailyNewsService: options.dailyNewsService,
       weatherService: options.weatherService,
       launchPreferencesStore: options.launchPreferencesStore
     }),
@@ -176,6 +178,80 @@ describe("auth api", () => {
     const other = await request(app).post("/api/auth/login").send({ username: "address-denied", password: hashSHA256("secret123") }).expect(200);
     await request(app).get(url).set("Authorization", `Bearer ${other.body.token}`).expect(403);
     expect(weatherAddressService.getAddress).toHaveBeenCalledTimes(1);
+  });
+
+  it("每日资讯和热榜沿用 ai-news 权限，只有获授权的请求才会读取数据", async () => {
+    const dailyNewsService = {
+      getHeadlines: vi.fn(async () => ({ leads: [], latest: [] })),
+      getBoard: vi.fn(async () => ({ items: [] }))
+    };
+    const { app, roleStore } = createTestApp({ dailyNewsService });
+    const paths = ["/api/ai-news/headlines", "/api/ai-news/boards/paper?refresh=1"];
+    const login = await request(app).post("/api/auth/login").send(mamaCredentials()).expect(200);
+    const auth = "Bearer " + login.body.token;
+    const user = { username: "news-denied", password: hashSHA256("secret123") };
+    await request(app).post("/api/users").set("Authorization", auth)
+      .send({ ...user, role: "user", displayName: "资讯权限测试" }).expect(201);
+    await roleStore.setMenuKeys("user", ["home"]);
+    const restricted = await request(app).post("/api/auth/login").send(user).expect(200);
+    for (const path of paths) {
+      await request(app).get(path).expect(401);
+      await request(app).get(path).set("Authorization", "Bearer " + restricted.body.token).expect(403);
+      await request(app).get(path).set("Authorization", auth).expect(200).expect("Cache-Control", "no-store");
+    }
+    expect(dailyNewsService.getHeadlines).toHaveBeenCalledExactlyOnceWith(false);
+    expect(dailyNewsService.getBoard).toHaveBeenCalledExactlyOnceWith("paper", true);
+  });
+
+  it("AI 早报刷新遇到空频道或缺失正文时不覆盖归档、不报告成功", async () => {
+    const { app } = createTestApp();
+    const login = await request(app).post("/api/auth/login").send(mamaCredentials()).expect(200);
+    const upstream = vi.spyOn(globalThis, "fetch");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const overview = "<h2>概览</h2><h3>要闻</h3><p><code>#1</code> 只有目录</p>";
+      for (const body of [
+        "",
+        "<item><title>2026-12-30</title></item>",
+        "<item><title>2026-12-30</title><content:encoded><![CDATA[" + overview + "]]></content:encoded></item>"
+      ]) {
+        upstream.mockResolvedValueOnce(new Response("<rss><channel>" + body + "</channel></rss>"));
+        const result = await request(app).post("/api/ai-news/rss/refresh")
+          .set("Authorization", "Bearer " + login.body.token).expect(500);
+        expect(result.body.message).toContain("未返回可用的 AI 早报");
+      }
+    } finally {
+      upstream.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it("AI 早报仅归档含编号的正文，兼容实体转义和 CDATA", async () => {
+    const { app } = createTestApp();
+    const login = await request(app).post("/api/auth/login").send(mamaCredentials()).expect(200);
+    const html = '<h2>要闻</h2><h3 id="s9"><a>示例</a> <code>#1</code></h3>';
+    const item = (date, body) => "<item><title>" + date + "</title><content:encoded>" + body + "</content:encoded></item>";
+    const escaped = item("2026-12-30", html.replaceAll("<", "&lt;").replaceAll(">", "&gt;"));
+    const cdata = item("2026-12-29", "<![CDATA[" + html + "]]>");
+    const invalid = item("2026-12-28", "");
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response("<rss><channel>" + escaped + cdata + invalid + "</channel></rss>")
+    );
+    const query = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([])
+      .mockResolvedValueOnce([[{ xml_content: escaped }, { xml_content: cdata }]]);
+    const pool = vi.spyOn(database, "getPool").mockReturnValue({ query });
+    try {
+      const result = await request(app).post("/api/ai-news/rss/refresh")
+        .set("Authorization", "Bearer " + login.body.token).expect(200);
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(query.mock.calls.slice(0, 2).map(([, args]) => args[3])).toEqual([escaped, cdata]);
+      expect(result.text).toContain(escaped);
+      expect(result.text).toContain(cdata);
+      expect(result.text).not.toContain(invalid);
+    } finally {
+      upstream.mockRestore();
+      pool.mockRestore();
+    }
   });
 
   it("returns weather refresh cooldowns through HTTP with Retry-After and no caching", async () => {

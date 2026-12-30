@@ -287,7 +287,7 @@ describe("主页移动端 iOS 改造与浮层行为", () => {
 
   it.each([
     [[], []],
-    [["ai-news", "doc-schedule"], ["工作日报", "AI 早报"]],
+    [["ai-news", "doc-schedule"], ["工作日报", "每日资讯"]],
     [["personal-todo", "weather"], ["个人待办", "天气预报"]]
   ])("主页快捷入口跟随菜单权限 %j", async (allowed, labels) => {
     const host = document.createElement("div");

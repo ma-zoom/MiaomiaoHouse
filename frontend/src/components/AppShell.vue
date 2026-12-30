@@ -1064,7 +1064,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
     <div
       class="workspace"
       :class="{
-        'headerless-workspace': ['calendar', 'doc-schedule', 'personal-todo', 'accounting', 'stock', 'ai-chat', 'page-cycle', 'menstrual-cycle', 'notes', 'text-diff', 'pixel-pet', 'weather'].includes(activeKey) && !isGameActive,
+        'headerless-workspace': ['calendar', 'ai-news', 'doc-schedule', 'personal-todo', 'accounting', 'stock', 'ai-chat', 'page-cycle', 'menstrual-cycle', 'notes', 'text-diff', 'pixel-pet', 'weather'].includes(activeKey) && !isGameActive,
         'is-text-diff-workspace': activeKey === 'text-diff',
         'is-personal-todo-workspace': activeKey === 'personal-todo',
         'is-calendar-workspace': activeKey === 'calendar',
@@ -1111,7 +1111,7 @@ const routedPageBindings = computed(() => createPageBindings(activeKey.value, {
         </button>
       </nav>
       <header
-        v-if="!['calendar', 'doc-schedule', 'personal-todo', 'accounting', 'stock', 'ai-chat', 'minesweeper', 'page-cycle', 'menstrual-cycle', 'notes', 'text-diff', 'pixel-pet', 'weather'].includes(activeKey) && !isGameActive"
+        v-if="!['calendar', 'ai-news', 'doc-schedule', 'personal-todo', 'accounting', 'stock', 'ai-chat', 'minesweeper', 'page-cycle', 'menstrual-cycle', 'notes', 'text-diff', 'pixel-pet', 'weather'].includes(activeKey) && !isGameActive"
         class="topbar"
       >
         <div>

@@ -20,6 +20,7 @@ import { countNews, groupNewsResults, newsAnchor } from "../utils/aiNewsNavigati
 import AiNewsOutline from "./AiNewsOutline.vue";
 
 const props = defineProps({
+  active: { type: Boolean, default: true },
   sessionToken: {
     type: String,
     required: true
@@ -34,7 +35,7 @@ const newsScrollRef = ref(null);
 const showBackToTop = ref(false);
 const isLoading = ref(true);
 const errorMessage = ref("");
-useAppToastSource(errorMessage, { type: "error", key: "ai-news-load", actionLabel: "重新加载", onAction: fetchAndParseRss });
+useAppToastSource(() => props.active ? errorMessage.value : "", { type: "error", key: "ai-news-load", actionLabel: "重新加载", onAction: fetchAndParseRss });
 const parsedIssues = ref([]); // 结构化早报列表：{ date, coverImage, videoLinks, categories: [{ name, items: [...] }] }
 const selectedDate = ref(""); // 当前选中的日期
 const searchQuery = ref("");
@@ -42,6 +43,8 @@ const tocSearchQuery = ref(""); // 右侧导读大纲搜索关键词
 const activeImage = ref(""); // 用于灯箱大图预览的图片URL
 const activeNewsId = ref(""); // 当前正滚动在视窗中的新闻ID
 const dateMenu = ref(null);
+const dateTrigger = ref(null);
+const lightbox = ref(null);
 const outlineDialog = ref(null);
 const isDateDropdownOpen = ref(false);
 const showOverviewTOC = ref(false);
@@ -60,6 +63,7 @@ function getNewsScrollBehavior() {
 }
 
 function updateBackToTop() {
+  if (!props.active) return;
   const container = newsScrollRef.value;
   showBackToTop.value = Boolean(container && (usesNaturalPageScroll()
     ? container.getBoundingClientRect().top < -240
@@ -70,24 +74,34 @@ function backToTop() {
   const container = newsScrollRef.value;
   if (!container) return;
   if (usesNaturalPageScroll()) {
-    container.scrollIntoView({ behavior: getNewsScrollBehavior(), block: "start" });
+    window.scrollTo({ top: 0, behavior: getNewsScrollBehavior() });
   } else {
     container.scrollTo({ top: 0, behavior: getNewsScrollBehavior() });
   }
   activeNewsId.value = "";
 }
 
-watch([newsScrollRef, selectedDate, searchQuery], updateBackToTop, { flush: "post" });
+watch([newsScrollRef, selectedDate, searchQuery, () => props.active], updateBackToTop, { flush: "post" });
 
-function toggleDateDropdown(event) {
+function positionDateMenu() {
   const menu = dateMenu.value;
-  if (menu.open) return menu.close();
-  const trigger = event.currentTarget.getBoundingClientRect();
-  isDateDropdownOpen.value = true;
-  menu.showModal();
-  // 使用顶层弹窗，避免日期列表被正文滚动容器裁剪。
+  if (!menu?.open || !dateTrigger.value) return;
+  const trigger = dateTrigger.value.getBoundingClientRect();
   menu.style.left = Math.max(10, Math.min(trigger.left, window.innerWidth - menu.offsetWidth - 10)) + "px";
   menu.style.top = Math.max(10, Math.min(trigger.bottom + 6, window.innerHeight - menu.offsetHeight - 10)) + "px";
+}
+
+function toggleDateDropdown() {
+  if (dateMenu.value.open) return dateMenu.value.close();
+  isDateDropdownOpen.value = true;
+  dateMenu.value.showModal();
+  positionDateMenu();
+}
+
+async function openImage(url) {
+  activeImage.value = url;
+  await nextTick();
+  lightbox.value?.showModal();
 }
 
 async function toggleOverview() {
@@ -261,6 +275,7 @@ function renderRssData(xmlText, isFirstLoad = false) {
 
     if (date && contentEncoded) {
       const { coverImage, videoLinks, categories } = parseNewsHtml(contentEncoded);
+      if (!categories.length) return;
       issues.push({
         date,
         pubDate,
@@ -272,6 +287,10 @@ function renderRssData(xmlText, isFirstLoad = false) {
     }
   });
 
+  // 先验证再替换，避免空响应抹掉用户正在阅读的期次。
+  if (!issues.length || xmlDoc.querySelector("parsererror")) {
+    throw new Error("没有获取到可阅读的 AI 早报，请稍后重试。");
+  }
   // 按日期从新到旧排序
   issues.sort((a, b) => b.date.localeCompare(a.date));
   // 仅保留最近一周的早报 (最多7天)
@@ -307,9 +326,9 @@ async function handleManualRefresh() {
     const xmlText = await refreshAiNewsRss(props.sessionToken);
     // 手动刷新可能新增了今天的早报，刷新成功后始终展示最新一期。
     renderRssData(xmlText, true);
-    showAppToast("已刷新到最新一期。", { type: "success", key: "ai-news-refresh" });
+    if (props.active) showAppToast("已刷新到最新一期。", { type: "success", key: "ai-news-refresh" });
   } catch (error) {
-    showAppToast(error.message || "网络异常，刷新失败。", { type: "error", key: "ai-news-refresh", duration: 4000 });
+    if (props.active) showAppToast(error.message || "网络异常，刷新失败。", { type: "error", key: "ai-news-refresh", duration: 4000 });
   } finally {
     isRefreshing.value = false;
   }
@@ -379,7 +398,7 @@ function jumpTo(targetId) {
 // 只跟随正文的滚动，忽略右侧目录和浮层的滚动。
 function handleScroll(event) {
   const container = newsScrollRef.value;
-  if (!container || !currentIssue.value) return;
+  if (!props.active || !container || !currentIssue.value) return;
   const natural = usesNaturalPageScroll();
   if (event.target !== container && (!natural || (event.target !== document && !event.target.contains?.(container)))) return;
 
@@ -433,12 +452,14 @@ onMounted(() => {
   window.addEventListener("scroll", handleScroll, { capture: true, passive: true });
   window.addEventListener("scroll", updateBackToTop, { capture: true, passive: true });
   window.addEventListener("resize", updateBackToTop);
+  window.addEventListener("resize", positionDateMenu);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("scroll", handleScroll, true);
   window.removeEventListener("scroll", updateBackToTop, true);
   window.removeEventListener("resize", updateBackToTop);
+  window.removeEventListener("resize", positionDateMenu);
 });
 </script>
 
@@ -500,6 +521,7 @@ onBeforeUnmount(() => {
                       <button 
                         type="button"
                         class="ai-news-date-trigger flex items-center gap-1.5 text-lg md:text-xl font-extrabold tracking-tight text-slate-850 focus:outline-none hover:text-teal-600 transition-colors"
+                        ref="dateTrigger"
                         aria-controls="ai-news-date-menu"
                         aria-haspopup="dialog"
                         :aria-expanded="isDateDropdownOpen"
@@ -617,7 +639,7 @@ onBeforeUnmount(() => {
                     v-for="item in searchResults"
                     :key="newsAnchor(item)"
                     :id="newsAnchor(item)"
-                    class="ai-news-card ai-news-search-card group relative bg-slate-50/70 hover:bg-slate-50 border border-slate-200/40 rounded-2xl p-5 hover:-translate-y-0.5 hover:shadow-md transition-all duration-300"
+                    class="ai-news-card ai-news-search-card group relative bg-slate-50/70 hover:bg-slate-50 border border-slate-200/40 rounded-2xl p-5 hover:shadow-md transition-all duration-300"
                   >
                     <!-- 日期与分类角标 -->
                     <div class="flex items-center gap-2 mb-3">
@@ -670,7 +692,7 @@ onBeforeUnmount(() => {
                         type="button"
                         class="ai-news-image-button max-w-xs max-h-48 overflow-hidden rounded-xl border border-slate-200/50 shadow-sm cursor-zoom-in"
                         :aria-label="`放大查看新闻附图 ${imi + 1}`"
-                        @click="activeImage = img"
+                        @click="openImage(img)"
                       >
                         <img
                           :src="img"
@@ -733,7 +755,7 @@ onBeforeUnmount(() => {
                       v-for="item in cat.items"
                       :key="item.id"
                       :id="newsAnchor(item)"
-                      class="ai-news-card group relative bg-slate-50/40 hover:bg-slate-50/90 border border-slate-200/30 rounded-2xl p-5 hover:-translate-y-0.5 hover:shadow-md hover:shadow-slate-100 transition-all duration-300"
+                      class="ai-news-card group relative bg-slate-50/40 hover:bg-slate-50/90 border border-slate-200/30 rounded-2xl p-5 hover:shadow-md hover:shadow-slate-100 transition-all duration-300"
                     >
                       <!-- 新闻标题 -->
                       <h3 class="ai-news-card-title text-base font-bold text-slate-800 group-hover:text-teal-600 transition-colors mb-2.5 flex items-start gap-2">
@@ -773,7 +795,7 @@ onBeforeUnmount(() => {
                           type="button"
                           class="ai-news-image-button max-w-md max-h-56 overflow-hidden rounded-xl border border-slate-200/50 shadow-sm cursor-zoom-in"
                           :aria-label="`放大查看早报新闻图片 ${imi + 1}`"
-                          @click="activeImage = img"
+                          @click="openImage(img)"
                         >
                           <img
                             :src="img"
@@ -881,7 +903,7 @@ onBeforeUnmount(() => {
 
     <Teleport to="body">
       <button
-        v-if="showBackToTop && !isLoading && !errorMessage && !activeImage"
+        v-if="active && showBackToTop && !isLoading && !errorMessage && !activeImage"
         type="button"
         class="ai-news-back-to-top"
         title="回到文档顶部"
@@ -893,35 +915,34 @@ onBeforeUnmount(() => {
       </button>
 
       <!-- 4. 高清图片灯箱弹窗 (Lightbox) -->
-      <Transition name="fade">
-        <div
-          v-if="activeImage"
-          class="ai-news-lightbox fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md cursor-zoom-out"
-          role="dialog"
-          aria-modal="true"
-          aria-label="新闻图片大图预览"
-          @click="activeImage = ''"
-        >
-          <!-- 弹窗大图 -->
-          <div class="ai-news-lightbox-dialog relative max-w-full max-h-full flex items-center justify-center" @click.stop>
-            <img
-              :src="activeImage"
-              alt="大图预览"
-              class="max-w-[92vw] max-h-[88vh] object-contain rounded-2xl shadow-2xl border border-white/10"
-            />
-            <!-- 关闭按钮 -->
-            <button
-              type="button"
-              class="ai-news-lightbox-close absolute -top-3 -right-3 md:-top-4 md:-right-4 p-2 bg-slate-900/90 text-white rounded-full hover:bg-slate-800 hover:scale-105 border border-white/20 transition-all cursor-pointer shadow-lg"
-              title="关闭大图"
-              aria-label="关闭大图预览"
-              @click="activeImage = ''"
-            >
-              <X :size="20" />
-            </button>
-          </div>
+      <dialog
+        v-if="activeImage"
+        ref="lightbox"
+        class="ai-news-lightbox fixed inset-0 items-center justify-center p-4 cursor-zoom-out"
+        aria-label="新闻图片大图预览"
+        @click="lightbox.close()"
+        @close="activeImage = ''"
+      >
+        <div class="ai-news-lightbox-dialog relative max-w-full max-h-full flex items-center justify-center">
+          <img
+            :src="activeImage"
+            alt="大图预览"
+            @click.stop
+            class="max-w-[92vw] max-h-[88vh] object-contain rounded-2xl shadow-2xl border border-white/10"
+          />
+          <!-- 关闭按钮 -->
+          <button
+            type="button"
+            class="ai-news-lightbox-close absolute -top-3 -right-3 md:-top-4 md:-right-4 p-2 bg-slate-900/90 text-white rounded-full hover:bg-slate-800 hover:scale-105 border border-white/20 transition-all cursor-pointer shadow-lg"
+            title="关闭大图"
+            aria-label="关闭大图预览"
+            autofocus
+            @click.stop="lightbox.close()"
+          >
+            <X :size="20" />
+          </button>
         </div>
-      </Transition>
+      </dialog>
     </Teleport>
   </div>
 </template>
@@ -1016,6 +1037,36 @@ onBeforeUnmount(() => {
 @container (max-width: 590px) {
   .overview-categories { display: none; }
 }
+
+/* 固定缩略图占位，滚动到文章后，前面的懒加载图片不会改变文章位置。 */
+.ai-news-image-button {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--news-soft);
+}
+.ai-news-image-button > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ai-news-lightbox {
+  margin: auto;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.ai-news-lightbox[open] { display: flex; }
+.ai-news-lightbox::backdrop { background: rgb(0 0 0 / 75%); backdrop-filter: blur(8px); }
+.ai-news-lightbox-dialog > img { cursor: default; }
+.ai-news-lightbox-close:focus-visible { outline: 2px solid white; outline-offset: 2px; }
 
 .news-popup {
   color: var(--news-ink);
@@ -1272,16 +1323,15 @@ onBeforeUnmount(() => {
   .ai-news-image-button {
     width: 100%;
     max-width: none;
-    max-height: none;
+    max-height: 320px;
     padding: 0;
-    background: transparent;
     text-align: left;
   }
 
   .ai-news-image-button img {
     display: block;
     width: 100%;
-    height: auto;
+    height: 100%;
     max-height: 320px;
     object-fit: contain;
     transform: none !important;
