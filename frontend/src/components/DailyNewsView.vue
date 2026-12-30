@@ -1,12 +1,14 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { ArrowDown, ArrowUp, ChevronRight, Newspaper, RefreshCw } from "@lucide/vue";
+import { ArrowDown, ArrowUp, Clock3, Newspaper, Radio, RefreshCw } from "@lucide/vue";
 import { getDailyNews } from "../api/client.js";
 import { dismissAppToast, showAppToast } from "../utils/appToast.js";
-import { boards, newsStatus, newsTime, unavailableSources } from "../utils/dailyNews.js";
+import { boards, newsStatus, unavailableSources } from "../utils/dailyNews.js";
 import { shanghaiToday } from "../utils/calendarDates.js";
 import AiNewsView from "./AiNewsView.vue";
 import DailyBoard from "./DailyBoard.vue";
+import DailyArticle from "./DailyArticle.vue";
+import DailyDigest from "./DailyDigest.vue";
 import "../styles/dailyNews.css";
 
 const props = defineProps({
@@ -42,9 +44,17 @@ const refreshing = computed(() => visibleKeys.value.some((key) => feeds[key].loa
 const news = computed(() => feeds.headlines.data);
 const pageSize = 20;
 const limit = ref(pageSize);
+const digest = ref(null);
+const compact = ref(false);
+const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short", timeZone: "Asia/Shanghai" });
+const parallels = Array.from({ length: 15 }, (_, index) => {
+  const y = (index - 7) * 12;
+  const x = Math.sqrt(100 ** 2 - y ** 2);
+  return "M " + -x + " " + y + " H " + x;
+});
 const leadsTitle = computed(() => {
   const data = news.value;
-  if (data.day !== data.today) return data.day + " 要闻";
+  if (data.day !== data.today) return "往日要闻";
   return data.leads.every((group) => group.links.length > 1) ? "多家报道" : "要闻精选";
 });
 const toastKey = "daily-news-load";
@@ -180,36 +190,41 @@ onBeforeUnmount(() => {
     <div v-show="section === 'news'" class="daily-front" :class="{ 'with-preview': preview }">
       <section ref="feedPane" class="daily-feed" aria-label="新闻报道" :aria-busy="feeds.headlines.loading">
         <template v-if="news">
-          <template v-if="news.leads.length">
-            <div class="daily-heading">
-              <h2>{{ leadsTitle }}</h2>
-              <span class="daily-time">{{ newsStatus(feeds.headlines) }}</span>
-            </div>
-            <article v-for="item in news.leads" :key="item.links[0].url" class="daily-lead">
-              <h3><a :href="item.links[0].url" target="_blank" rel="noopener noreferrer">{{ item.title }}</a></h3>
-              <div class="daily-origins">
-                <a v-for="link in item.links" :key="link.url" :href="link.url" target="_blank" rel="noopener noreferrer">
-                  {{ link.publisher }}<time>{{ newsTime(link.publishedAt, news.day) }}</time>
-                </a>
-              </div>
-            </article>
-          </template>
+          <div v-if="news.leads.length" class="daily-edition">
+            <DailyArticle v-for="(item, index) in news.leads" :key="item.links[0].url"
+              :item="item" :day="news.day" lead @read="digest.open($event)">
+              <template v-if="index === 0">
+                <div class="daily-art" aria-hidden="true">
+                  <svg class="daily-globe" viewBox="-120 -120 240 240" fill="none" stroke="currentColor" stroke-width=".65">
+                    <circle r="100" />
+                    <circle r="109" stroke-dasharray="1 3" />
+                    <ellipse v-for="n in 8" :key="n" :rx="100 * Math.sin(n * Math.PI / 18)" ry="100" />
+                    <path v-for="line in parallels" :key="line" :d="line" />
+                    <ellipse rx="118" ry="34" transform="rotate(-24)" stroke-width="1.25" />
+                    <circle cx="96" cy="-61" r="3" fill="currentColor" />
+                  </svg>
+                </div>
+                <div class="daily-heading">
+                  <h2><Radio :size="18" aria-hidden="true" />{{ leadsTitle }}</h2>
+                  <span class="daily-dateline">
+                    <time :class="{ 'daily-today': news.day === news.today }">{{ news.day === news.today ? dateFormat.format(new Date(news.day)) : news.day }}</time>
+                    <span class="daily-time">{{ newsStatus(feeds.headlines) }}</span>
+                  </span>
+                </div>
+              </template>
+            </DailyArticle>
+          </div>
           <template v-if="news.latest.length">
-            <div class="daily-heading">
-              <h2>{{ news.day === news.today ? '最新消息' : news.day + ' 消息' }}</h2>
+            <div class="daily-heading daily-latest">
+              <h2><Clock3 :size="17" aria-hidden="true" />{{ news.day === news.today ? '最新消息' : news.day + ' 消息' }}</h2>
               <span class="daily-time">{{ news.leads.length ? news.latest.length + ' 条' : newsStatus(feeds.headlines) }}</span>
+              <div class="daily-density" role="group" aria-label="最新消息显示方式">
+                <button type="button" :aria-pressed="!compact" @click="compact = false">摘要</button>
+                <button type="button" :aria-pressed="compact" @click="compact = true">精简</button>
+              </div>
             </div>
-            <article v-for="item in news.latest.slice(0, limit)" :key="item.links[0].url" class="daily-story">
-              <a :href="item.links[0].url" class="daily-headline" target="_blank" rel="noopener noreferrer">
-                <time>{{ newsTime(item.links[0].publishedAt, news.day) }}</time>
-                <h3>{{ item.title }}</h3>
-                <span>{{ item.links[0].publisher }}</span>
-              </a>
-              <a v-if="item.links[1]" class="daily-other" :href="item.links[1].url" target="_blank" rel="noopener noreferrer">
-                {{ item.links[1].publisher }} {{ newsTime(item.links[1].publishedAt, news.day) }}
-                <ChevronRight :size="13" aria-hidden="true" />
-              </a>
-            </article>
+            <DailyArticle v-for="item in news.latest.slice(0, limit)" :key="item.links[0].url"
+              :item="item" :day="news.day" :compact="compact" @read="digest.open($event)" />
             <div class="daily-paging">
               <button v-if="limit < news.latest.length" type="button" class="daily-action" @click="limit += pageSize">
                 <ArrowDown :size="15" aria-hidden="true" />加载更多
@@ -243,6 +258,7 @@ onBeforeUnmount(() => {
         :board="board" :feed="feeds[board.key]" :single="!multiBoard" @retry="load(board.key, true)" />
     </div>
 
+    <DailyDigest ref="digest" />
     <AiNewsView v-if="visitedAi" v-show="section === 'ai'" :active="section === 'ai'"
       :session-token="sessionToken" :storage-scope="storageScope" />
   </div>

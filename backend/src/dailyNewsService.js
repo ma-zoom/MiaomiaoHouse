@@ -13,6 +13,10 @@ const boards = {
   baidu: "https://top.baidu.com/board?tab=realtime",
   paper: "https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar"
 };
+const topics = {
+  finance: "财经", military: "军事", taiwan: "台湾", international: "国际", entertainment: "娱乐",
+  sports: "体育", education: "教育", technology: "科技", health: "健康", car: "汽车", society: "社会"
+};
 
 const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 function titleOf(value) {
@@ -20,6 +24,21 @@ function titleOf(value) {
   return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, "")
     .replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/g, (_, name) => name === "#39" ? "'" : entities[name])
     .replace(/\s+/g, " ").trim();
+}
+
+// 只取源站提供的导语。部分 RSS 的 description 只有电头、署名或标题。
+function summaryOf(value, title) {
+  if (typeof value !== "string") return "";
+  const text = titleOf(value.slice(0, 3000).replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>|<\/p>/gi, " "))
+    .replace(/^中新[网社][^，。！？\s]{0,12}\d{1,2}月\d{1,2}日电\s*(?:[（(][^()（）]{1,32}[）)]\s*)?/, "")
+    .replace(/^题[：:]\s*/, "");
+  const comparable = (s) => s.replace(/[\p{P}\s]/gu, "");
+  if (text.length < 12 || comparable(title).includes(comparable(text)) ||
+    /^(?:本报记者|作者[：: ]|文\/|图\/)[^，。！？]{1,32}$/.test(text)) return "";
+  const chars = Array.from(text);
+  return chars.length > 360 ? chars.slice(0, 360).join("") + "…" : text;
 }
 
 function articleUrl(value, domain) {
@@ -43,15 +62,20 @@ function parseArticles(source, text) {
     const raw = text.trim().match(/^news\s*\(([\s\S]*)\)\s*;?$/)?.[1];
     return JSON.parse(raw).data.list.map((item) => ({
       title: titleOf(item.title),
+      summary: summaryOf(item.brief, titleOf(item.title)),
       url: articleUrl(item.url, "cctv.com"),
       publishedAt: Date.parse(String(item.focus_date).replace(" ", "T") + "+08:00")
     }));
   }
-  return Array.from(text.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi), ([, item]) => ({
-    title: titleOf(item.match(/<title>([\s\S]*?)<\/title>/i)?.[1]),
-    url: articleUrl(titleOf(item.match(/<link>([\s\S]*?)<\/link>/i)?.[1]), "chinanews.com.cn"),
-    publishedAt: Date.parse(item.match(/<pubDate>([^<]*)<\/pubDate>/i)?.[1])
-  }));
+  return Array.from(text.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi), ([, item]) => {
+    const title = titleOf(item.match(/<title>([\s\S]*?)<\/title>/i)?.[1]);
+    return {
+      title,
+      summary: summaryOf(item.match(/<description>([\s\S]*?)<\/description>/i)?.[1], title),
+      url: articleUrl(titleOf(item.match(/<link>([\s\S]*?)<\/link>/i)?.[1]), "chinanews.com.cn"),
+      publishedAt: Date.parse(item.match(/<pubDate>([^<]*)<\/pubDate>/i)?.[1])
+    };
+  });
 }
 
 function parseBoard(source, text) {
@@ -59,6 +83,7 @@ function parseBoard(source, text) {
     return JSON.parse(text).data.hotNews.map((item, index) => ({
       rank: index + 1,
       title: titleOf(item.name),
+      topic: titleOf(item.nodeInfo?.name).slice(0, 20),
       url: /^\d+$/.test(item.contId) ? "https://www.thepaper.cn/newsDetail_forward_" + item.contId : "",
       publishedAt: Number(item.pubTimeLong)
     }));
@@ -68,9 +93,14 @@ function parseBoard(source, text) {
       .find((card) => card.component === "rankList").content.filter((item) => !item.isTop);
   return items.map((item, index) => {
     const score = Number(source === "toutiao" ? item.HotValue : item.hotScore);
+    const title = titleOf(source === "toutiao" ? item.Title : item.word);
+    const summary = source === "baidu" && summaryOf(item.desc, title);
+    const category = item.InterestCategory?.[0];
     return {
       rank: index + 1,
-      title: titleOf(source === "toutiao" ? item.Title : item.word),
+      title,
+      ...(summary && { summary }),
+      ...(source === "toutiao" && Object.hasOwn(topics, category) && { topic: topics[category] }),
       url: source === "toutiao" ? articleUrl(item.Url, "toutiao.com") : articleUrl(item.url, "baidu.com"),
       score: Number.isFinite(score) && score > 0 ? score : null
     };
@@ -85,10 +115,13 @@ function groupArticles(snapshots, now) {
       const previous = articles.get(item.url);
       if (!previous || previous.publishedAt < item.publishedAt) {
         articles.set(item.url, {
-          ...item, publisher: source === "cctv" ? "央视网" : "中新网",
+          ...item, summary: item.summary || previous?.summary, publisher: source === "cctv" ? "央视网" : "中新网",
           featured: source === "main" || Boolean(previous?.featured)
         });
-      } else if (source === "main") previous.featured = true;
+      } else {
+        previous.summary ||= item.summary;
+        if (source === "main") previous.featured = true;
+      }
     }
   }
 
@@ -103,8 +136,8 @@ function groupArticles(snapshots, now) {
     const group = groups.get(key);
     group.featured ||= article.featured;
     if (!group.links.some((link) => link.publisher === article.publisher)) {
-      const { publisher, url, publishedAt } = article;
-      group.links.push({ publisher, url, publishedAt });
+      const { publisher, url, publishedAt, summary } = article;
+      group.links.push({ publisher, url, publishedAt, ...(summary && { summary }) });
     }
   }
 

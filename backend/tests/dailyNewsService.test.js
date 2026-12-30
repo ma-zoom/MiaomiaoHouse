@@ -33,6 +33,40 @@ function harness() {
 afterEach(() => vi.restoreAllMocks());
 
 describe("每日资讯", () => {
+  it("同题不同媒体保留各自的导语，同链接可从其他频道补齐摘要", async () => {
+    const { mock, getHeadlines } = harness();
+    const lead = "今日一号线正式开通，沿线新增六座车站。";
+    const brief = "首班车于上午七点发出，全程用时约四十分钟。";
+    const withLead = (text) => xml("同题新闻", 1).replace("</item>", "<description>" + text + "</description></item>");
+    mock["society.xml"] = withLead("<![CDATA[<p>中新网北京12月30日电 (记者 张三) " + lead + "</p>]]>");
+    mock["news_1.jsonp"] = cctv([{ ...story, brief: "&lt;p&gt;" + brief + "&lt;/p&gt;<script>hide()</script>" }]);
+    const { leads } = await getHeadlines();
+    expect(leads[0].links.map((link) => link.summary)).toEqual([lead, brief]);
+    expect(leads[1].links[0]).not.toHaveProperty("summary");
+  });
+
+  it("省去重复标题和署名，超长导语保留截断标记", async () => {
+    const { mock, getHeadlines } = harness();
+    const title = "市区首条跨江线路今天正式开通";
+    mock["society.xml"] = xml("其他新闻", 9, 10);
+    mock["importnews.xml"] = [title + "。", "作者 张一 李二 王三 孙四", "文".repeat(500)].map((text, id) =>
+      xml(title + id, id + 51).replace("</item>", "<description>" + text + "</description></item>")
+    ).join("");
+    const { leads } = await getHeadlines();
+    expect(leads.map((item) => item.links[0].summary)).toEqual([undefined, undefined, "文".repeat(360) + "…"]);
+  });
+
+  it("热榜摘要及栏目取自各平台，未知分类不推测", async () => {
+    const { mock, getBoard } = harness();
+    const desc = "新区公园向公众开放，周末延长开放时间。";
+    mock.realtime = mock.realtime.replace('"hotScore"', '"desc":"<b>' + desc + '</b>","hotScore"');
+    mock.toutiao_pc = mock.toutiao_pc.replace('"Title"', '"InterestCategory":["technology"],"Title"');
+    mock.rightSidebar = mock.rightSidebar.replace('"name"', '"nodeInfo":{"name":"城市漫步"},"name"');
+    expect((await getBoard("baidu")).items[0].summary).toBe(desc);
+    expect((await getBoard("toutiao")).items[0].topic).toBe("科技");
+    expect((await getBoard("paper")).items[0].topic).toBe("城市漫步");
+  });
+
   it("保留两家原文、去重、要闻补位，最新区不重复展示，日期按北京时间", async () => {
     const { getHeadlines } = harness();
     const data = await getHeadlines();

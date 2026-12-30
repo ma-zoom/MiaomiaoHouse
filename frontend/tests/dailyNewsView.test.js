@@ -67,6 +67,73 @@ afterEach(() => {
 });
 
 describe("每日资讯", () => {
+  it("摘要默认可读，精简只影响最新消息，保留速读和直达原文入口", async () => {
+    const lead = article(10);
+    lead.links[0].summary = "河道进入封冻期，水文站实行全天值守。";
+    const story = article(11);
+    story.links[0].summary = "大桥正式通车，跨江通行时间缩短。";
+    getDailyNews.mockResolvedValueOnce({ ...sample, leads: [lead], latest: [story, article(12)] });
+    await mount();
+    expect(host.querySelector(".daily-lead .daily-excerpt").textContent).toContain(lead.links[0].summary);
+    expect(host.querySelector(".daily-story .daily-headline").href).toBe(story.links[0].url);
+    expect(host.querySelectorAll(".daily-story .daily-excerpt")).toHaveLength(1);
+    expect(host.querySelectorAll(".daily-story .daily-read")).toHaveLength(1);
+    await click(".daily-density button:last-child");
+    expect(host.querySelector(".daily-story .daily-excerpt")).toBeNull();
+    expect(host.querySelector(".daily-lead .daily-excerpt")).not.toBeNull();
+    await click(".daily-story .daily-read");
+    expect(host.querySelector("dialog.daily-digest[open] p").textContent).toBe(story.links[0].summary);
+    await click(".daily-digest header button");
+    expect(host.querySelector(".daily-digest").open).toBe(false);
+    await click(".daily-density button:first-child");
+    expect(host.querySelector(".daily-story .daily-excerpt").textContent).toContain(story.links[0].summary);
+  });
+
+  it("速读合并相同导语，区分不同报道，保留每家原文且不执行 HTML", async () => {
+    const first = article(1);
+    const second = article(2);
+    for (const lead of [first, second]) {
+      const summary = "当日上午，<b>新场馆</b>对公众开放。";
+      lead.links[0].summary = summary;
+      lead.links.push({ publisher: "央视网", url: "https://news.cctv.com/1", publishedAt: now,
+        summary: first === lead ? summary : "本周六起，市民可提前在网上预约入场时段。" });
+    }
+    getDailyNews.mockResolvedValueOnce({ ...sample, leads: [first, second] });
+    await mount();
+    await click(".daily-lead .daily-read");
+    const dialog = host.querySelector(".daily-digest");
+    expect(dialog.querySelectorAll("p")).toHaveLength(1);
+    expect(dialog.querySelector("p b")).toBeNull();
+    expect(Array.from(dialog.querySelectorAll("a"), (a) => a.href)).toEqual(first.links.map((l) => l.url));
+    const close = dialog.querySelector("button");
+    const last = dialog.querySelector("a:last-child");
+    close.focus();
+    close.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Tab", shiftKey: true }));
+    expect(document.activeElement).toBe(last);
+    last.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Tab" }));
+    expect(document.activeElement).toBe(close);
+    await click(".daily-digest header button");
+    await click(".daily-lead:nth-child(2) .daily-read");
+    expect(Array.from(dialog.querySelectorAll("p"), (p) => p.textContent)).toEqual(second.links.map((l) => l.summary));
+    expect(getDailyNews).toHaveBeenCalledTimes(1);
+  });
+
+  it("榜单按平台显示各自的摘要、分类与相对热度", async () => {
+    await mount();
+    getDailyNews.mockResolvedValueOnce({ source: "toutiao", updatedAt: now, items: [
+      { title: "头条第一", url: "https://www.toutiao.com/1", rank: 1, score: 200, topic: "科技" },
+      { title: "头条第二", url: "https://www.toutiao.com/2", rank: 2, score: 100 }
+    ] });
+    await click(".daily-toolbar nav button:nth-child(2)");
+    expect(host.querySelector(".board-topic").textContent).toBe("科技");
+    expect(host.querySelector("li:nth-child(2) .board-meter i").style.width).toBe("50%");
+    getDailyNews.mockResolvedValueOnce({ source: "baidu", updatedAt: now, items: [
+      { title: "话题", url: "https://www.baidu.com/", rank: 1, summary: "平台话题的详情。" }
+    ] });
+    await click(".daily-platforms button:nth-child(2)");
+    expect(host.querySelector(".board-summary").textContent).toBe("平台话题的详情。");
+  });
+
   it("默认要闻、20 条一批，切换榜单后保留列表，早报仅首次进入加载", async () => {
     await mount();
     expect(getDailyNews).toHaveBeenCalledTimes(1);
