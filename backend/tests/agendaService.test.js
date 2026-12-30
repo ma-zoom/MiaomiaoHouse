@@ -20,6 +20,15 @@ function setup() {
 
 const repeating = { title: "检查项目", date: monday, repeat: "weekly" };
 describe("统一事项第三阶段", () => {
+  it("从待办清单新建默认使用不重要不紧急，保留指定象限与独立日程", async () => {
+    const { write, read } = setup();
+    await write(make({ title: "普通待办", date: monday }, board));
+    await write(make({ title: "指定象限", date: monday, quadrant: 1 }, board));
+    await write(make({ title: "日历事项", date: monday }));
+    expect((await read()).map(({ title, quadrant }) => [title, quadrant])).toEqual(
+      expect.arrayContaining([["普通待办", 3], ["指定象限", 1], ["日历事项", null]]),
+    );
+  });
   it("两种写入入口、单次改期后拆分、删除后续、旧引用、并发和转入", async () => {
     await exerciseAgenda(new MemoryAgendaStore());
   });

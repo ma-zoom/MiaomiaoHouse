@@ -1,12 +1,11 @@
 <script setup>
-import { ArrowUpDown, Check, Circle, Pencil, Plus, Repeat, Move, Trash2, Bell, Loader2 } from "@lucide/vue";
+import { ArrowUpDown, Check, Circle, Pencil, Plus, Repeat, Trash2, Bell, Loader2 } from "@lucide/vue";
 import { computed, inject } from "vue";
 import { TODO_SWIPE, useTodoSwipe } from "../utils/useTodoSwipe.js";
 
 const props = defineProps({
   items: { type: Array, required: true },
   title: { type: String, default: "待办清单" },
-  allowClassify: { type: Boolean, default: false },
   creating: { type: Boolean, default: false },
   mobile: { type: Boolean, default: false },
   recent: Boolean,
@@ -18,7 +17,7 @@ const props = defineProps({
   attribution: { type: Function, required: true },
   carryoverDays: { type: Function, required: true }
 });
-defineEmits(["order", "create", "complete", "edit", "delete", "classify", "postpone"]);
+defineEmits(["order", "create", "complete", "edit", "delete", "postpone"]);
 const { activeSwipeTodoId, swipeOffsetMap, isTouchSwiping, onTodoTouchStart, onTodoTouchMove,
   onTodoTouchEnd, onTodoTouchCancel, handleSwipeClick, closeSwipeAction } = inject(TODO_SWIPE, null)
   || useTodoSwipe({ isDisabled: id => props.isMutating(id) });
@@ -27,12 +26,11 @@ const label = computed(() => props.recent ? "近期未完成 · " + props.curren
 </script>
 
 <template>
-  <section class="todo-task-list" :class="{ 'is-creating': creating, 'is-unclassified': allowClassify, 'is-empty': !items.length, 'is-continuous': continuous, 'has-bottom-composer': bottomComposer }" :aria-label="title">
+  <section class="todo-task-list" :class="{ 'is-creating': creating, 'is-empty': !items.length, 'is-continuous': continuous, 'has-bottom-composer': bottomComposer }" :aria-label="title">
     <header v-if="!bottomComposer" class="task-list-heading">
       <slot name="heading">
         <h3>{{ title }} <span>{{ items.length }}</span></h3>
-        <button v-if="!allowClassify" type="button" class="task-list-add" aria-label="新建待办" @click="$emit('create')"><span><Plus :size="15" aria-hidden="true" />新增</span></button>
-        <span v-else class="task-list-hint">{{ items.length ? '可分配到任意象限' : '暂无待分类事项' }}</span>
+        <button type="button" class="task-list-add" aria-label="新建待办" @click="$emit('create')"><span><Plus :size="15" aria-hidden="true" />新增</span></button>
       </slot>
     </header>
     <div class="task-list-scroll" data-todo-scroll>
@@ -41,8 +39,8 @@ const label = computed(() => props.recent ? "近期未完成 · " + props.curren
       <div v-if="!continuous && !items.length && !creating" class="task-list-empty">
         <slot name="empty">
           <span class="task-empty-icon" aria-hidden="true"><Check :size="24" /></span>
-          <p>{{ allowClassify ? '暂无待分类事项' : '当天暂无待办' }}</p>
-          <span>{{ allowClassify ? '新事项可以在这里安排分类' : '点击新增，记下第一件事' }}</span>
+          <p>当天暂无待办</p>
+          <span>点击新增，记下第一件事</span>
         </slot>
       </div>
       <header v-if="continuous" class="task-group-heading" data-task-group="current">
@@ -79,10 +77,6 @@ const label = computed(() => props.recent ? "近期未完成 · " + props.curren
         </div>
         <div class="task-list-actions">
           <button type="button" aria-label="编辑待办" :disabled="isMutating(todo.id)" @click="$emit('edit', todo)"><Pencil :size="16" /></button>
-          <button v-if="allowClassify" type="button" class="task-classify" aria-label="分配象限" :disabled="isMutating(todo.id)" @click="$emit('classify', todo)">
-            <Move :size="16" aria-hidden="true" />
-            <span class="task-classify-label" aria-hidden="true">归类</span>
-          </button>
           <button v-if="!mobile" type="button" aria-label="顺延一天" :disabled="isMutating(todo.id)" @click="$emit('postpone', todo)"><Repeat :size="16" /></button>
           <button v-if="!mobile" type="button" aria-label="删除待办" :disabled="isMutating(todo.id)" @click="$emit('delete', todo)"><Trash2 :size="16" /></button>
         </div>
@@ -107,7 +101,6 @@ button:focus-visible { outline:2px solid var(--td-accent,#0f766e); outline-offse
 button:active { background:var(--td-hover,#f0f5f4); }
 .task-list-add { padding:0; }
 .task-list-add > span { display:flex; height:32px; align-items:center; gap:5px; padding:0 11px; border-radius:9px; background:var(--td-accent,#0f766e); color:var(--td-on-accent,#fff); font-size:12px; font-weight:600; }
-.task-list-hint { color:var(--td-muted,#637084); font-size:12px; }
 .task-list-scroll { min-height:0; flex:1; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; padding:2px 2px 76px; }
 .todo-task-list.is-creating .task-list-scroll { overflow-anchor:none; }
 .task-list-row { position:relative; margin-bottom:8px; border:1px solid var(--td-line,#e6ebf0); border-radius:14px; overflow:hidden; background:var(--td-surface,#fff); }
@@ -126,7 +119,6 @@ button:active { background:var(--td-hover,#f0f5f4); }
 .task-reminder { color:var(--td-accent,#0f766e); }
 .task-list-actions { display:flex; flex-shrink:0; color:var(--td-muted,#637084); }
 .task-list-actions button { min-width:44px; width:44px; min-height:44px; }
-.task-classify-label { display:none; }
 .is-mobile-row .task-list-title { font-size:16px; }
 .is-mobile-row .task-list-row-content { transition:transform 200ms cubic-bezier(.2,.8,.2,1); touch-action:pan-y pinch-zoom; }
 .is-mobile-row .task-list-row-content.is-swiping { transition:none; user-select:none; -webkit-user-select:none; }
@@ -136,13 +128,6 @@ button:active { background:var(--td-hover,#f0f5f4); }
 .task-list-empty { display:flex; min-height:200px; flex-direction:column; align-items:center; justify-content:center; gap:8px; text-align:center; color:var(--td-muted,#637084); font-size:12px; }
 .task-empty-icon { display:grid; place-items:center; width:48px; height:48px; margin-bottom:6px; border-radius:16px; color:var(--td-accent,#0f766e); background:var(--td-accent-soft,#e7f4f0); }
 .task-list-empty p { margin:0; color:var(--td-text,#1c2939); font-size:14px; font-weight:500; }
-.is-unclassified { border:1px solid var(--td-line,#e6ebf0); border-radius:14px; background:var(--td-surface,#fff); }
-.is-unclassified .task-list-heading { min-height:48px; padding:0 12px; }
-.is-unclassified .task-list-heading h3 { font-size:13px; }
-.is-unclassified .task-list-scroll { padding:0 6px 6px; }
-.is-unclassified .task-list-row { margin-bottom:4px; border:0; }
-.is-unclassified.is-empty .task-list-heading { min-height:62px; }
-.is-unclassified.is-empty .task-list-scroll { display:none; }
 .is-continuous .task-list-scroll { padding:0 0 16px; scrollbar-width:thin; scrollbar-gutter:auto; overflow-anchor:none; }
 .task-group-heading { display:flex; min-height:44px; align-items:center; padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left)); background:var(--td-group-surface,#e9eee7); }
 .task-order { flex:none; min-height:32px; padding:0 8px; font-size:13px; font-weight:600; margin-right:-8px; }

@@ -28,13 +28,15 @@ describe("todo preferences and unclassified compatibility", () => {
     expect(query.mock.calls.filter(([sql]) => sql.startsWith("ALTER TABLE"))).toHaveLength(1);
   });
 
-  it("distinguishes a missing classification from explicit clearing on update", () => {
+  it("defaults new and cleared quadrants to 3, leaving existing assignments alone on partial updates", () => {
     const base = { todo_date: "2026-11-16", content: "普通任务" };
-    expect(normalizeTodoInput(base).quadrant).toBeNull();
+    expect(normalizeTodoInput(base).quadrant).toBe(3);
+    expect(normalizeTodoInput({ ...base, quadrant: null }).quadrant).toBe(3);
+    expect(normalizeTodoInput({ completed: true }, { ...base, quadrant: null }).quadrant).toBeNull();
     const current = normalizeTodoInput({ ...base, quadrant: 4 });
     expect(normalizeTodoInput({ content: "编辑内容" }, current).quadrant).toBe(4);
     expect(normalizeTodoInput({ quadrant: undefined }, current).quadrant).toBe(4);
-    expect(normalizeTodoInput({ quadrant: null }, current).quadrant).toBeNull();
+    expect(normalizeTodoInput({ quadrant: null }, current).quadrant).toBe(3);
     for (const quadrant of [0, 5, "bad"]) {
       expect(() => normalizeTodoInput({ ...base, quadrant })).toThrow("Invalid quadrant");
     }

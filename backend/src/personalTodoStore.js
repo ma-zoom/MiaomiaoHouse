@@ -1,3 +1,5 @@
+import { DEFAULT_TODO_QUADRANT } from "../../shared/todoPreferences.mjs";
+
 const QUADRANTS = new Set([1, 2, 3, 4]);
 const OVERFLOW_MODES = new Set(["none", "carryover"]);
 
@@ -52,7 +54,9 @@ function previousDateKey(value) {
 }
 
 export function normalizeTodoInput(todo = {}, current = {}) {
-  const rawQuadrant = todo.quadrant === undefined ? current.quadrant : todo.quadrant;
+  // 旧记录只勾选或改期时保留原值。新建和主动清空象限时使用默认分类。
+  const rawQuadrant = todo.quadrant === undefined && current.quadrant !== undefined
+    ? current.quadrant : todo.quadrant ?? DEFAULT_TODO_QUADRANT;
   const quadrant = rawQuadrant == null ? null : Number(rawQuadrant);
   if (quadrant !== null && !QUADRANTS.has(quadrant)) {
     throw new Error("Invalid quadrant");

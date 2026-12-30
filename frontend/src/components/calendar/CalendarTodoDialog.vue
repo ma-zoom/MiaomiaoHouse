@@ -1,4 +1,5 @@
 <script setup>
+import { DEFAULT_TODO_QUADRANT } from "../../../../shared/todoPreferences.mjs";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { CalendarCheck2, X } from "@lucide/vue";
 import { getPersonalTodo } from "../../api/client.js";
@@ -44,7 +45,7 @@ const note = computed(() => {
   if (pastReminder(preview.value)) return "提醒时间已过，请改选时间或清除提醒";
   if (preview.value) return preview.value.slice(0, 16) + " 提醒（北京时间）";
   if (item.value?.remind_at) return "本次改期不再提醒，可重新设置";
-  return moving ? "改期后不设置提醒" : "保存到个人待办 · 未分类";
+  return moving ? "改期后不设置提醒" : "保存到个人待办 · 不重要不紧急";
 });
 function syncReminder() {
   if (!adjusted.value) reminder.value = suggestion.value?.slice(0, 16).replace(" ", "T") || "";
@@ -114,7 +115,7 @@ async function submit() {
     const saved = await props.submitTodo(item.value, {
       todo_date: date.value,
       remind_at: preview.value,
-      ...(moving ? {} : { content: content.value.trim(), quadrant: null, requestId: requestId.value }),
+      ...(moving ? {} : { content: content.value.trim(), quadrant: DEFAULT_TODO_QUADRANT, requestId: requestId.value }),
     });
     if (saved) forget();
   } catch (error) {

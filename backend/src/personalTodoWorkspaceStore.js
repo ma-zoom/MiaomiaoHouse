@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { DEFAULT_TODO_QUADRANT } from "../../shared/todoPreferences.mjs";
 import { validDay } from "../../shared/calendarEvents.mjs";
 import { ensureTodoQuadrantNullable, normalizeTodoInput } from "./personalTodoStore.js";
 
@@ -36,7 +37,7 @@ function createKey(actorId, requestId) {
 
 function replayCreate(current, data) {
   if (!current || current.todo_date !== data.todo_date || current.content !== data.content
-      || current.quadrant !== data.quadrant || current.remind_at !== data.remind_at) {
+      || (current.quadrant ?? DEFAULT_TODO_QUADRANT) !== data.quadrant || current.remind_at !== data.remind_at) {
     throw Object.assign(new Error("上次新建可能已保存，请刷新并核对待办。"), { status: 409 });
   }
   return current;

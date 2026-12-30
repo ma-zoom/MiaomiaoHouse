@@ -69,14 +69,10 @@ test('mobile entry replaces the bottom trigger without disturbing the existing s
   } finally { view.dispose(); }
 });
 
-test('empty ordinary lists keep a date heading and entry; unclassified lists retain their original structure', () => {
+test('empty ordinary lists keep a date heading and entry', () => {
   const ordinary = mount(() => ({ items: [], continuous: true, mobile: true }));
-  const unclassified = mount(() => ({ items: [], allowClassify: true, mobile: true }));
   try {
     assert.equal(ordinary.host.querySelector('[data-task-group=current] h3').textContent, '今天0');
     assert.ok(ordinary.host.querySelector('.task-list-composer'));
-    assert.equal(unclassified.host.querySelector('.task-list-composer'), null);
-    assert.ok(unclassified.host.querySelector('.task-list-heading'));
-    assert.equal(unclassified.host.querySelector('.task-group-heading'), null);
-  } finally { ordinary.dispose(); unclassified.dispose(); }
+  } finally { ordinary.dispose(); }
 });

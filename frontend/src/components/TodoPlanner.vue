@@ -54,7 +54,7 @@ const shortcuts = computed(() => [
 ]);
 const pending = computed(() => props.rows.filter(isPendingTask));
 const groups = computed(() =>
-  [...props.quadrants, { key: null, title: "待分类" }]
+  props.quadrants
     .map((q) => ({
       ...q,
       rows: pending.value.filter((r) => r.quadrant === q.key),

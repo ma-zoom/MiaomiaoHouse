@@ -22,7 +22,6 @@ import {
   Move,
   LayoutGrid,
   List as ListIcon,
-  Inbox,
   CalendarCheck2,
   CalendarDays,
   SquarePen,
@@ -66,6 +65,7 @@ import { getAgenda, getLegacyAgendaEntry, saveAgenda } from "../api/client.js";
 import { asTask, agendaTarget, carryoverItems, readAgendaList, recentAgenda, taskDays, taskInfo } from "../utils/agendaItems.js";
 import TodoTaskList from "./TodoTaskList.vue";
 import TodoOrderDialog from "./TodoOrderDialog.vue";
+import { DEFAULT_TODO_QUADRANT } from "../../../shared/todoPreferences.mjs";
 import { orderedTodos } from "../../../shared/todoOrder.mjs";
 import PersistentTodoSection from "./PersistentTodoSection.vue";
 import { usePersistentTodos } from "../utils/usePersistentTodos.js";
@@ -459,7 +459,7 @@ const editing = ref({
   id: null,
   todoDate: "",
   content: "",
-  quadrant: 1,
+  quadrant: DEFAULT_TODO_QUADRANT,
   revision: null,
   remindTime: "",
   saving: false,
@@ -480,15 +480,11 @@ const quickDialogRef = ref(null);
 const quickFieldsRef = ref(null);
 const monthDialogRef = ref(null);
 const monthPickerButtonRef = ref(null);
-const unclassifiedOpen = ref(false);
-const unclassifiedDialogRef = ref(null);
-const unclassifiedCloseRef = ref(null);
-let unclassifiedReturnFocusElement = null;
 
-function createQuickAddDraft(quadrant) {
+function createQuickAddDraft(quadrant = DEFAULT_TODO_QUADRANT) {
   return { visible: false, todoDate: "", quadrant, content: "", remindTime: "", scheduleExpanded: false, saving: false };
 }
-const quickAdd = ref(createQuickAddDraft(2));
+const quickAdd = ref(createQuickAddDraft());
 const quickAddInputRef = ref(null);
 const mobileWorkbenchRef = ref(null);
 const radialStageRef = ref(null);
@@ -511,9 +507,8 @@ const confirmModal = ref({
   resolve: null
 });
 const modeSwitchDisabled = computed(() => editing.value.visible || quickAdd.value.visible
-  || movingMenu.value.visible || confirmModal.value.visible || monthExpanded.value || unclassifiedOpen.value
+  || movingMenu.value.visible || confirmModal.value.visible || monthExpanded.value
   || mutatingTodoIds.value.size > 0 || carryoverAction.value.loading);
-const unclassifiedCovered = computed(() => !!agendaEditor.value || editing.value.visible || movingMenu.value.visible || confirmModal.value.visible);
 const modeScrollPositions = new Map();
 watch(monthExpanded, async open => {
   if (open) {
@@ -569,20 +564,6 @@ function focusableElements(container) {
   )].filter((element) => element.offsetParent !== null);
 }
 
-async function openUnclassified(returnFocus = document.activeElement) {
-  if (unclassifiedOpen.value) return;
-  unclassifiedReturnFocusElement = returnFocus;
-  unclassifiedOpen.value = true;
-  await nextTick();
-  unclassifiedCloseRef.value?.focus({ preventScroll: true });
-}
-
-function closeUnclassified() {
-  unclassifiedOpen.value = false;
-  restoreFocus(unclassifiedReturnFocusElement);
-  unclassifiedReturnFocusElement = null;
-}
-
 function handleDialogKeydown(event) {
   if (plannerOpen.value || agendaEditor.value) return;
   const activeDialog = confirmModal.value.visible
@@ -592,8 +573,7 @@ function handleDialogKeydown(event) {
       : movingMenu.value.visible
         ? moveDialogRef.value
         : quickAdd.value.visible ? quickDialogRef.value
-          : monthExpanded.value ? monthDialogRef.value
-            : unclassifiedDialogRef.value;
+          : monthExpanded.value ? monthDialogRef.value : null;
   if (!activeDialog) return;
 
   if (event.key === "Escape") {
@@ -603,7 +583,6 @@ function handleDialogKeydown(event) {
     else if (movingMenu.value.visible) closeMovingMenu();
     else if (quickAdd.value.visible) closeQuickAdd();
     else if (monthExpanded.value) monthExpanded.value = false;
-    else closeUnclassified();
     return;
   }
 
@@ -880,7 +859,7 @@ function onWeekMouseUp() {
   onWeekTouchEnd();
 }
 
-// 普通清单、待分类与四象限共享轻扫状态。
+// 普通清单与四象限共享轻扫状态。
 const todoSwipe = useTodoSwipe({
   isDisabled: isTodoMutating,
   onComplete(todo) {
@@ -927,7 +906,7 @@ async function postponeTodoToTomorrow(todo) {
     });
     invalidatePendingTodoLoads();
     if (result.item) {
-      Object.assign(todo, result.item);
+      Object.assign(todo, boardTodo(result.item));
     }
     setSyncStatus("synced");
     showIslandToast(`已顺延至 ${nextDate.slice(5)}`, "info");
@@ -1095,12 +1074,6 @@ const sortedTodos = computed(() => {
   return [...days.keys()].sort().flatMap(date => orderedTodos(days.get(date), dayOrders.value[date]?.ids));
 });
 const canOrder = computed(() => filter.value === "day" && sortedTodos.value.length > 1);
-const unclassifiedTodos = computed(() => sortedTodos.value.filter(todo => todo.quadrant === null));
-watch(unclassifiedTodos, () => {
-  if (unclassifiedOpen.value && !unclassifiedCovered.value && document.activeElement === document.body) {
-    unclassifiedCloseRef.value?.focus({ preventScroll: true });
-  }
-}, { flush: "post" });
 
 function quadrantTodos(quadrantKey) {
   return sortedTodos.value.filter(todo => todo.quadrant === quadrantKey);
@@ -1254,9 +1227,13 @@ function clearWorkspaceTasks() {
   if (confirmModal.value.visible) handleConfirmResult(false);
   if (editing.value.visible || quickAdd.value.visible) restoreMobileWorkbenchViewport();
   editing.value = { visible: false };
-  quickAdd.value = createQuickAddDraft(2);
+  quickAdd.value = createQuickAddDraft();
   closeMovingMenu();
-  if (unclassifiedOpen.value) closeUnclassified();
+}
+
+// 历史待办和日历事项可能没有象限，映射到看板时保留原始日程和排序。
+function boardTodo(todo) {
+  return todo.quadrant == null ? { ...todo, quadrant: DEFAULT_TODO_QUADRANT } : todo;
 }
 
 async function fetchTodos(options = {}) {
@@ -1288,7 +1265,7 @@ async function fetchTodos(options = {}) {
     loadedTodosWorkspaceId = nextWorkspaceId;
     dayOrders.value = result.orders ?? {};
     taskInterval.value = [start,end];
-    todos.value = props.unifiedAgenda ? result.items.map(asTask) : result.items || [];
+    todos.value = (result.items || []).map(item => boardTodo(props.unifiedAgenda ? asTask(item) : item));
     hasLoadedTodos.value = true;
     todosLoadError.value = "";
     setSyncStatus("synced");
@@ -1437,7 +1414,7 @@ function openCreate(quadrantKey) {
 }
 
 // 快捷添加弹层：默认保留上次选择的象限，保存后关闭。
-async function openQuickAdd(quadrantKey, returnFocus = document.activeElement) {
+async function openQuickAdd(quadrant = DEFAULT_TODO_QUADRANT, returnFocus = document.activeElement) {
   if (quickAdd.value.saving) return;
   if (!loadedTodosWorkspaceId) {
     showCollaborationMessage("待办工作区尚未载入，请刷新后再试。", "info");
@@ -1450,7 +1427,7 @@ async function openQuickAdd(quadrantKey, returnFocus = document.activeElement) {
       showCollaborationMessage("待办清单已变化，请刷新后再试。", "info");
       return;
     }
-    return agenda.create(defaultDate, "", workMode.value === "simple" ? null : (quadrantKey ?? 2));
+    return agenda.create(defaultDate, "", quadrant);
   }
   if (quickAdd.value.visible) {
     quickAddInputRef.value?.focus({ preventScroll: true });
@@ -1458,7 +1435,6 @@ async function openQuickAdd(quadrantKey, returnFocus = document.activeElement) {
     return;
   }
   quickAddReturnFocusElement = returnFocus;
-  const quadrant = workMode.value === "simple" ? null : (quadrantKey ?? quickAdd.value.quadrant ?? 2);
   quickAdd.value = { ...createQuickAddDraft(quadrant), visible: true, todoDate: defaultDate,
     expectedWorkspaceId: loadedTodosWorkspaceId, requestId: todoRequestId() };
   await nextTick();
@@ -1469,7 +1445,7 @@ async function openQuickAdd(quadrantKey, returnFocus = document.activeElement) {
 function closeQuickAdd() {
   if (quickAdd.value.saving) return;
   restoreMobileWorkbenchViewport();
-  quickAdd.value = createQuickAddDraft(quickAdd.value.quadrant);
+  quickAdd.value = createQuickAddDraft();
   restoreFocus(quickAddReturnFocusElement);
 }
 
@@ -1506,10 +1482,10 @@ async function saveQuickTodo() {
     });
     if (quickAdd.value !== draft) return;
     invalidatePendingTodoLoads();
-    if (result.item && !todos.value.some(row => row.id === result.item.id)) todos.value.push(result.item);
+    if (result.item && !todos.value.some(row => row.id === result.item.id)) todos.value.push(boardTodo(result.item));
     dismissAppToast("todo-collaboration");
     restoreMobileWorkbenchViewport();
-    quickAdd.value = createQuickAddDraft(draft.quadrant);
+    quickAdd.value = createQuickAddDraft();
     setSyncStatus("synced");
     restoreFocus(quickAddReturnFocusElement);
     if (result.item && (result.item.todo_date !== selectedDate.value || filter.value === "done")) {
@@ -1747,7 +1723,7 @@ async function toggleComplete(todo) {
       revision: todo.revision
     });
     invalidatePendingTodoLoads();
-    if (result.item) Object.assign(todo, result.item);
+    if (result.item) Object.assign(todo, boardTodo(result.item));
     setSyncStatus("synced");
   } catch (error) {
     await handleTodoMutationError(error);
@@ -1791,7 +1767,7 @@ async function moveTodo(todo, quadrantKey) {
       revision: todo.revision
     });
     invalidatePendingTodoLoads();
-    if (result.item) Object.assign(todo, result.item);
+    if (result.item) Object.assign(todo, boardTodo(result.item));
     dismissAppToast("todo-collaboration");
     setSyncStatus("synced");
   } catch (error) {
@@ -1971,13 +1947,8 @@ async function revealNotificationTodo(target) {
     return;
   }
   selectDate(todo.todo_date);
-  if (todo.quadrant === null && workMode.value === "quadrant" && window.matchMedia(MOBILE_TODO_LAYOUT_MEDIA).matches) {
-    await openUnclassified();
-  } else if (unclassifiedOpen.value) {
-    closeUnclassified();
-  }
   await nextTick();
-  const container = unclassifiedDialogRef.value || todoPageRef.value;
+  const container = todoPageRef.value;
   const cards = container?.querySelectorAll(`[data-todo-id="${todo.id}"]`) || [];
   const card = [...cards].find((element) => element.getClientRects().length > 0);
   if (card) {
@@ -2139,11 +2110,8 @@ async function revealAgenda(key) {
   const task = todos.value.find(row => row.id === key);
   if (!task) return;
   persistentTab.value = false;
-  if (task.quadrant === null && workMode.value === "quadrant" && window.matchMedia(MOBILE_TODO_LAYOUT_MEDIA).matches) {
-    await openUnclassified();
-  }
   await nextTick();
-  const root = unclassifiedDialogRef.value || todoPageRef.value;
+  const root = todoPageRef.value;
   const card = [...(root?.querySelectorAll("[data-todo-id]") || [])]
     .find(el => el.dataset.todoId === key && el.getClientRects().length);
   if (card) {
@@ -2219,7 +2187,7 @@ onUnmounted(() => {
     @choose="editAgenda" @saved="agenda.changed" @refresh="fetchTodos({showLoading:false})" @close="agenda.close" @locate="locateCalendarEntry" />
   <div ref="todoPageRef" class="todo-page todo-modern relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-50/70 dark:bg-slate-950/30"
     :class="{ 'is-simple': workMode === 'simple' }"
-    :inert="quickAdd.visible || unclassifiedOpen || null">
+    :inert="quickAdd.visible || null">
     <!-- 移动端 iOS 灵动岛动态展开胶囊提示 -->
     <Teleport to="body">
       <Transition name="island-capsule">
@@ -2513,12 +2481,6 @@ onUnmounted(() => {
                 :aria-pressed="recent ? undefined : filter === 'open'" @click="togglePending">
                 <component :is="recent ? CalendarCheck2 : Funnel" class="h-4 w-4" aria-hidden="true" /><span>{{ pendingButtonLabel }}</span>
               </button>
-              <button type="button" class="todo-toolbar-action todo-unclassified-trigger" aria-haspopup="dialog"
-                :aria-label="unclassifiedTodos.length ? `待分类，${unclassifiedTodos.length} 项` : '待分类'" @click="openUnclassified($event.currentTarget)">
-                <Inbox class="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>待分类</span>
-                <span v-if="unclassifiedTodos.length" class="todo-toolbar-count" aria-hidden="true">{{ unclassifiedTodos.length }}</span>
-              </button>
               <button type="button" class="todo-toolbar-action todo-view-mode-toggle"
                 :aria-label="viewMode === 'grid' ? '切换为列表清单视图' : '切换为四象限网格视图'"
                 :disabled="modeSwitchDisabled" @click="switchViewMode(viewMode === 'grid' ? 'list' : 'grid')">
@@ -2792,7 +2754,7 @@ onUnmounted(() => {
       </main>
       <div
         v-if="workMode === 'quadrant' && !persistentTab && viewMode === 'grid' && radialAnchor"
-        v-show="!quickAdd.visible && !unclassifiedOpen"
+        v-show="!quickAdd.visible"
         class="todo-radial-host"
         :class="{ 'is-aiming': radialAdd.active }"
         :style="{ left: `${radialAnchor.left}px`, '--todo-radial-top': `${radialAnchor.top}px` }"
@@ -2983,14 +2945,11 @@ onUnmounted(() => {
       <div class="todo-desktop-board">
       <TodoTaskList :recent="recent" v-if="workMode === 'simple'" :can-order="canOrder" @order="openOrder" :items="sortedTodos" title="待办清单" continuous :current-label="recent ? recentLabel : selectedDate === today ? '今天' : selectedDateCompact.date"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
-          @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @classify="openMovingMenu" @postpone="postponeTodoToTomorrow">
+          @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @postpone="postponeTodoToTomorrow">
         <template #persistent><PersistentTodoSection :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" /></template>
       </TodoTaskList>
       <template v-else>
       <PersistentTodoSection compact :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" />
-      <TodoTaskList :recent="recent"  :items="unclassifiedTodos" title="待分类" allow-classify class="todo-unclassified"
-          :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
-          @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @classify="openMovingMenu" @postpone="postponeTodoToTomorrow" />
       <section v-if="viewMode === 'grid'" class="grid min-h-0 min-w-0 flex-1 grid-cols-2 grid-rows-2 gap-3" aria-label="四象限网格">
       <div
         v-for="quadrant in QUADRANTS"
@@ -3183,30 +3142,6 @@ onUnmounted(() => {
 
     <Teleport to="body">
     <div class="todo-page todo-modern todo-overlay-host">
-    <div v-if="unclassifiedOpen" ref="unclassifiedDialogRef" class="todo-centered-backdrop z-[35]"
-      role="dialog" aria-modal="true" aria-labelledby="unclassified-todo-title" :inert="unclassifiedCovered || null"
-      @click.self="closeUnclassified">
-      <TodoTaskList :recent="recent" :items="unclassifiedTodos" title="待分类" mobile allow-classify class="todo-dialog-surface todo-unclassified-dialog"
-        :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
-        @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @classify="openMovingMenu">
-        <template #heading>
-          <div class="flex min-w-0 items-center gap-3">
-            <span class="todo-unclassified-mark" aria-hidden="true"><Inbox class="h-5 w-5" /></span>
-            <div>
-              <h4 id="unclassified-todo-title">待分类</h4>
-              <p v-if="unclassifiedTodos.length" class="todo-unclassified-count">{{ unclassifiedTodos.length }} 项待办</p>
-            </div>
-          </div>
-          <button ref="unclassifiedCloseRef" type="button" class="mobile-icon-button todo-toolbar-action" aria-label="关闭待分类" @click="closeUnclassified">
-            <X class="h-5 w-5" aria-hidden="true" />
-          </button>
-        </template>
-        <template #empty>
-          <span class="todo-unclassified-mark" aria-hidden="true"><Check class="h-5 w-5" /></span>
-          <p>暂无待分类事项</p>
-        </template>
-      </TodoTaskList>
-    </div>
     <div v-if="monthExpanded" id="mobile-todo-month-picker" ref="monthDialogRef" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3" role="dialog" aria-modal="true" aria-labelledby="month-picker-title" @click.self="monthExpanded = false">
       <section class="todo-dialog-surface max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl dark:bg-slate-900">
         <header class="mb-2 flex items-center justify-between text-slate-900 dark:text-slate-100">
@@ -3262,7 +3197,6 @@ onUnmounted(() => {
           <button type="button" class="mobile-icon-button -mr-1 -mt-1" aria-label="关闭移动待办窗口" @click="closeMovingMenu"><X class="h-5 w-5" /></button>
         </div>
         <div class="flex flex-col gap-2">
-          <button type="button" class="min-h-12 rounded-xl border border-slate-300 px-3 text-left text-sm text-slate-700 dark:border-slate-600 dark:text-slate-200" :disabled="movingMenu.todo.quadrant === null" @click="moveTodo(movingMenu.todo, null)">未分类</button>
           <button
             v-for="quadrant in QUADRANTS"
             :key="quadrant.key"
@@ -3380,7 +3314,6 @@ onUnmounted(() => {
         <fieldset v-if="workMode === 'quadrant'" class="todo-quad-picks mt-4" :disabled="editing.saving">
           <legend class="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">所属象限</legend>
           <div class="todo-quad-pick-row">
-            <button type="button" :aria-pressed="editing.quadrant === null" @click="editing.quadrant = null">未分类</button>
             <button
               v-for="quadrant in QUADRANTS"
               :key="quadrant.key"
@@ -3509,7 +3442,6 @@ onUnmounted(() => {
           <fieldset v-if="workMode === 'quadrant'" class="todo-quad-picks todo-quick-desktop-quadrants mt-4" :disabled="quickAdd.saving">
             <legend class="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">所属象限</legend>
             <div class="todo-quad-pick-row">
-              <button type="button" :aria-pressed="quickAdd.quadrant === null" @click="quickAdd.quadrant = null">未分类</button>
               <button
                 v-for="quadrant in QUADRANTS"
                 :key="quadrant.key"
@@ -3526,10 +3458,9 @@ onUnmounted(() => {
             <label v-if="workMode === 'quadrant'" class="todo-quick-option">
               <LayoutGrid class="todo-quick-option-icon" aria-hidden="true" />
               <span id="todo-quick-quadrant-label">所属象限</span>
-              <span class="todo-quick-option-value" aria-hidden="true">{{ QUADRANT_MAP.get(quickAdd.quadrant)?.title ?? '未分类' }}</span>
+              <span class="todo-quick-option-value" aria-hidden="true">{{ QUADRANT_MAP.get(quickAdd.quadrant)?.title }}</span>
               <ChevronDown class="todo-quick-chevron" aria-hidden="true" />
               <select v-model="quickAdd.quadrant" aria-labelledby="todo-quick-quadrant-label" :disabled="quickAdd.saving">
-                <option :value="null">未分类</option>
                 <option v-for="quadrant in QUADRANTS" :key="quadrant.key" :value="quadrant.key">{{ quadrant.title }}</option>
               </select>
             </label>
@@ -3609,7 +3540,6 @@ onUnmounted(() => {
 .todo-preference-status { flex: 0 0 68px; min-height: 44px; font-size: 12px; color: #526174; border: 0; background: transparent; }
 .todo-preference-status:enabled { color: #b42318; text-decoration: underline; }
 .todo-desktop-board { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; gap: 12px; }
-.todo-unclassified { flex: 0 0 150px; }
 :global(html.dark .todo-page .todo-mode-toolbar) { background: #101c2d; border-color: #34445a; }
 :global(html.dark .todo-page .todo-mode-options) { background: #1e293b; }
 :global(html.dark .todo-page .todo-mode-options button) { color: #b4c4d8; }
@@ -3619,7 +3549,6 @@ onUnmounted(() => {
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
   .todo-mode-toolbar { padding-inline: 8px; }
   .todo-mobile > .todo-task-list { margin-top: 8px; }
-  .todo-unclassified { flex-basis: 132px; margin-bottom: 8px; }
 }
 
 /* 高亮描边向内绘制，避免被待办列表滚动容器裁切，同时保持卡片尺寸不变。 */
@@ -5052,7 +4981,6 @@ button.calendar-day:disabled {
   overflow: hidden;
   overscroll-behavior: contain;
 }
-.todo-unclassified-dialog,
 .todo-quick-dialog {
   display: flex;
   flex-direction: column;

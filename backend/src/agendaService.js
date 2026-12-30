@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { addDays, nowInChina, stamp } from "../../shared/calendarEvents.mjs";
+import { DEFAULT_TODO_QUADRANT } from "../../shared/todoPreferences.mjs";
 import { agendaSummary, agendaWindows, selectAgenda } from "../../shared/agendaItems.mjs";
 import { agendaAccess, agendaSourceId } from "./agendaProjection.js";
 import { digest } from "./agendaImportPlan.js";
@@ -187,6 +188,7 @@ async function perform(tx, viewer, access, cmd, now, legacyKey) {
       scope = access.workspace;
     }
     const fields = patchFields(null, cmd.changes);
+    if (cmd.view === "list") fields.quadrant ??= DEFAULT_TODO_QUADRANT;
     checkReminder(null, fields, now);
     const id = legacyKey ? agendaSourceId(legacyKey) : randomUUID();
     if (legacyKey) check(!(await tx.getRecord(id, true)), "旧编号已存在，请刷新后重试", 409);

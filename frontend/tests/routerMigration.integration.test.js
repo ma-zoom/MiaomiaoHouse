@@ -724,12 +724,18 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     const item = { workspace_id: 7, todo_date: date, quadrant: 2, revision: 1, sort_order: 1 };
     fixture.getPersonalTodos.mockResolvedValue({ workspaceId: 7, items: [
       { ...item, id: 1, content: "归还书籍", completed: true },
-      { ...item, id: 2, content: "整理书桌", completed: false }
+      { ...item, id: 2, content: "整理书桌", completed: false, quadrant: null }
     ] });
     const { container } = await mountShell("/personal-todo?fromCalendar=month&date=" + date + "&originDate=" + date,
       user(), createMemoryHistory(), key => key === "personal-todo" ? TodoQuadrantView : probePage(key));
     const get = selector => container.querySelector(selector);
     await vi.waitFor(() => expect(get(".todo-desktop-board")?.textContent).toContain("归还书籍"));
+    expect(get(".todo-unclassified, .todo-unclassified-trigger, .todo-unclassified-dialog")).toBeNull();
+    for (const root of [".todo-desktop-board", ".todo-mobile-quadrants"]) {
+      expect(get(root + ' .is-emerald [data-todo-id="2"]')).not.toBeNull();
+      expect(get(root + ' .is-red [data-todo-id="1"]')).not.toBeNull();
+      expect(get(root).querySelectorAll('[data-todo-id="2"]')).toHaveLength(1);
+    }
     const desktop = get(".todo-bridge .todo-focus-open");
     const mobile = get(".todo-mobile-board-actions .todo-focus-open");
     desktop.click();

@@ -1,4 +1,5 @@
 <script setup>
+import { DEFAULT_TODO_QUADRANT } from "../../../shared/todoPreferences.mjs";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   CalendarDays,
@@ -1867,7 +1868,7 @@ const quickTodoLoading = ref(false);
 const quickTodoTrigger = ref(null);
 const quickTodoInput = ref(null);
 const quickTodoSubmit = ref(null);
-const quickTodoForm = ref({ content: "", quadrant: 4 });
+const quickTodoForm = ref({ content: "", quadrant: DEFAULT_TODO_QUADRANT });
 const TODO_QUADRANTS = [
   { key: 2, label: "重要且紧急", tag: "火急", colorClass: "quadrant-iu" },
   { key: 4, label: "重要不紧急", tag: "重点", colorClass: "quadrant-inu" },
@@ -1888,7 +1889,7 @@ async function openQuickTodo(event) {
     if (!props.canOpenTodos || token !== props.sessionToken || quickTodoRequest.signal.aborted) return;
     if (!workspace?.id) throw new Error("暂时无法读取待办清单，请重试");
     quickTodoForm.value = {
-      content: "", quadrant: 4, expectedWorkspaceId: workspace.id, requestId: todoRequestId(),
+      content: "", quadrant: DEFAULT_TODO_QUADRANT, expectedWorkspaceId: workspace.id, requestId: todoRequestId(),
       todo_date: shanghaiToday(), name: workspace.name
     };
     isQuickTodoOpen.value = true;

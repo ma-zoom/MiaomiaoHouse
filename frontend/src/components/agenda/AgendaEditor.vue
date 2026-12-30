@@ -1,4 +1,5 @@
 <script setup>
+import { DEFAULT_TODO_QUADRANT } from "../../../../shared/todoPreferences.mjs";
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import {
   X,
@@ -50,6 +51,11 @@ const original = ref(initialForm(ctx));
 const draftKey = ref(editorDraftKey(ctx.account, ctx));
 const recovered = readDraft(draftKey.value, entry) ?? ctx.legacy;
 const form = ref(recovered?.form ?? { ...original.value });
+// 旧日程以默认象限显示，只在用户改选时写入，避免影响原有日历记录。
+const selectedQuadrant = computed({
+  get: () => form.value.quadrant ?? DEFAULT_TODO_QUADRANT,
+  set: value => { form.value.quadrant = value; },
+});
 const requestId = ref(recovered?.requestId ?? todoRequestId());
 const scope = ref(recovered?.scope ?? "single");
 if (recovered?.original) original.value = recovered.original;
@@ -509,8 +515,7 @@ onBeforeUnmount(() => {
                       >重复截止日<input type="date" v-model="form.until" :min="form.startDate"
                     /></label>
                     <label
-                      >象限<select v-model="form.quadrant">
-                        <option :value="null">未分类</option>
+                      >象限<select v-model="selectedQuadrant">
                         <option
                           v-for="[id, name] in [
                             [2, '重要且紧急'],

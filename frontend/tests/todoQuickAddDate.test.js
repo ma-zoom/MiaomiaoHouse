@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { DEFAULT_TODO_QUADRANT } from '../../shared/todoPreferences.mjs';
 import { ref, computed, nextTick } from 'vue';
 import { parse, compileScript } from '@vue/compiler-sfc';
 
 const { descriptor } = parse(readFileSync(new URL('../src/components/TodoQuadrantView.vue', import.meta.url), 'utf8'));
 const script = compileScript(descriptor, { id: 'quick-add-date' });
-const names = ['persistentTab', 'createQuickAddDraft', 'quickAdd', 'quickAddReminderTimeMin', 'openQuickAdd', 'closeQuickAdd', 'saveQuickTodo', 'saveQuickTodoOnEnter', 'timeToRemindAt', 'reminderTimeMinFor', 'selectDate'];
+const names = ['boardTodo', 'persistentTab', 'createQuickAddDraft', 'quickAdd', 'quickAddReminderTimeMin', 'openQuickAdd', 'closeQuickAdd', 'saveQuickTodo', 'saveQuickTodoOnEnter', 'timeToRemindAt', 'reminderTimeMinFor', 'selectDate'];
 const code = script.scriptSetupAst.filter(node => node.type === 'VariableDeclaration'
   ? node.declarations.some(d => names.includes(d.id.name))
   : node.type === 'FunctionDeclaration' && names.includes(node.id.name)
@@ -18,7 +19,7 @@ function setup(create) {
   const restoredFocus = [];
   const messages = [];
   const selectedDate = ref('2026-09-11');
-  const context = { ref, computed, nextTick, selectedDate, filter: ref("day"), loadedTodosWorkspaceId: 7,
+  const context = { DEFAULT_TODO_QUADRANT, ref, computed, nextTick, selectedDate, filter: ref("day"), loadedTodosWorkspaceId: 7,
     handleLostWorkspace: () => false, pastReminder: value => !!value && value.slice(0, 16) < '2026-09-11 09:00', todoRequestId: () => "a".repeat(32), props: { sessionToken: 'test' }, todos: ref([]),
     workMode: ref('quadrant'), document: { activeElement: null }, quickAddReturnFocusElement: null,
     restoreFocus(element) { restoredFocus.push(element); },
@@ -33,12 +34,13 @@ function setup(create) {
   return { ...context, calls, restoredFocus, messages };
 }
 
-test('opens on selected day, preserves last quadrant and resets old date on reopen', async () => {
+test('reopening a plain quick add resets both the date and the quadrant', async () => {
   const s = setup();
   const listButton = {};
   await s.api.openQuickAdd(undefined, listButton);
   assert.equal(s.api.quickAdd.value.todoDate, '2026-09-11');
-  s.api.quickAdd.value.quadrant = 3;
+  assert.equal(s.api.quickAdd.value.quadrant, 3);
+  s.api.quickAdd.value.quadrant = 4;
   s.api.quickAdd.value.todoDate = '2026-10-01';
   s.api.quickAdd.value.scheduleExpanded = true;
   s.api.closeQuickAdd(); s.selectedDate.value = '2026-09-12'; await s.api.openQuickAdd();
@@ -48,14 +50,24 @@ test('opens on selected day, preserves last quadrant and resets old date on reop
   assert.equal(s.api.quickAdd.value.scheduleExpanded, false);
 });
 
-test('ordinary list creates an unclassified task without a quadrant choice', async () => {
+test('a targeted add uses its own quadrant, the next plain add defaults to 3', async () => {
+  const s = setup();
+  await s.api.openQuickAdd(1);
+  s.api.quickAdd.value.content = '直接指定';
+  await s.api.saveQuickTodo();
+  assert.equal(s.calls[0].quadrant, 1);
+  await s.api.openQuickAdd();
+  assert.equal(s.api.quickAdd.value.quadrant, 3);
+});
+
+test('ordinary list saves to the default quadrant without prompting', async () => {
   const s = setup();
   s.workMode.value = 'simple';
   await s.api.openQuickAdd();
-  assert.equal(s.api.quickAdd.value.quadrant, null);
+  assert.equal(s.api.quickAdd.value.quadrant, 3);
   s.api.quickAdd.value.content = '普通清单任务';
   await s.api.saveQuickTodo();
-  assert.equal(s.calls[0].quadrant, null);
+  assert.equal(s.calls[0].quadrant, 3);
 });
 
 test('Chinese composition confirmation does not submit a new task', async () => {
@@ -171,7 +183,7 @@ test('the ordinary list dialog rejects empty and duplicate saves, retains failed
   assert.equal(s.calls.length, 2);
   assert.equal(s.calls[1].content, '清单任务');
   assert.equal(s.calls[1].todo_date, '2026-09-11');
-  assert.equal(s.calls[1].quadrant, null);
+  assert.equal(s.calls[1].quadrant, 3);
   assert.equal(s.calls[1].remind_at, null);
   assert.equal(s.api.quickAdd.value.visible, false);
   assert.equal(s.todos.value.length, 1);

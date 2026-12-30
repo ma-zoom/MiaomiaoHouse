@@ -77,7 +77,7 @@ describe("personal todo api", () => {
     await put({ revision: 1, todo_date: "2028-03-01", remind_at: "2028-02-29 16:00:00" }).expect(200);
     await put({ revision: 1, completed: true }).expect(409);
     const moved = (await request(app).get(url).set(auth).expect(200)).body.item;
-    expect(moved).toMatchObject({ id: item.id, revision: 2, todo_date: "2028-03-01", quadrant: null });
+    expect(moved).toMatchObject({ id: item.id, revision: 2, todo_date: "2028-03-01", quadrant: 3 });
     expect((await put({ revision: 2, completed: true }).expect(200)).body.item.reminder_state).toBe("canceled");
     expect((await put({ revision: 3, completed: false }).expect(200)).body.item.reminder_state).toBe("canceled");
     const rows = (await request(app).get(api).set(auth).query({ startDate: "2028-02-29", endDate: "2028-03-01" })).body.items;
@@ -114,14 +114,14 @@ describe("personal todo api", () => {
     }
   });
 
-  it("creates, classifies, edits and carries unclassified tasks without losing reminder or revision data", async () => {
+  it("defaults missing and cleared quadrants to 3 and preserves a chosen quadrant across edits", async () => {
     const { app } = createTestApp();
     const login = await request(app).post("/api/auth/login").send(mamaCredentials()).expect(200);
     const auth = `Bearer ${login.body.token}`;
     const created = await request(app).post("/api/personal-todos").set("Authorization", auth)
       .send({ todo_date: "2026-11-16", quadrant: null, content: "清单任务", remind_at: "2026-11-16 12:30:00" }).expect(201);
     let item = created.body.item;
-    expect(item.quadrant).toBeNull();
+    expect(item.quadrant).toBe(3);
     const classify = await request(app).put(`/api/personal-todos/${item.id}`).set("Authorization", auth)
       .send({ quadrant: 4, revision: item.revision }).expect(200);
     item = classify.body.item;
@@ -130,10 +130,10 @@ describe("personal todo api", () => {
     expect(edited.body.item.quadrant).toBe(4);
     const cleared = await request(app).put(`/api/personal-todos/${item.id}`).set("Authorization", auth)
       .send({ quadrant: null, revision: edited.body.item.revision }).expect(200);
-    expect(cleared.body.item.quadrant).toBeNull();
+    expect(cleared.body.item.quadrant).toBe(3);
     await request(app).post("/api/personal-todos/carryover").set("Authorization", auth).send({ targetDate: "2026-11-17" }).expect(200);
     const list = await request(app).get("/api/personal-todos?startDate=2026-11-17&endDate=2026-11-17").set("Authorization", auth).expect(200);
-    expect(list.body.items[0]).toMatchObject({ id: item.id, quadrant: null, todo_date: "2026-11-17", remind_at: "2026-11-17 12:30:00" });
+    expect(list.body.items[0]).toMatchObject({ id: item.id, quadrant: 3, todo_date: "2026-11-17", remind_at: "2026-11-17 12:30:00" });
     await request(app).delete(`/api/personal-todos/${item.id}?revision=${list.body.items[0].revision}`).set("Authorization", auth).expect(200);
   });
 
