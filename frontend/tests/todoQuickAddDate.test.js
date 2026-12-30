@@ -7,7 +7,7 @@ import { parse, compileScript } from '@vue/compiler-sfc';
 
 const { descriptor } = parse(readFileSync(new URL('../src/components/TodoQuadrantView.vue', import.meta.url), 'utf8'));
 const script = compileScript(descriptor, { id: 'quick-add-date' });
-const names = ['createQuickAddDraft', 'quickAdd', 'quickAddReminderTimeMin', 'openQuickAdd', 'closeQuickAdd', 'saveQuickTodo', 'saveQuickTodoOnEnter', 'timeToRemindAt', 'reminderTimeMinFor', 'selectDate'];
+const names = ['persistentTab', 'createQuickAddDraft', 'quickAdd', 'quickAddReminderTimeMin', 'openQuickAdd', 'closeQuickAdd', 'saveQuickTodo', 'saveQuickTodoOnEnter', 'timeToRemindAt', 'reminderTimeMinFor', 'selectDate'];
 const code = script.scriptSetupAst.filter(node => node.type === 'VariableDeclaration'
   ? node.declarations.some(d => names.includes(d.id.name))
   : node.type === 'FunctionDeclaration' && names.includes(node.id.name)

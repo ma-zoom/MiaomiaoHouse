@@ -20,19 +20,26 @@ function mount(props, slots) {
   return { host, dispose() { app.unmount(); host.remove(); } };
 }
 
-test('continuous groups preserve order within each group and completed items cannot remain carried', async () => {
+test('ordinary carried tasks keep their date grouping and completion behavior', async () => {
   const items = ref([{ id: 1, content: '今天一' }, { id: 2, content: '顺延', carried: 7 },
     { id: 3, content: '今天二' }, { id: 4, content: '完成', completed: true, carried: 9 }]);
   const view = mount(() => ({ items: items.value, continuous: true, mobile: true, currentLabel: '11月17日' }));
   try {
-    assert.deepEqual([...view.host.querySelectorAll('[data-todo-id]')].map(e => e.dataset.todoId), ['2', '1', '3', '4']);
-    assert.deepEqual([...view.host.querySelectorAll('.task-group-heading h3')].map(e => e.textContent), ['顺延待办1', '11月17日2', '已完成1']);
+    assert.deepEqual([...view.host.querySelectorAll('[data-todo-id]')].map(e => e.dataset.todoId), ['1', '2', '3', '4']);
+    assert.deepEqual([...view.host.querySelectorAll('.task-group-heading h3')].map(e => e.textContent), ['11月17日4']);
     assert.deepEqual([...view.host.querySelectorAll('.task-group-heading h3')].map(e => e.getAttribute('aria-label')),
-      ['顺延待办，1 项', '11月17日，2 项', '已完成，1 项']);
+      ['11月17日，4 项']);
+    assert.equal(view.host.querySelector('[data-todo-id="2"] .task-carryover').textContent.trim(), '顺延 7 天');
+    const original = [...view.host.querySelectorAll('[data-todo-id]')];
     items.value[1].completed = true; await nextTick();
     assert.equal(view.host.querySelector('[data-task-group=carried]'), null);
-    assert.equal(view.host.querySelector('[data-task-group=completed] h3').textContent, '已完成2');
-    assert.equal(view.host.querySelector('[data-task-group=completed] h3').getAttribute('aria-label'), '已完成，2 项');
+    assert.equal(view.host.querySelector('[data-task-group=completed]'), null);
+    assert.equal(view.host.querySelectorAll('.task-list-row.is-done').length, 2);
+    assert.equal(view.host.querySelector('[data-task-group=current] h3').textContent, '11月17日4');
+    for (const completed of [true, false]) {
+      items.value[1].completed = completed; await nextTick();
+      [...view.host.querySelectorAll('[data-todo-id]')].forEach((row,i) => assert.equal(row,original[i]));
+    }
     assert.equal(items.value[1].carried, 7, 'grouping must not rewrite task data');
   } finally { view.dispose(); }
 });

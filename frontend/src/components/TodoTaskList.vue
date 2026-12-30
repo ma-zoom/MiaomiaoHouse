@@ -1,5 +1,5 @@
 <script setup>
-import { Check, Circle, Pencil, Plus, Repeat, Move, Trash2, Bell, Loader2 } from "@lucide/vue";
+import { ArrowUpDown, Check, Circle, Pencil, Plus, Repeat, Move, Trash2, Bell, Loader2 } from "@lucide/vue";
 import { computed, inject } from "vue";
 import { TODO_SWIPE, useTodoSwipe } from "../utils/useTodoSwipe.js";
 
@@ -10,6 +10,7 @@ const props = defineProps({
   creating: { type: Boolean, default: false },
   mobile: { type: Boolean, default: false },
   recent: Boolean,
+  canOrder: Boolean,
   continuous: { type: Boolean, default: false },
   currentLabel: { type: String, default: "今天" },
   isMutating: { type: Function, required: true },
@@ -17,26 +18,12 @@ const props = defineProps({
   attribution: { type: Function, required: true },
   carryoverDays: { type: Function, required: true }
 });
-defineEmits(["create", "complete", "edit", "delete", "classify", "postpone"]);
+defineEmits(["order", "create", "complete", "edit", "delete", "classify", "postpone"]);
 const { activeSwipeTodoId, swipeOffsetMap, isTouchSwiping, onTodoTouchStart, onTodoTouchMove,
   onTodoTouchEnd, onTodoTouchCancel, handleSwipeClick, closeSwipeAction } = inject(TODO_SWIPE, null)
   || useTodoSwipe({ isDisabled: id => props.isMutating(id) });
 const bottomComposer = computed(() => props.continuous && props.mobile);
-const groups = computed(() => {
-  if (!props.continuous) return [{ key: "all", items: props.items }];
-  if (props.recent) return [{ key: "current", label: "近期未完成 · " + props.currentLabel, items: props.items }];
-  const carried = [], current = [], completed = [];
-  for (const todo of props.items) {
-    if (todo.completed) completed.push(todo);
-    else if (props.carryoverDays(todo) > 0) carried.push(todo);
-    else current.push(todo);
-  }
-  return [
-    { key: "carried", label: "顺延待办", items: carried },
-    { key: "current", label: props.currentLabel, items: current },
-    { key: "completed", label: "已完成", items: completed }
-  ].filter(group => group.key === "current" || group.items.length);
-});
+const label = computed(() => props.recent ? "近期未完成 · " + props.currentLabel : props.currentLabel);
 </script>
 
 <template>
@@ -49,6 +36,7 @@ const groups = computed(() => {
       </slot>
     </header>
     <div class="task-list-scroll" data-todo-scroll>
+      <slot v-if="continuous" name="persistent" />
       <slot v-if="!bottomComposer" name="create-row" />
       <div v-if="!continuous && !items.length && !creating" class="task-list-empty">
         <slot name="empty">
@@ -57,12 +45,13 @@ const groups = computed(() => {
           <span>{{ allowClassify ? '新事项可以在这里安排分类' : '点击新增，记下第一件事' }}</span>
         </slot>
       </div>
-      <template v-for="group in groups" :key="group.key">
-      <header v-if="continuous" class="task-group-heading" :data-task-group="group.key">
-        <h3 :aria-label="`${group.label}，${group.items.length} 项`">{{ group.label }}<span>{{ group.items.length }}</span></h3>
+      <header v-if="continuous" class="task-group-heading" data-task-group="current">
+        <h3 :aria-label="`${label}，${items.length} 项`">{{ label }}<span>{{ items.length }}</span></h3>
+        <button v-if="canOrder" class="task-order" type="button" aria-label="调整待办顺序" aria-haspopup="dialog"
+          @click="$emit('order', $event.currentTarget)"><ArrowUpDown :size="15" aria-hidden="true" />排序</button>
       </header>
-      <p v-if="continuous && !group.items.length" class="task-group-empty">{{ recent ? '近期没有未完成待办' : items.length ? '暂无新增待办' : '记下一件事，开始今天的安排' }}</p>
-      <article v-for="todo in group.items" :key="todo.id" :data-todo-id="todo.id" class="task-list-row" :class="{ 'is-mobile-row': mobile, 'is-done': todo.completed }">
+      <p v-if="continuous && !items.length" class="task-group-empty">{{ recent ? '近期没有未完成待办' : '记下一件事，开始今天的安排' }}</p>
+      <article v-for="todo in items" :key="todo.id" :data-todo-id="todo.id" class="task-list-row" :class="{ 'is-mobile-row': mobile, 'is-done': todo.completed }">
         <button v-if="mobile" type="button" class="task-swipe-delete" :disabled="isMutating(todo.id) || activeSwipeTodoId !== todo.id || isTouchSwiping"
           :style="{ visibility: (swipeOffsetMap[todo.id] || 0) < 0 ? 'visible' : 'hidden' }"
           :aria-hidden="activeSwipeTodoId !== todo.id || isTouchSwiping" :tabindex="activeSwipeTodoId === todo.id && !isTouchSwiping ? 0 : -1"
@@ -99,7 +88,6 @@ const groups = computed(() => {
         </div>
         </div>
       </article>
-      </template>
     </div>
     <footer v-if="bottomComposer" class="task-list-composer">
       <slot v-if="creating" name="create-row" />
@@ -157,6 +145,8 @@ button:active { background:var(--td-hover,#f0f5f4); }
 .is-unclassified.is-empty .task-list-scroll { display:none; }
 .is-continuous .task-list-scroll { padding:0 0 16px; scrollbar-width:thin; scrollbar-gutter:auto; overflow-anchor:none; }
 .task-group-heading { display:flex; min-height:44px; align-items:center; padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left)); background:var(--td-group-surface,#e9eee7); }
+.task-order { flex:none; min-height:32px; padding:0 8px; font-size:13px; font-weight:600; margin-right:-8px; }
+.is-continuous:has(.is-mobile-row) .task-order { min-height:44px; }
 .task-group-heading h3 { display:flex; align-items:center; gap:12px; margin:0; font-size:15px; line-height:1.4; font-weight:650; }
 .task-group-heading h3 span { font-size:14px; font-weight:500; color:var(--td-group-count,#526f5c); }
 .task-group-empty { margin:0; padding:20px 16px 24px; color:var(--td-muted,#637084); font-size:13px; }

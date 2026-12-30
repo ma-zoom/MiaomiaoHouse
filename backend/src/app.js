@@ -14,6 +14,11 @@ import morgan from "morgan";
 import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
+import { MemoryTodoDayOrders, MySqlTodoDayOrders, saveTodoDayOrder, visibleDayOrders } from "./todoDayOrder.js";
+import { createPersistentTodoRouter } from "./persistentTodoRoutes.js";
+import { MemoryPersistentTodoStore, MySqlPersistentTodoStore } from "./persistentTodoStore.js";
+import { createWatchTodoRouter } from "./watchTodoRoutes.js";
+import { MemoryWatchTodoStore, MySqlWatchTodoStore } from "./watchTodoStore.js";
 import { createRequireAuth, requireSuperAdmin } from "./authMiddleware.js";
 import { CONFIG } from "./config.js";
 import { getPool } from "./db.js";
@@ -615,6 +620,12 @@ export function createApp(options = {}) {
     ? new MySqlDocScheduleCategoryStore(docScheduleStore.pool) : new MemoryDocScheduleCategoryStore(docScheduleStore));
   const personalTodoStore =
     options.personalTodoStore ?? new MySqlPersonalTodoWorkspaceStore(getPool());
+  const dayOrders = options.dayOrders ?? (process.env.NODE_ENV === "test"
+    ? new MemoryTodoDayOrders() : new MySqlTodoDayOrders(getPool()));
+  const persistentTodoStore = options.persistentTodoStore ?? (process.env.NODE_ENV === "test"
+    ? new MemoryPersistentTodoStore() : new MySqlPersistentTodoStore(getPool()));
+  const watchTodoStore = options.watchTodoStore ?? (process.env.NODE_ENV === "test"
+    ? new MemoryWatchTodoStore() : new MySqlWatchTodoStore(getPool()));
   const notificationStore =
     options.notificationStore
     ?? (process.env.NODE_ENV === "test" ? new MemoryNotificationStore() : new MySqlNotificationStore(getPool()));
@@ -852,7 +863,10 @@ export function createApp(options = {}) {
   if (process.env.NODE_ENV !== "test") {
     setupLogger();
     morgan.token("local-date", () => formatLocalTime());
-    morgan.token("private-url", (req) => req.path?.startsWith("/api/menstrual-cycle") ? "/api/menstrual-cycle/[private]" : req.originalUrl);
+    morgan.token("private-url", (req) => {
+      if (req.originalUrl?.startsWith("/api/watch")) return "/api/watch/[private]";
+      return req.path?.startsWith("/api/menstrual-cycle") ? "/api/menstrual-cycle/[private]" : req.originalUrl;
+    });
     app.use(
       morgan("[:local-date] [backend] :method :private-url :status :response-time ms - :res[content-length]", {
         stream: {
@@ -865,6 +879,12 @@ export function createApp(options = {}) {
       })
     );
   }
+
+  app.use("/api/watch", createWatchTodoRouter({
+    links: watchTodoStore, persistentTodoStore, dayOrders,
+    todos: personalTodoStore, agenda: unified ? options.agendaStore : null,
+    roleService, userService, requireAuth, requireMenuAccess
+  }));
 
   app.get("/api/health", async (_req, res) => {
     try {
@@ -2760,7 +2780,7 @@ export function createApp(options = {}) {
   // 迁移与提醒切换完成前，仅在显式传入统一事项存储的环境开放新接口。
   if (options.agendaStore) {
     app.use("/api/agenda", requireAuth, requireAnyMenuAccess("calendar", "personal-todo"),
-      createAgendaRouter({ store: options.agendaStore, roleService, personalTodoStore, reminders: agendaInbox }));
+      createAgendaRouter({ store: options.agendaStore, roleService, personalTodoStore, reminders: agendaInbox, dayOrders }));
   }
   if (unified) {
     const bridge = { store: options.agendaStore, roleService, personalTodoStore, enrich: enrichPersonalTodoActors };
@@ -3112,6 +3132,15 @@ export function createApp(options = {}) {
     }
   });
 
+  app.put("/api/personal-todo-order", requireAuth, requireMenuAccess("personal-todo"),
+    saveTodoDayOrder({
+      store: dayOrders, todos: personalTodoStore, resolveWorkspace: resolvePersonalTodoWorkspace,
+      agenda: unified ? options.agendaStore : null, viewerFor: user => agendaViewer(user, roleService, personalTodoStore)
+    }));
+
+  app.use("/api/persistent-todos", requireAuth, requireMenuAccess("personal-todo"),
+    createPersistentTodoRouter(persistentTodoStore, resolvePersonalTodoWorkspace));
+
   app.get("/api/personal-todo-workspace", requireAuth, requireMenuAccess("personal-todo"), async (req, res, next) => {
     try {
       return res.json({ workspace: await getPublicWorkspaceContext(req) });
@@ -3172,7 +3201,7 @@ export function createApp(options = {}) {
       const result = await personalTodoStore.setSharedMember(
         Number(req.auth.session.user.id),
         targetUserId,
-        { enabled, migrateIncomplete: req.body?.migrateIncomplete === true, agendaStore: agendaServices?.store }
+        { enabled, migrateIncomplete: req.body?.migrateIncomplete === true, agendaStore: agendaServices?.store, watchTodoStore }
       );
       return res.json({
         item: {
@@ -3201,7 +3230,8 @@ export function createApp(options = {}) {
       }
       const workspace = await resolvePersonalTodoWorkspace(req);
       const items = await personalTodoStore.list(workspace.id, startDate, endDate);
-      return res.json({ items: await enrichPersonalTodoActors(items), workspaceId: workspace.id });
+      const orders = await visibleDayOrders(dayOrders, workspace.id, startDate, endDate, items);
+      return res.json({ items: await enrichPersonalTodoActors(items), workspaceId: workspace.id, orders });
     } catch (error) {
       return next(error);
     }

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { visibleDayOrders } from "./todoDayOrder.js";
 import { agendaSourceId } from "./agendaProjection.js";
 import { check } from "./agendaDomain.js";
 import { agendaDetail, listAgenda, mutateAgenda } from "./agendaService.js";
@@ -26,7 +27,7 @@ export async function agendaViewer(user, roleService, personalTodoStore) {
   }
   return viewer;
 }
-export function createAgendaRouter({ store, roleService, personalTodoStore, reminders }) {
+export function createAgendaRouter({ store, roleService, personalTodoStore, reminders, dayOrders }) {
   const router = Router();
   router.use(async (req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -39,7 +40,12 @@ export function createAgendaRouter({ store, roleService, personalTodoStore, remi
   });
   router.get("/", async (req, res, next) => {
     try {
-      res.json(await listAgenda(store, res.locals.agendaViewer, req.query));
+      const result = await listAgenda(store, res.locals.agendaViewer, req.query);
+      if (dayOrders && req.query.view === "list" && result.items && result.workspaceId) {
+        const orders = await visibleDayOrders(dayOrders, result.workspaceId, result.from, result.to, result.items);
+        if (Object.keys(orders).length) result.orders = orders;
+      }
+      res.json(result);
     } catch (error) {
       next(error);
     }

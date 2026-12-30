@@ -43,10 +43,13 @@ vi.mock("../src/api/client.js", () => ({
   getHolidayOverrides: vi.fn(async () => ({ items: [] })),
   getCalendarEvents: fixture.getCalendarEvents,
   getAgenda: fixture.getAgenda, getAgendaEntry: fixture.getAgendaEntry, saveAgenda: fixture.saveAgenda,
+  savePersistentTodoOrder: vi.fn(),
+  getPersistentTodos: vi.fn(async () => ({ workspaceId: 7, items: [{ id: "long-1", content: "长期留意" }] })),
   getPersonalTodoWorkspace: vi.fn(async () => ({ workspace: { id: 7, name: "个人待办", members: [] } })),
   listNotes: vi.fn(), getNote: vi.fn(), updateNote: vi.fn(),
   getTodoPreferences: vi.fn(async () => ({ preferences: { mode: "quadrant", quadrantLayout: "grid" } })),
   getPersonalTodos: fixture.getPersonalTodos,
+  savePersonalTodoOrder: vi.fn(async (_, payload) => ({ ...payload, workspaceId: payload.expectedWorkspaceId, revision: payload.revision+1 })),
   getPersonalTodo: fixture.getPersonalTodo,
   updatePersonalTodo: fixture.updatePersonalTodo,
   getDocScheduleBlocks: fixture.getDocScheduleBlocks,
@@ -602,9 +605,117 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(get(".todo-desktop-summary").children).toHaveLength(1);
     expect(get(".todo-view-options")).toBeNull();
     for (const root of [".todo-mobile", ".todo-desktop-board"]) {
-      expect(get(root + " [data-task-group=current] h3 span").textContent).toBe("0");
-      expect(get(root + " [data-task-group=completed] h3 span").textContent).toBe("1");
+      expect(get(root + " .persistent-section").textContent).toContain("长期留意");
+      expect(get(root + " .persistent-section .task-check")).toBeNull();
+      expect(get(root + " [data-task-group=current] h3 span").textContent).toBe("1");
+      expect(get(root + " [data-task-group=completed]")).toBeNull();
+      expect(get(root + " [data-todo-id='1'].is-done")).not.toBeNull();
     }
+  }, 15000);
+
+  it("长期待办复用排序弹窗且独立于当日顺序和日期", async () => {
+    const { default: TodoQuadrantView } = await import("../src/components/TodoQuadrantView.vue");
+    const { getTodoPreferences, getPersistentTodos, savePersistentTodoOrder, savePersonalTodoOrder } =
+      await import("../src/api/client.js");
+    getTodoPreferences.mockResolvedValueOnce({ preferences: { mode: "simple", quadrantLayout: "grid" } });
+    const items = [1, 2, 3].map(key => ({ id: "long-" + key, content: "长期事项" + key }));
+    getPersistentTodos.mockResolvedValueOnce({ workspaceId: 7, items });
+    savePersistentTodoOrder.mockResolvedValueOnce({ workspaceId: 7, items: [items[1], items[0], items[2]] });
+    const { container } = await mountShell("/personal-todo", user(), createMemoryHistory(),
+      key => key === "personal-todo" ? TodoQuadrantView : probePage(key));
+    const sort = () => container.querySelector('.todo-mobile [aria-label="调整长期待办顺序"]');
+    await vi.waitFor(() => expect(sort()).toBeTruthy());
+    sort().click();
+    await flush();
+    const dialog = document.querySelector(".todo-order[open]");
+    expect(dialog.querySelector("h2").textContent).toBe("长期待办排序");
+    dialog.querySelector('[aria-label="上移 长期事项2"]').click();
+    await flush();
+    dialog.querySelector(".primary").click();
+    await vi.waitFor(() => expect(dialog.open).toBe(false));
+    expect(savePersistentTodoOrder.mock.lastCall[1]).toEqual({
+      expectedWorkspaceId: 7, originalIds: ["long-1", "long-2", "long-3"], ids: ["long-2", "long-1", "long-3"]
+    });
+    expect(savePersonalTodoOrder).not.toHaveBeenCalled();
+    container.querySelector('.todo-mobile-header [aria-label="后一天"]').click();
+    await flush();
+    for (const root of [".todo-mobile", ".todo-desktop-board"]) {
+      const labels = [...container.querySelectorAll(root + " .persistent-section .text")].map(e => e.textContent);
+      expect(labels).toEqual(["长期事项2", "长期事项1", "长期事项3"]);
+    }
+  }, 15000);
+
+  it("电脑和手机共用每日顺序，完成原位更新，保存排序携带工作区和版本", async () => {
+    const { default: TodoQuadrantView } = await import("../src/components/TodoQuadrantView.vue");
+    const { getTodoPreferences, savePersonalTodoOrder } = await import("../src/api/client.js");
+    getTodoPreferences.mockResolvedValueOnce({ preferences: { mode: "simple", quadrantLayout: "grid" } });
+    const date = "2026-10-09";
+    const items = [1,2,3].map(id => ({ id, workspace_id:7, todo_date:date, quadrant:2, revision:1,
+      content:"书籍"+id, completed:id === 2, sort_order:0 }));
+    fixture.getPersonalTodos.mockResolvedValue({ workspaceId:7, items, orders:{ [date]: { revision:2, ids:["3","2","1"] } } });
+    fixture.updatePersonalTodo.mockResolvedValueOnce({ item:{ ...items[2], completed:true, revision:2 } });
+    const { container } = await mountShell("/personal-todo?fromCalendar=month&date="+date+"&originDate="+date,
+      user(), createMemoryHistory(), key => key === "personal-todo" ? TodoQuadrantView : probePage(key));
+    const all = root => [...container.querySelectorAll(root+" .is-continuous [data-todo-id]")];
+    const checkOrder = ids => {
+      for (const root of [".todo-mobile",".todo-desktop-board"]) {
+        expect(all(root).map(el => el.dataset.todoId)).toEqual(ids);
+      }
+    };
+    await vi.waitFor(() => checkOrder(["3","2","1"]));
+    const first = all(".todo-mobile")[0];
+    first.querySelector(".task-check").click();
+    await vi.waitFor(() => expect(first.classList.contains("is-done")).toBe(true));
+    expect(all(".todo-mobile")[0]).toBe(first);
+    checkOrder(["3","2","1"]);
+    container.querySelector(".todo-desktop-board .task-order").click();
+    await flush();
+    const modal = document.querySelector(".todo-order[open]");
+    modal.querySelector('[aria-label="上移 书籍2"]').click();
+    await flush();
+    modal.querySelector(".primary").click();
+    await vi.waitFor(() => checkOrder(["2","3","1"]));
+    expect(savePersonalTodoOrder.mock.lastCall[1]).toEqual({ date, expectedWorkspaceId:7, revision:2, ids:["2","3","1"] });
+    expect(modal.open).toBe(false);
+  }, 15000);
+
+  it("手机四象限切换长期清单时移除中央加号，返回时按当前网格重测并保留滚动位置", async () => {
+    const { default: TodoQuadrantView } = await import("../src/components/TodoQuadrantView.vue");
+    const { container } = await mountShell("/personal-todo", user(), createMemoryHistory(),
+      key => key === "personal-todo" ? TodoQuadrantView : probePage(key));
+    const get = selector => container.querySelector(selector);
+    await vi.waitFor(() => expect(get("#todo-persistent-panel")?.textContent).toContain("长期留意"));
+    const grid = get(".todo-mobile-quadrants");
+    const topLeft = grid.querySelector(".todo-mobile-quadrant-body");
+    const day = get("#todo-day-tab"), persistent = get("#todo-persistent-tab");
+    const panel = tab => get("#" + tab.getAttribute("aria-controls"));
+    get(".todo-page").getBoundingClientRect = () => ({ left:0, top:50 });
+    get(".todo-mobile").getBoundingClientRect = () => ({ top:100, bottom:800 });
+    let height = 640;
+    grid.getBoundingClientRect = () => ({ left:12, top:160, width:366, height });
+    window.dispatchEvent(new Event("resize"));
+    await flush();
+    expect(day.getAttribute("aria-selected")).toBe("true");
+    expect(panel(persistent).style.display).toBe("none");
+    expect(panel(day).querySelector(".persistent-section")).toBeNull();
+    expect(get(".todo-radial-host").style.getPropertyValue("--todo-radial-top")).toBe("430px");
+    topLeft.scrollTop = 37;
+    persistent.click();
+    await flush();
+    expect(panel(day).style.display).toBe("none");
+    expect(panel(persistent).style.display).not.toBe("none");
+    expect(get(".todo-radial-add")).toBeNull();
+    expect(get(".todo-persistent-actions [aria-label='新增长期待办']")).not.toBeNull();
+    expect(get(".todo-desktop-board .persistent-section.compact")).not.toBeNull();
+    height = 600;
+    persistent.dispatchEvent(new KeyboardEvent("keydown", { key:"ArrowLeft", bubbles:true }));
+    await flush();
+    expect(day.getAttribute("aria-selected")).toBe("true");
+    expect(get(".todo-radial-host").style.left).toBe("195px");
+    expect(get(".todo-radial-host").style.getPropertyValue("--todo-radial-top")).toBe("410px");
+    expect(get(".todo-mobile-quadrant-body")).toBe(topLeft);
+    expect(topLeft.scrollTop).toBe(37);
+    expect(panel(persistent).style.display).toBe("none");
   }, 15000);
 
   it("电脑与手机四象限共享未完成筛选，切换时保留整天进度和日期", async () => {
@@ -626,6 +737,10 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     for (const selector of [".todo-desktop-board", ".todo-mobile-quadrants"]) {
       expect(get(selector).textContent).toContain("整理书桌");
       expect(get(selector).textContent).not.toContain("归还书籍");
+    }
+    for (const root of [".todo-mobile", ".todo-desktop-board"]) {
+      expect(container.querySelectorAll(root + " .persistent-section")).toHaveLength(1);
+      expect(get(root + " .persistent-section").textContent).toContain("长期留意");
     }
     expect(mobile.getAttribute("aria-pressed")).toBe("true");
     expect(get(".todo-mobile-board-progress").textContent).toContain("1/2");

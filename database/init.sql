@@ -862,6 +862,16 @@ CREATE TABLE IF NOT EXISTS personal_todo_workspaces (
   INDEX idx_personal_todo_workspace_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 每个账号最多保留一条有效的手表待办链接，仅存凭证摘要
+CREATE TABLE IF NOT EXISTS watch_todo_links (
+  user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  workspace_id BIGINT UNSIGNED NOT NULL,
+  token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  allow_complete TINYINT(1) NOT NULL DEFAULT 0,
+  expires_at_ms BIGINT UNSIGNED NOT NULL,
+  CONSTRAINT fk_watch_link_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS personal_todo_workspace_members (
   workspace_id BIGINT UNSIGNED NOT NULL,
   user_id BIGINT UNSIGNED NOT NULL,
@@ -891,6 +901,30 @@ INSERT INTO personal_todo_workspace_members
 SELECT id, owner_user_id, 'owner', 1, owner_user_id, NOW(3), NOW(3)
   FROM personal_todo_workspaces
 ON DUPLICATE KEY UPDATE member_role = 'owner', is_active = 1, updated_at = NOW(3);
+
+-- 手工顺序按工作区和日期独立保存，不改变任务状态及提醒
+CREATE TABLE IF NOT EXISTS personal_todo_day_orders (
+  workspace_id BIGINT UNSIGNED NOT NULL,
+  todo_date DATE NOT NULL,
+  ordered_ids JSON NOT NULL,
+  revision INT UNSIGNED NOT NULL,
+  PRIMARY KEY (workspace_id, todo_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 长期待办按当前清单独立维护，不参与日期、顺延和完成统计
+CREATE TABLE IF NOT EXISTS personal_persistent_todos (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  workspace_id BIGINT UNSIGNED NOT NULL,
+  content VARCHAR(500) NOT NULL,
+  sort_order INT UNSIGNED NULL,
+  created_by_user_id BIGINT UNSIGNED NOT NULL,
+  request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  deleted_at DATETIME(3) NULL,
+  deleted_by_user_id BIGINT UNSIGNED NULL,
+  UNIQUE KEY uk_persistent_request (workspace_id, created_by_user_id, request_id),
+  INDEX idx_persistent_list (workspace_id, deleted_at, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 创建个人待办（四象限）表，数据归属于工作区并记录真实操作人
 CREATE TABLE IF NOT EXISTS personal_todos (

@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
+  ArrowUpDown,
   ArrowUpLeft,
   ArrowUpRight,
   ArrowDownLeft,
@@ -29,6 +30,7 @@ import {
   RotateCwSquare,
   Users,
   WalletCards,
+  Watch,
   CloudSun,
   Paperclip,
   RotateCcw,
@@ -38,6 +40,7 @@ import {
 
 import {
   getPersonalTodos,
+  savePersonalTodoOrder,
   getPersonalTodo,
   getPersonalTodoWorkspace,
   createPersonalTodo,
@@ -62,10 +65,16 @@ import { useAgendaActions } from "./agenda/useAgendaActions.js";
 import { getAgenda, getLegacyAgendaEntry, saveAgenda } from "../api/client.js";
 import { asTask, agendaTarget, carryoverItems, readAgendaList, recentAgenda, taskDays, taskInfo } from "../utils/agendaItems.js";
 import TodoTaskList from "./TodoTaskList.vue";
+import TodoOrderDialog from "./TodoOrderDialog.vue";
+import { orderedTodos } from "../../../shared/todoOrder.mjs";
+import PersistentTodoSection from "./PersistentTodoSection.vue";
+import { usePersistentTodos } from "../utils/usePersistentTodos.js";
 import TodoMobileMoreMenu from "./TodoMobileMoreMenu.vue";
+import WatchTodoSettings from "./WatchTodoSettings.vue";
 import { TODO_SWIPE, useTodoSwipe } from "../utils/useTodoSwipe.js";
 import { useTodoPreferences } from "../utils/useTodoPreferences.js";
 
+const watchSettings = ref(null);
 const props = defineProps({
   notificationTarget: { type: Object, default: null },
   unifiedAgenda: Boolean,
@@ -221,10 +230,14 @@ function returnCalendar() {
   else emit("navigate", "calendar", { query: { view: origin.value.view, date: origin.value.date } });
 }
 const todos = ref([]);
+const dayOrders = ref({});
+const orderDialog = ref(null);
 const emptyWorkspace = () => ({
   id: null, name: "个人待办", isShared: false, memberRole: "owner", memberCount: 1, members: []
 });
 const workspace = ref(emptyWorkspace());
+const persistent = usePersistentTodos(props, handleLostWorkspace);
+let latestWorkspaceRequestId = 0;
 const agenda = useAgendaActions(
   props, "list", computed(() => workspace.value?.id ? workspace.value : null),
   () => fetchTodos({ showLoading: false }), selectDate
@@ -261,6 +274,17 @@ const visibleMonth = ref(selectedDate.value.slice(0, 7));
 const todoPreferences = useTodoPreferences(props, () => !modeSwitchDisabled.value);
 const workMode = computed(() => todoPreferences.preferences.value.mode);
 const viewMode = computed(() => todoPreferences.preferences.value.quadrantLayout);
+// 只在手机四象限内切换，不改动账号保存的网格、列表偏好。
+const persistentTab = ref(false);
+const persistentToolbar = ref(null);
+
+function navigateBoardTabs(event, showPersistent) {
+  if (modeSwitchDisabled.value) return;
+  persistentTab.value = showPersistent;
+  event.currentTarget.querySelectorAll('[role="tab"]')[showPersistent ? 1 : 0]?.focus({ preventScroll: true });
+}
+
+watch(workMode, () => { persistentTab.value = false; });
 const preferenceStatusLabel = computed(() => ({
   loading: "正在同步", saving: "保存中", saved: "已记住", error: "未同步"
 })[todoPreferences.status.value]);
@@ -868,7 +892,7 @@ const todoSwipe = useTodoSwipe({
 provide(TODO_SWIPE, todoSwipe);
 const { activeSwipeTodoId, swipeOffsetMap, isTouchSwiping, onTodoTouchStart, onTodoTouchMove,
   onTodoTouchEnd, onTodoTouchCancel, closeSwipeAction, handleSwipeClick } = todoSwipe;
-watch([selectedDate, workMode, viewMode], () => {
+watch([selectedDate, workMode, viewMode, persistentTab], () => {
   onTodoTouchCancel();
   closeSwipeAction();
 });
@@ -1061,7 +1085,16 @@ const selectedTodos = computed(() => {
   if (filter.value === "done") return rows.filter(row => row.completed);
   return rows;
 });
-const sortedTodos = computed(() => [...selectedTodos.value].sort(compareTodos));
+const sortedTodos = computed(() => {
+  if (!recent.value) return orderedTodos(selectedTodos.value, dayOrders.value[selectedDate.value]?.ids);
+  const days = new Map();
+  for (const row of selectedTodos.value) {
+    if (!days.has(row.todo_date)) days.set(row.todo_date, []);
+    days.get(row.todo_date).push(row);
+  }
+  return [...days.keys()].sort().flatMap(date => orderedTodos(days.get(date), dayOrders.value[date]?.ids));
+});
+const canOrder = computed(() => filter.value === "day" && sortedTodos.value.length > 1);
 const unclassifiedTodos = computed(() => sortedTodos.value.filter(todo => todo.quadrant === null));
 watch(unclassifiedTodos, () => {
   if (unclassifiedOpen.value && !unclassifiedCovered.value && document.activeElement === document.body) {
@@ -1069,20 +1102,50 @@ watch(unclassifiedTodos, () => {
   }
 }, { flush: "post" });
 
-function compareTodos(a, b) {
-  if (a.entry && b.entry) {
-    const order = { allDay:0, timed:1, date:2 };
-    return (recent.value && a.todo_date.localeCompare(b.todo_date)) || (a.completed - b.completed)
-      || order[a.entry.kind] - order[b.entry.kind] || (a.entry.start || "").localeCompare(b.entry.start || "")
-      || a.sort_order - b.sort_order || a.id.localeCompare(b.id);
-  }
-  return (recent.value && a.todo_date.localeCompare(b.todo_date)) || (a.completed - b.completed) || (a.sort_order - b.sort_order) || (a.id - b.id);
+function quadrantTodos(quadrantKey) {
+  return sortedTodos.value.filter(todo => todo.quadrant === quadrantKey);
 }
 
-function quadrantTodos(quadrantKey) {
-  return selectedTodos.value
-    .filter((t) => t.quadrant === quadrantKey)
-    .sort(compareTodos);
+function openOrder(origin) {
+  if (!canOrder.value || modeSwitchDisabled.value) return;
+  if (!loadedTodosWorkspaceId || loadedTodosWorkspaceId !== Number(workspace.value.id)) {
+    showCollaborationMessage("清单尚未同步，请刷新后重试。", "error");
+    return;
+  }
+  closeSwipeAction();
+  const date = selectedDate.value;
+  const expectedWorkspaceId = loadedTodosWorkspaceId;
+  const revision = dayOrders.value[date]?.revision ?? 0;
+  orderDialog.value.open(sortedTodos.value, {
+    title: "待办排序", date, shared: workspace.value.isShared,
+    onSave: ids => saveOrder({ date, expectedWorkspaceId, revision, ids })
+  }, origin);
+}
+
+function openPersistentOrder(origin) {
+  const { workspaceId, shared, items, status } = persistent.list;
+  if (status !== "ready" || !workspaceId || workspaceId !== Number(workspace.value.id)) return;
+  closeSwipeAction();
+  orderDialog.value.open(items, {
+    title: "长期待办排序", shared,
+    onSave: (ids, originalIds) => persistent.reorder(workspaceId, originalIds, ids)
+  }, origin);
+}
+
+watch(() => persistent.list.workspaceId, (next, previous) => {
+  if (previous && previous !== next) orderDialog.value?.close();
+}, { flush: "sync" });
+
+async function saveOrder(payload) {
+  try {
+    const result = await savePersonalTodoOrder(props.sessionToken, payload);
+    if (loadedTodosWorkspaceId !== result.workspaceId) return;
+    invalidatePendingTodoLoads();
+    dayOrders.value[result.date] = { ids: result.ids, revision: result.revision };
+    setSyncStatus("synced");
+  } catch (error) {
+    if (!handleLostWorkspace(error)) throw error;
+  }
 }
 
 function quadrantCount(key) {
@@ -1098,7 +1161,7 @@ const dayCompletionRate = computed(() => (
 ));
 
 const selectedCarryoverCount = computed(() => (
-  selectedTodos.value.filter((todo) => carryoverDays(todo) > 0).length
+  selectedTodos.value.filter((todo) => !todo.completed && carryoverDays(todo) > 0).length
 ));
 
 const selectedReminders = computed(() => (
@@ -1158,7 +1221,7 @@ const editingReminderTimeMin = computed(() => reminderTimeMinFor(editing.value.t
 const quickAddReminderTimeMin = computed(() => reminderTimeMinFor(quickAdd.value.todoDate));
 
 function carryoverDays(todo) {
-  if (!todo.carryover_since || todo.completed) return 0;
+  if (!todo.carryover_since) return 0;
   const from = parseDateKey(todo.carryover_since);
   const to = parseDateKey(todo.todo_date);
   return Math.round((to - from) / 86400000);
@@ -1178,6 +1241,10 @@ function setSyncStatus(status) {
 }
 
 function clearWorkspaceTasks() {
+  latestWorkspaceRequestId++;
+  persistent.reset();
+  orderDialog.value?.close();
+  dayOrders.value = {};
   plannerOpen.value = false;
   workspace.value = emptyWorkspace();
   workspaceLoadStatus.value = "loading";
@@ -1219,6 +1286,7 @@ async function fetchTodos(options = {}) {
       void fetchWorkspace();
     }
     loadedTodosWorkspaceId = nextWorkspaceId;
+    dayOrders.value = result.orders ?? {};
     taskInterval.value = [start,end];
     todos.value = props.unifiedAgenda ? result.items.map(asTask) : result.items || [];
     hasLoadedTodos.value = true;
@@ -1249,13 +1317,19 @@ async function fetchTodos(options = {}) {
 }
 
 async function fetchWorkspace() {
+  const requestId = ++latestWorkspaceRequestId;
   if (workspaceLoadStatus.value !== "ready") workspaceLoadStatus.value = "loading";
   try {
     const result = await getPersonalTodoWorkspace(props.sessionToken);
-    if (result.workspace) workspace.value = result.workspace;
+    if (requestId !== latestWorkspaceRequestId) return true;
+    if (!result.workspace?.id) throw new Error("无法读取当前待办清单。");
+    workspace.value = result.workspace;
     workspaceLoadStatus.value = "ready";
-    return true;
+    return await persistent.load(result.workspace);
   } catch (error) {
+    if (requestId !== latestWorkspaceRequestId) return true;
+    if (error?.status === 401 || error?.status === 403) persistent.reset();
+    persistent.list.status = "error";
     workspaceLoadStatus.value = "error";
     showCollaborationMessage(error?.message || "共同待办状态加载失败。请稍后重试。", "error");
     return false;
@@ -1326,6 +1400,7 @@ async function handleTodoMutationError(error) {
 }
 
 function selectDate(key) {
+  persistentTab.value = false;
   filter.value = "day";
   selectedDate.value = key;
   visibleMonth.value = key.slice(0, 7);
@@ -1945,8 +2020,13 @@ function syncRadialAnchor() {
   radialAnchor.value = next;
 }
 
-watch([mobileWorkbenchRef, radialStageRef], ([workbench, stage], _, onCleanup) => {
+// 标签切换保留两个面板的滚动位置，返回时在 DOM 更新后重测网格中心。
+watch([mobileWorkbenchRef, radialStageRef, persistentTab], ([workbench, stage, hidden], _, onCleanup) => {
   clearRadialGesture();
+  if (hidden) {
+    radialAnchor.value = null;
+    return;
+  }
   syncRadialAnchor();
   if (!workbench || !stage || typeof ResizeObserver === "undefined") return;
   const observer = new ResizeObserver(syncRadialAnchor);
@@ -2058,6 +2138,7 @@ async function revealAgenda(key) {
   if (!key || !props.unifiedAgenda) return;
   const task = todos.value.find(row => row.id === key);
   if (!task) return;
+  persistentTab.value = false;
   if (task.quadrant === null && workMode.value === "quadrant" && window.matchMedia(MOBILE_TODO_LAYOUT_MEDIA).matches) {
     await openUnclassified();
   }
@@ -2100,6 +2181,7 @@ onMounted(() => {
   window.visualViewport?.addEventListener("resize", syncRadialAnchor);
 });
 onUnmounted(() => {
+  latestWorkspaceRequestId++;
   unlistenTodos();
   notificationNavigation++;
   clearRadialGesture();
@@ -2127,6 +2209,8 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <TodoOrderDialog ref="orderDialog" @refresh="refreshPageData" />
+  <WatchTodoSettings ref="watchSettings" :session-token="sessionToken" />
   <TodoPlanner v-if="plannerOpen" :rows="sortedTodos" :filter="filter" :today="today" :date="selectedDate"
     :label="plannerLabel" :quadrants="QUADRANTS" :overrides="shiftRules" :ready="rulesReady"
     :move="movePlanned" :reload="() => fetchTodos({ showLoading: false })"
@@ -2291,6 +2375,10 @@ onUnmounted(() => {
         </button>
         <TodoMobileMoreMenu :disabled="!todoPreferences.ready.value" :has-preference-error="todoPreferences.status.value === 'error'">
           <template #default="{ close }">
+            <button v-if="workMode === 'quadrant' && !persistentTab && canOrder" type="button" role="menuitem" class="todo-more-action"
+              aria-label="调整待办顺序" aria-haspopup="dialog" :disabled="modeSwitchDisabled" @click="close(); openOrder()">
+              <ArrowUpDown :size="16" />待办排序
+            </button>
             <button type="button" role="menuitem" class="todo-more-action tp-open" :disabled="modeSwitchDisabled"
               @click="close(); plannerOpen=true"><CalendarDays class="h-4 w-4"/>筛选与改期</button>
             <button v-if="filter !== 'backlog'" type="button" role="menuitem" class="todo-more-action" :disabled="modeSwitchDisabled"
@@ -2312,6 +2400,8 @@ onUnmounted(() => {
               <Loader2 v-if="carryoverAction.loading" class="h-4 w-4 animate-spin" /><Repeat v-else class="h-4 w-4" />顺延昨日未完成
             </button>
             <div class="todo-more-separator" role="separator"></div>
+            <button type="button" role="menuitem" class="todo-more-action" aria-haspopup="dialog"
+              @click="close(); watchSettings.open()"><Watch :size="16" />手表访问</button>
             <button type="button" role="menuitem" class="todo-more-action" :disabled="pageRefreshLoading"
               aria-label="强制刷新当前页面，获取最新前端版本" @click="close(); forceRefreshPage()">
               <Loader2 v-if="pageRefreshLoading" class="h-4 w-4 animate-spin" /><RotateCwSquare v-else class="h-4 w-4" />{{ pageRefreshLoading ? '正在刷新…' : '强制刷新页面' }}
@@ -2332,6 +2422,10 @@ onUnmounted(() => {
         <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')"><ListIcon class="h-4 w-4" />普通清单</button>
       </div>
       <div class="todo-bridge">
+        <button v-if="workMode === 'quadrant' && canOrder" type="button" :disabled="modeSwitchDisabled"
+          aria-label="调整待办顺序" aria-haspopup="dialog" @click="openOrder($event.currentTarget)">
+          <ArrowUpDown :size="15" />排序
+        </button>
         <button v-if="!recent" type="button" class="todo-focus-open" :aria-pressed="filter === 'open'"
           :disabled="modeSwitchDisabled" @click="togglePending">
           <Funnel :size="15" />{{ pendingButtonLabel }}
@@ -2344,6 +2438,7 @@ onUnmounted(() => {
           @click="recent ? goToday() : applyFilter('backlog', addDays(today,-1))">
           {{ recent ? "回今天" : "遗留待办" }}
         </button>
+        <button type="button" aria-haspopup="dialog" @click="watchSettings.open()"><Watch :size="15" />手表访问</button>
         <button v-if="origin" type="button" @click="returnCalendar"><ChevronLeft :size="15" />返回原日历</button>
         <button v-if="canOpenCalendar" type="button" @click="openCalendar()"><CalendarDays :size="15" />在日历查看这天</button>
       </div>
@@ -2386,38 +2481,37 @@ onUnmounted(() => {
         ref="mobileWorkbenchRef"
         class="todo-mobile todo-mobile-only min-h-0 flex-1 md:hidden"
       >
-        <TodoTaskList :recent="recent" v-if="workMode === 'simple'" :items="sortedTodos" title="待办清单" mobile continuous :current-label="recent ? recentLabel : selectedDate === today ? '今天' : selectedDateCompact.date"
+        <TodoTaskList :recent="recent" v-if="workMode === 'simple'" :can-order="canOrder" @order="openOrder" :items="sortedTodos" title="待办清单" mobile continuous :current-label="recent ? recentLabel : selectedDate === today ? '今天' : selectedDateCompact.date"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
-          @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @postpone="postponeTodoToTomorrow" />
+          @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @postpone="postponeTodoToTomorrow">
+          <template #persistent><PersistentTodoSection :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" /></template>
+        </TodoTaskList>
         <template v-else>
           <div class="todo-mobile-board-title shrink-0">
-            <div class="todo-mobile-board-heading flex items-center gap-2">
-              <div class="relative flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
-                <svg class="h-5 w-5 -rotate-90 transform" viewBox="0 0 24 24">
-                  <circle cx="12" cy="12" r="9.5" class="stroke-slate-200 dark:stroke-slate-800" stroke-width="2.5" fill="none" />
-                  <circle
-                    cx="12" cy="12" r="9.5"
-                    class="todo-progress-ring stroke-indigo-600 dark:stroke-indigo-400"
-                    stroke-width="2.5"
-                    stroke-linecap="round"
-                    fill="none"
-                    stroke-dasharray="59.7"
-                    :stroke-dashoffset="59.7 * (1 - (dayStats.total ? Math.min(1, dayStats.done / dayStats.total) : 0))"
-                  />
-                </svg>
-                <span v-if="dayStats.total > 0 && dayStats.done === dayStats.total" class="absolute text-[8px] font-bold text-emerald-500">✓</span>
-              </div>
-              <span class="todo-mobile-board-ribbon">
-                <template v-if="filter !== 'day'">{{ filterTitle }}</template>
-                <template v-else-if="selectedDate === today">{{ viewMode === 'grid' ? '今日四象限' : '今日待办清单' }}</template>
-                <template v-else><span>{{ selectedDateCompact.date }}</span><wbr><span>{{ viewMode === 'grid' ? '四象限' : '清单' }}</span></template>
-              </span>
-              <span class="todo-mobile-board-progress">{{ recent ? dayStats.pending + " 项" : "已完成 " + dayStats.done + "/" + dayStats.total }}</span>
+            <div class="todo-board-tabs" role="tablist" aria-label="四象限待办分类"
+              @keydown.left.prevent="navigateBoardTabs($event, !persistentTab)"
+              @keydown.right.prevent="navigateBoardTabs($event, !persistentTab)"
+              @keydown.home.prevent="navigateBoardTabs($event, false)"
+              @keydown.end.prevent="navigateBoardTabs($event, true)">
+              <button id="todo-day-tab" type="button" role="tab" aria-controls="todo-day-panel"
+                :aria-selected="!persistentTab" :tabindex="persistentTab ? -1 : 0"
+                :disabled="modeSwitchDisabled" @click="persistentTab = false">
+                <span>{{ filter !== 'day' ? filterTitle : selectedDate === today ? '今日待办' : '当日待办' }}</span>
+                <small class="todo-mobile-board-progress">{{ recent ? dayStats.pending + " 项" : "已完成 " + dayStats.done + "/" + dayStats.total }}</small>
+              </button>
+              <button id="todo-persistent-tab" type="button" role="tab" aria-controls="todo-persistent-panel"
+                :aria-selected="persistentTab" :tabindex="persistentTab ? 0 : -1"
+                :disabled="modeSwitchDisabled" @click="persistentTab = true">
+                <span>长期待办</span>
+                <small>{{ persistent.list.status === "error" ? "读取失败" : persistent.list.status === "loading" ? "读取中" : "共 " + persistent.list.items.length + " 项" }}</small>
+              </button>
             </div>
-            <div class="todo-mobile-board-actions flex shrink-0 items-center gap-2">
+            <div v-show="persistentTab" ref="persistentToolbar" class="todo-persistent-actions"></div>
+            <div v-show="!persistentTab" class="todo-mobile-board-actions flex shrink-0 items-center gap-2">
               <button type="button" class="todo-toolbar-action todo-focus-open" :disabled="modeSwitchDisabled"
+                :aria-label="pendingButtonLabel" :title="pendingButtonLabel"
                 :aria-pressed="recent ? undefined : filter === 'open'" @click="togglePending">
-                <Funnel v-if="!recent" class="h-4 w-4" aria-hidden="true" />{{ pendingButtonLabel }}
+                <component :is="recent ? CalendarCheck2 : Funnel" class="h-4 w-4" aria-hidden="true" /><span>{{ pendingButtonLabel }}</span>
               </button>
               <button type="button" class="todo-toolbar-action todo-unclassified-trigger" aria-haspopup="dialog"
                 :aria-label="unclassifiedTodos.length ? `待分类，${unclassifiedTodos.length} 项` : '待分类'" @click="openUnclassified($event.currentTarget)">
@@ -2434,6 +2528,11 @@ onUnmounted(() => {
             </div>
           </div>
 
+        <div v-show="persistentTab" id="todo-persistent-panel" role="tabpanel" aria-labelledby="todo-persistent-tab" class="todo-board-panel">
+          <PersistentTodoSection :toolbar="persistentToolbar" :list="persistent.list" :save="persistent.save"
+            @order="openPersistentOrder" @retry="fetchWorkspace" />
+        </div>
+        <div v-show="!persistentTab" id="todo-day-panel" role="tabpanel" aria-labelledby="todo-day-tab" class="todo-board-panel">
         <template v-if="viewMode === 'grid'">
           <section
             ref="radialStageRef"
@@ -2688,10 +2787,11 @@ onUnmounted(() => {
               @click="openQuickAdd(undefined, $event.currentTarget)">添加待办…</button>
           </footer>
         </template>
+        </div>
         </template>
       </main>
       <div
-        v-if="workMode === 'quadrant' && viewMode === 'grid' && radialAnchor"
+        v-if="workMode === 'quadrant' && !persistentTab && viewMode === 'grid' && radialAnchor"
         v-show="!quickAdd.visible && !unclassifiedOpen"
         class="todo-radial-host"
         :class="{ 'is-aiming': radialAdd.active }"
@@ -2881,10 +2981,13 @@ onUnmounted(() => {
       </div>
 
       <div class="todo-desktop-board">
-      <TodoTaskList :recent="recent" v-if="workMode === 'simple'" :items="sortedTodos" title="待办清单" continuous :current-label="recent ? recentLabel : selectedDate === today ? '今天' : selectedDateCompact.date"
+      <TodoTaskList :recent="recent" v-if="workMode === 'simple'" :can-order="canOrder" @order="openOrder" :items="sortedTodos" title="待办清单" continuous :current-label="recent ? recentLabel : selectedDate === today ? '今天' : selectedDateCompact.date"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
-          @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @classify="openMovingMenu" @postpone="postponeTodoToTomorrow" />
+          @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @classify="openMovingMenu" @postpone="postponeTodoToTomorrow">
+        <template #persistent><PersistentTodoSection :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" /></template>
+      </TodoTaskList>
       <template v-else>
+      <PersistentTodoSection compact :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" />
       <TodoTaskList :recent="recent"  :items="unclassifiedTodos" title="待分类" allow-classify class="todo-unclassified"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
           @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @classify="openMovingMenu" @postpone="postponeTodoToTomorrow" />
@@ -4408,30 +4511,6 @@ html.dark .todo-edit-header-button.is-cancel {
   padding: 5px 2px 4px;
 }
 
-.todo-mobile-board-ribbon {
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  padding: 0 12px 0 10px;
-  border: 1.5px solid var(--todo-mobile-border-strong);
-  border-left-width: 3px;
-  border-radius: 2px 12px 12px 2px;
-  color: var(--todo-mobile-ink);
-  background: var(--todo-mobile-paper-bg);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-}
-
-.todo-mobile-board-progress {
-  padding-right: 4px;
-  color: var(--todo-mobile-muted);
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
 .todo-mobile-quadrants > article:nth-child(4) .todo-mobile-quadrant-body {
   padding-bottom: 42px;
 }
@@ -4862,8 +4941,7 @@ button.calendar-day:disabled {
   color: var(--todo-mobile-ink);
 }
 
-:global(html.dark .mobile-date-summary),
-:global(html.dark .todo-mobile-board-progress) {
+:global(html.dark .mobile-date-summary) {
   color: var(--todo-mobile-muted);
 }
 
@@ -4885,12 +4963,6 @@ button.calendar-day:disabled {
 :global(html.dark .todo-mobile-week-day.is-touch-focused) {
   border-color: #5eead4 !important;
   box-shadow: 0 10px 24px rgba(94, 234, 212, 0.35), 0 2px 8px rgba(0, 0, 0, 0.4);
-}
-
-:global(html.dark .todo-mobile-board-ribbon) {
-  border-color: var(--todo-mobile-border-strong);
-  color: var(--todo-mobile-ink);
-  background: var(--todo-mobile-paper-bg);
 }
 
 :global(html.dark .todo-mobile-quadrant-card) {
@@ -5090,12 +5162,6 @@ button.calendar-day:disabled {
   .todo-mobile-paper-row, .todo-mobile-list-row { transition: none !important; }
 }
 
-/* 微型闭合活动进度环 (Activity Ring) */
-.todo-progress-ring {
-  transition: stroke-dashoffset 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
-  transform-origin: center;
-}
-
 /* 顶部灵动岛展开胶囊 (Dynamic Island Capsule Toast) */
 .todo-island-toast-wrapper {
   top: max(12px, env(safe-area-inset-top, 12px));
@@ -5193,7 +5259,7 @@ html.dark .todo-island-toast {
   html.dark .todo-mobile-quadrant-header > div { color: var(--quadrant-accent); }
   .todo-mobile-quadrant-header p { font-size: 12px; opacity: 1; color: var(--todo-mobile-muted); }
   .todo-mobile-paper-content { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif; font-size: 15px; font-weight: 600; line-height: 1.65; letter-spacing: .015em; }
-  .todo-mobile-week-label, .todo-mobile-board-progress, .mobile-date-summary,
+  .todo-mobile-week-label, .mobile-date-summary,
   .todo-carryover-chip, .todo-reminder-chip { font-size: 12px; }
   .todo-empty-hint { color: var(--todo-mobile-muted); font-size: 13px; gap: 5px; }
   .todo-empty-hint::before, .todo-empty-hint::after { width: 8px; flex-shrink: 0; }
@@ -5218,16 +5284,6 @@ html.dark .todo-island-toast {
     --todo-mobile-border: var(--mobile-border, #314259);
   }
   .todo-mobile-board-title { min-height: 44px; padding: 4px 0; }
-  .todo-mobile-board-heading { min-width: 0; gap: 6px; }
-  .todo-mobile-board-ribbon {
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    font-size: 14px;
-    white-space: nowrap;
-  }
-  .todo-mobile-board-progress { padding: 0; white-space: nowrap; }
   .todo-mobile-quadrants { gap: 10px; padding-top: 0; }
   .todo-mobile-paperclips { display: none; }
   .todo-mobile-quadrant-card { border-width: 1px; }
@@ -5284,12 +5340,12 @@ html.dark .todo-island-toast {
   position: absolute;
   z-index: 30;
   top: var(--todo-radial-top);
-  top: min(var(--todo-radial-top), max(0px, calc(100% - 146px - env(safe-area-inset-bottom))));
   width: 0;
   height: 0;
   pointer-events: none;
 }
-.todo-radial-add {
+/* 加号独占拖动手势，覆盖页面按钮的通用 touch-action，避免系统滚动提前取消选区。 */
+.todo-page .todo-radial-add {
   pointer-events: auto;
   position: absolute;
   left: 0;
@@ -5332,6 +5388,8 @@ html.dark .todo-island-toast {
 }
 .todo-radial-host.is-aiming .todo-radial-add { box-shadow: 0 0 0 8px rgba(46, 230, 200, 0.24), 0 0 32px rgba(46, 230, 200, 0.72); }
 .todo-radial-arrow {
+  --arrow-x: 74px;
+  --arrow-y: 74px;
   position: absolute;
   left: 0;
   top: 0;
@@ -5343,10 +5401,10 @@ html.dark .todo-island-toast {
   color: #fff;
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
 }
-.todo-radial-arrow.is-up-left { transform: translate(calc(-50% - 74px), calc(-50% - 74px)); }
-.todo-radial-arrow.is-up-right { transform: translate(calc(-50% + 74px), calc(-50% - 74px)); }
-.todo-radial-arrow.is-down-left { transform: translate(calc(-50% - 74px), calc(-50% + 74px)); }
-.todo-radial-arrow.is-down-right { transform: translate(calc(-50% + 74px), calc(-50% + 74px)); }
+.todo-radial-arrow.is-up-left { transform: translate(calc(-50% - var(--arrow-x)), calc(-50% - var(--arrow-y))); }
+.todo-radial-arrow.is-up-right { transform: translate(calc(-50% + var(--arrow-x)), calc(-50% - var(--arrow-y))); }
+.todo-radial-arrow.is-down-left { transform: translate(calc(-50% - var(--arrow-x)), calc(-50% + var(--arrow-y))); }
+.todo-radial-arrow.is-down-right { transform: translate(calc(-50% + var(--arrow-x)), calc(-50% + var(--arrow-y))); }
 .todo-radial-arrow.is-red { background: #fb7185; }
 .todo-radial-arrow.is-blue { background: #60a5fa; }
 .todo-radial-arrow.is-amber { background: #fbbf24; color: #3b2a08; }
@@ -5365,6 +5423,14 @@ html.dark .todo-island-toast {
   line-height: 1.3;
   white-space: nowrap;
   transform: translateX(-50%);
+}
+/* 矮横屏收紧箭头的纵向距离，左右让出提示空间，加号仍对齐网格交点。 */
+@media (max-height: 500px) {
+  .todo-radial-arrow {
+    --arrow-x: 104px;
+    --arrow-y: clamp(40px, 50vh - 120px, 74px);
+  }
+  .todo-radial-hint { top: 38px; padding: 4px 8px; font-size: 11px; }
 }
 .todo-mobile-quadrant-card.is-radial-target {
   outline: 2px solid var(--q, #fb7185);

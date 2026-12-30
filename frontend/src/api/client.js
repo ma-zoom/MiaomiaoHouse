@@ -603,6 +603,27 @@ export function getPersonalTodos(token, startDate, endDate, signal) {
   return request(`/api/personal-todos${query}`, { token, signal });
 }
 
+const watchLinkPath = "/api/watch/link";
+
+export function getWatchLink(token) {
+  return request(watchLinkPath, { token, cache: "no-store" });
+}
+
+export async function issueWatchLink(token, options) {
+  const { token: credential, ...settings } = await request(watchLinkPath, { token, method: "POST", body: options });
+  const url = new URL("/api/watch/", window.location.origin);
+  url.hash = "t=" + credential;
+  return { ...settings, url: url.href };
+}
+
+export function restrictWatchLink(token) {
+  return request(watchLinkPath + "/read-only", { token, method: "POST" });
+}
+
+export function revokeWatchLink(token) {
+  return request(watchLinkPath, { token, method: "DELETE" });
+}
+
 export function getPersonalTodoWorkspace(token, signal) {
   return request("/api/personal-todo-workspace", { token, signal });
 }
@@ -630,6 +651,28 @@ async function changeTodo(path, options) {
     localStorage.setItem("personal-todos:changed", Date.now() + "-" + Math.random());
   } catch { /* 禁用本地存储时仍可通过页面重新激活刷新 */ }
   return result;
+}
+
+export function savePersonalTodoOrder(token, body) {
+  return changeTodo("/api/personal-todo-order", { method: "PUT", token, body });
+}
+
+export function getPersistentTodos(token, expectedWorkspaceId) {
+  const query = new URLSearchParams({ expectedWorkspaceId: String(expectedWorkspaceId) });
+  return request(`/api/persistent-todos?${query}`, { token, cache: "no-store" });
+}
+
+export function savePersistentTodoOrder(token, body) {
+  return changeTodo("/api/persistent-todos/order", { method: "PUT", token, body });
+}
+
+export function createPersistentTodo(token, todo) {
+  return changeTodo("/api/persistent-todos", { method: "POST", token, body: todo });
+}
+
+export function deletePersistentTodo(token, id, expectedWorkspaceId) {
+  const query = new URLSearchParams({ expectedWorkspaceId: String(expectedWorkspaceId) });
+  return changeTodo(`/api/persistent-todos/${encodeURIComponent(id)}?${query}`, { method: "DELETE", token });
 }
 
 export function createPersonalTodo(token, todo, signal) {

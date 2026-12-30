@@ -75,7 +75,8 @@ export async function readAgendaList(fetchWindow, month, selected) {
     from,
     to,
   );
-  return { workspaceId, items };
+  const orders = Object.assign({}, ...responses.map(result => result.orders));
+  return { workspaceId, items, orders };
 }
 export function recentAgenda(rows, [from, to]) {
   return rows.filter(

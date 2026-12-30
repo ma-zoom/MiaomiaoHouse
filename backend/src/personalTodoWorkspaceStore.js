@@ -245,11 +245,11 @@ export class MySqlPersonalTodoWorkspaceStore {
     return toWorkspace(workspace);
   }
 
-  async getActiveWorkspaceForUser(user) {
+  async getActiveWorkspaceForUser(user, { readOnly = false } = {}) {
     await this.ensureSchema();
     const userId = Number(user?.id);
     if (!Number.isSafeInteger(userId) || userId <= 0) throw new Error("Invalid user");
-    if (isMamaUser(user)) return this.ensureWorkspace(userId, "shared", "MAMA 共同待办");
+    if (!readOnly && isMamaUser(user)) return this.ensureWorkspace(userId, "shared", "MAMA 共同待办");
 
     const [rows] = await this.pool.query(
       `SELECT workspace.id, workspace.owner_user_id, workspace.workspace_type, workspace.name, member.member_role
@@ -263,6 +263,18 @@ export class MySqlPersonalTodoWorkspaceStore {
       { userId }
     );
     if (rows.length) return toWorkspace(rows[0], rows[0].member_role);
+    // 链接访问只能读取已存在且启用的工作区，不走会创建或重新激活成员的 ensureWorkspace。
+    if (readOnly) {
+      if (isMamaUser(user)) return null;
+      const [personal] = await this.pool.execute(
+        `SELECT w.id, w.owner_user_id, w.workspace_type, w.name
+           FROM personal_todo_workspaces w JOIN personal_todo_workspace_members m ON m.workspace_id = w.id
+          WHERE w.owner_user_id = :userId AND w.workspace_type = 'personal' AND w.status = 'active'
+            AND m.user_id = :userId AND m.member_role = 'owner' AND m.is_active = 1`,
+        { userId }
+      );
+      return personal.length ? toWorkspace(personal[0]) : null;
+    }
     return this.ensureWorkspace(userId, "personal", `${user.displayName || user.username || "用户"}的个人待办`);
   }
 
@@ -350,6 +362,8 @@ export class MySqlPersonalTodoWorkspaceStore {
           afterJson: JSON.stringify({ targetUserId: Number(targetUserId), migratedCount })
         }
       );
+      // 切换清单后永久撤掉旧链接，避免日后重新加入时恢复访问。
+      await options.watchTodoStore?.keepOnlyWorkspace(targetUserId, enabled ? shared.id : personal.id, connection);
       await connection.commit();
       return { enabled, migratedCount, workspace: shared };
     } catch (error) {
@@ -617,13 +631,18 @@ export class MemoryPersonalTodoWorkspaceStore {
 
   async ensureSchema() {}
 
-  async getActiveWorkspaceForUser(user) {
+  async getActiveWorkspaceForUser(user, { readOnly = false } = {}) {
     const userId = Number(user?.id);
-    if (isMamaUser(user)) return this.ensureWorkspace(userId, "shared", "MAMA 共同待办");
+    if (!readOnly && isMamaUser(user)) return this.ensureWorkspace(userId, "shared", "MAMA 共同待办");
     const membership = [...this.members.values()].find((member) =>
       member.userId === userId && member.active && this.workspaces.get(member.workspaceId)?.type === "shared"
     );
     if (membership) return { ...this.workspaces.get(membership.workspaceId), memberRole: membership.role };
+    if (readOnly) {
+      if (isMamaUser(user)) return null;
+      const personal = [...this.workspaces.values()].find(w => w.ownerUserId === userId && w.type === "personal");
+      return personal && this.members.get(this.membershipKey(personal.id, userId))?.active ? { ...personal } : null;
+    }
     return this.ensureWorkspace(userId, "personal", `${user?.displayName || user?.username || "用户"}的个人待办`);
   }
 
@@ -667,6 +686,7 @@ export class MemoryPersonalTodoWorkspaceStore {
         }
       }
     }
+    await options.watchTodoStore?.keepOnlyWorkspace(targetUserId, enabled ? shared.id : personal.id);
     this.members.set(this.membershipKey(shared.id, targetUserId), {
       workspaceId: shared.id, userId: Number(targetUserId), role: "editor", active: enabled
     });
