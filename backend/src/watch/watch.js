@@ -5,18 +5,26 @@
   let model = null;
   let pending = null;
 
-  function feedback(message, retry = true) {
+  function feedback(message, retry = true, control) {
     el("message").textContent = message;
     el("retry").hidden = !retry;
-    if (!dialog.open) dialog.showModal();
+    if (dialog.open) return;
+    // 请求期间按钮被禁用会丢失焦点，原生弹窗关闭时无法自动回到它。
+    dialog.addEventListener("close", () => {
+      const target = control?.isConnected ? control : el("refresh");
+      target.focus({ preventScroll: true });
+    }, { once: true });
+    dialog.showModal();
   }
 
   function summary() {
     const done = model.items.filter(item => item.done).length;
     const total = model.items.length;
-    el("count").textContent = "已完成 " + done + " / " + total;
+    el("completed").textContent = done;
+    el("total").textContent = total;
+    el("count").hidden = !total;
     el("arc").setAttribute("stroke-dasharray", (total ? 106.81 * done / total : 0) + " 107");
-    el("mode").textContent = total ? (model.allowComplete ? "今日可勾选" : "只读") : "";
+    el("mode").textContent = total ? (model.allowComplete ? "可勾选" : "只读") : "";
     el("summary").hidden = false;
   }
 
@@ -43,7 +51,8 @@
   function render(data) {
     model = data;
     const day = new Date(data.date + "T00:00:00Z");
-    el("date").textContent = (day.getUTCMonth() + 1) + "月" + day.getUTCDate() + "日 周" +
+    el("date").dateTime = data.date;
+    el("date").textContent = (day.getUTCMonth() + 1) + "/" + day.getUTCDate() + " 周" +
       "日一二三四五六"[day.getUTCDay()];
     el("heading").textContent = data.shared ? "共同待办" : "今日待办";
     el("today").replaceChildren();
@@ -82,7 +91,7 @@
   function clear() {
     model = null;
     el("heading").textContent = "今日待办";
-    el("date").textContent = "妙妙屋";
+    el("count").hidden = true;
     el("arc").setAttribute("stroke-dasharray", "0 107");
     el("summary").hidden = el("persistent").hidden = true;
     el("today").replaceChildren();
@@ -116,7 +125,7 @@
         if (response.status === 401) clear();
         if (response.status === 403 && model) render({ ...model, allowComplete: false });
         const error = await response.json();
-        if (pending === controller) feedback(error.message, response.status !== 401);
+        if (pending === controller) feedback(error.message, response.status !== 401, control);
         return;
       }
       if (item) {
@@ -130,7 +139,7 @@
         if (pending === controller) render(result);
       }
     } catch {
-      if (pending === controller) feedback(item ? "无法确认是否完成，请刷新核对。" : "读取失败，请检查网络后刷新。");
+      if (pending === controller) feedback(item ? "无法确认是否完成，请刷新核对。" : "读取失败，请检查网络后刷新。", true, control);
     } finally {
       clearTimeout(timeout);
       if (pending === controller) {

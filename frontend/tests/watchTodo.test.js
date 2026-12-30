@@ -13,7 +13,7 @@ const items = [
   { id: "4", title: "<img src=x>", reminder: "2026-12-30 14:30:00" }
 ];
 
-async function load(t, { allowComplete = false, fragment = "#t=" + token, fail = false,
+async function load(t, { allowComplete = false, shared = false, fragment = "#t=" + token, fail = false,
   today = items, persistentItems = [{ title: "长期保留" }] } = {}) {
   const { window } = new JSDOM(read("index.html"), {
     url: "https://example.com/api/watch/" + fragment, runScripts: "outside-only"
@@ -23,16 +23,30 @@ async function load(t, { allowComplete = false, fragment = "#t=" + token, fail =
   const find = selector => window.document.querySelector(selector);
   const dialog = find("dialog");
   dialog.showModal = () => { dialog.open = true; };
-  dialog.close = () => { dialog.open = false; };
+  dialog.close = () => {
+    dialog.open = false;
+    dialog.dispatchEvent(new window.Event("close"));
+  };
   window.fetch = async (path, options) => {
     requests.push({ path, ...options });
     if (fail && options.method === "POST") return Response.json({ message: "暂时无法完成" }, { status: 503 });
-    return Response.json({ date: "2026-12-30", allowComplete, items: today, persistentItems });
+    return Response.json({ date: "2026-12-30", shared, allowComplete, items: today, persistentItems });
   };
   window.eval(read("watch.js"));
   await tick();
   return { find, requests };
 }
+
+test("a shared watch list shows progress, the date and permissions in the header", async t => {
+  const { find } = await load(t, { shared: true });
+  assert.equal(find("header h1").textContent, "共同待办");
+  assert.equal(find("header #count").hidden, false);
+  assert.equal(find("header #count").textContent, "已完成 1 / 4");
+  assert.equal(find("header #date").dateTime, "2026-12-30");
+  assert.equal(find("header #date").textContent, "12/30 周三");
+  assert.equal(find("header #mode").textContent, "只读");
+  assert.equal(find("#today button, #persistent button"), null);
+});
 
 test("watch keeps carried tasks in today, displays persistent titles at the bottom and renders plain text", async t => {
   const { find, requests } = await load(t);
@@ -49,7 +63,7 @@ test("watch keeps carried tasks in today, displays persistent titles at the bott
 
 test("a list with only persistent tasks never offers completion", async t => {
   const { find } = await load(t, { allowComplete: true, today: [] });
-  assert.equal(find("#count").textContent, "已完成 0 / 0");
+  assert.equal(find("#count").hidden, true);
   assert.equal(find("#mode").textContent, "");
   assert.equal(find("#persistent").hidden, false);
   assert.equal(find("#persistent .readonly").textContent, "只读");
@@ -59,7 +73,7 @@ test("a list with only persistent tasks never offers completion", async t => {
 
 test("an empty persistent group stays hidden", async t => {
   const { find } = await load(t, { allowComplete: true, persistentItems: [] });
-  assert.equal(find("#mode").textContent, "今日可勾选");
+  assert.equal(find("#mode").textContent, "可勾选");
   assert.equal(find("#persistent").hidden, true);
   assert.equal(find("#ongoing li"), null);
 });
@@ -86,6 +100,15 @@ test("an incomplete bookmark never requests data", async t => {
   assert.equal(requests.length, 0);
   assert.equal(find("dialog").open, true);
   assert.equal(find("li"), null);
+});
+
+test("dismissing an error returns focus to the original task", async t => {
+  const { find } = await load(t, { allowComplete: true, fail: true });
+  const button = find("#today button");
+  button.click();
+  await tick();
+  find("#close").click();
+  assert.equal(button.ownerDocument.activeElement, button);
 });
 
 test("an unsuccessful submission keeps the task open and enables a fresh read", async t => {

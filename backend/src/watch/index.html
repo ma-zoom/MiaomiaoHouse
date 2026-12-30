@@ -11,9 +11,15 @@
 <body>
   <main>
     <header>
-      <div>
-        <div id="date">妙妙屋</div>
-        <h1 id="heading">今日待办</h1>
+      <div class="overview">
+        <div class="headline">
+          <h1 id="heading">今日待办</h1>
+          <span id="count" role="status" aria-atomic="true" hidden><span class="sr-only">已完成 </span><span id="completed"></span><span> / </span><span id="total"></span></span>
+        </div>
+        <div id="summary" hidden>
+          <time id="date"></time>
+          <span id="mode"></span>
+        </div>
       </div>
       <button id="refresh" aria-label="刷新待办">
         <svg viewBox="0 0 40 40" aria-hidden="true">
@@ -23,21 +29,22 @@
         </svg>
       </button>
     </header>
-    <div id="summary" hidden>
-      <span id="count" role="status"></span>
-      <span id="mode"></span>
-    </div>
     <div id="empty">正在读取…</div>
     <ul id="today" aria-labelledby="heading"></ul>
     <section id="persistent" hidden>
-      <h2><span>长期待办<span id="amount"></span></span><span class="readonly">只读</span></h2>
+      <h2>
+        <span>长期待办<span id="amount"></span></span>
+        <span class="readonly"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="8" rx="2"/><path d="M5 7V4.5a3 3 0 0 1 6 0V7"/></svg>只读</span>
+      </h2>
       <ul id="ongoing" aria-label="长期待办，只读"></ul>
     </section>
   </main>
   <dialog id="feedback" aria-labelledby="message">
     <p id="message"></p>
-    <button id="retry">刷新</button>
-    <button id="close">关闭</button>
+    <div class="actions">
+      <button id="retry">刷新</button>
+      <button id="close">关闭</button>
+    </div>
   </dialog>
   <noscript>请在支持 JavaScript 的浏览器中打开链接。</noscript>
 </body>
