@@ -6,7 +6,6 @@ import { todoRequestId } from "../utils/todoBridge.js";
 const props = defineProps({
   list: { type: Object, required: true },
   save: { type: Function, required: true },
-  compact: Boolean,
   toolbar: Object
 });
 defineEmits(["retry", "order"]);
@@ -56,7 +55,7 @@ onBeforeUnmount(() => { if (draft.value) close(); });
 </script>
 
 <template>
-  <section class="persistent-section" :class="{ compact, standalone: toolbar }" aria-label="长期待办">
+  <section class="persistent-section" :class="{ standalone: toolbar }" aria-label="长期待办">
     <Teleport :to="toolbar || 'body'" :disabled="!toolbar">
       <header data-task-group="persistent" :class="{ 'persistent-tools': toolbar }">
         <h3 v-if="!toolbar"><Pin :size="15" aria-hidden="true" />长期待办<span>{{ list.items.length }}</span></h3>
@@ -126,12 +125,8 @@ onBeforeUnmount(() => { if (draft.value) close(); });
 .persistent-section {
   min-width:0; background:var(--td-surface); color:var(--td-text); font-size:14px;
 }
-.persistent-section.compact {
-  display:flex; flex-direction:column; flex:0 0 auto; max-height:clamp(88px, 21dvh, 200px);
-  border-radius:10px; overflow:hidden;
-}
 .persistent-section.standalone {
-  display:flex; flex-direction:column; min-height:0; margin:0 12px; border-radius:14px; overflow:hidden;
+  display:flex; flex-direction:column; min-height:0; border-radius:14px; overflow:hidden;
 }
 .persistent-tools { display:flex; align-items:center; gap:6px; color:var(--td-text-2); }
 .persistent-tools button { min-height:44px; min-width:44px; border:1px solid var(--td-line-strong); border-radius:22px; }
@@ -159,7 +154,7 @@ header button { padding-inline:6px; font-size:13px; font-weight:600; }
 button:disabled { opacity:.55; cursor:default; }
 button:focus-visible, textarea:focus-visible { outline:2px solid var(--td-accent,#0f766e); outline-offset:-2px; }
 ul { list-style:none; padding:0; margin:0; }
-.compact ul, .standalone ul { overflow-y:auto; overflow-anchor:none; overscroll-behavior:contain; scrollbar-width:thin; }
+.standalone ul { overflow-y:auto; overflow-anchor:none; overscroll-behavior:contain; scrollbar-width:thin; }
 li { padding:0 12px 0 19px; min-height:44px; gap:13px; }
 li + li { border-top:1px solid var(--td-line); }
 .bullet { width:6px; height:6px; border-radius:50%; background:var(--td-carried); flex:none; }
@@ -171,7 +166,6 @@ li button { color:var(--td-text-2); }
 }
 @media (max-width:820px), (hover:none) {
   .persistent-section { font-size:15px; }
-  .persistent-section.compact { margin:0 12px 8px; }
   .persistent-section header { padding:0 6px 0 16px; }
   .persistent-section button { min-height:44px; min-width:44px; }
   li { padding-inline:20px 6px; }

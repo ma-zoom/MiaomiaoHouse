@@ -68,6 +68,7 @@ import TodoOrderDialog from "./TodoOrderDialog.vue";
 import { DEFAULT_TODO_QUADRANT } from "../../../shared/todoPreferences.mjs";
 import { orderedTodos } from "../../../shared/todoOrder.mjs";
 import PersistentTodoSection from "./PersistentTodoSection.vue";
+import TodoBoardTabs from "./TodoBoardTabs.vue";
 import { usePersistentTodos } from "../utils/usePersistentTodos.js";
 import TodoMobileMoreMenu from "./TodoMobileMoreMenu.vue";
 import WatchTodoSettings from "./WatchTodoSettings.vue";
@@ -274,16 +275,8 @@ const visibleMonth = ref(selectedDate.value.slice(0, 7));
 const todoPreferences = useTodoPreferences(props, () => !modeSwitchDisabled.value);
 const workMode = computed(() => todoPreferences.preferences.value.mode);
 const viewMode = computed(() => todoPreferences.preferences.value.quadrantLayout);
-// 只在手机四象限内切换，不改动账号保存的网格、列表偏好。
+// 电脑和手机共用当前标签，不改变账号保存的网格、列表偏好。
 const persistentTab = ref(false);
-const persistentToolbar = ref(null);
-
-function navigateBoardTabs(event, showPersistent) {
-  if (modeSwitchDisabled.value) return;
-  persistentTab.value = showPersistent;
-  event.currentTarget.querySelectorAll('[role="tab"]')[showPersistent ? 1 : 0]?.focus({ preventScroll: true });
-}
-
 watch(workMode, () => { persistentTab.value = false; });
 const preferenceStatusLabel = computed(() => ({
   loading: "正在同步", saving: "保存中", saved: "已记住", error: "未同步"
@@ -1126,6 +1119,10 @@ function quadrantCount(key) {
   return filter.value === "done" ? stats.done : stats.pending;
 }
 const dayStats = computed(() => taskProgress(scopeTodos.value));
+const boardLabel = computed(() => filter.value !== "day" ? filterTitle.value
+  : selectedDate.value === today.value ? "今日待办" : "当日待办");
+const boardProgress = computed(() => recent.value ? `${dayStats.value.pending} 项`
+  : `已完成 ${dayStats.value.done}/${dayStats.value.total}`);
 
 const dayCompletionRate = computed(() => (
   dayStats.value.total
@@ -2390,11 +2387,7 @@ onUnmounted(() => {
         <button type="button" :aria-pressed="workMode === 'simple'" :disabled="modeSwitchDisabled" @click="switchWorkMode('simple')"><ListIcon class="h-4 w-4" />普通清单</button>
       </div>
       <div class="todo-bridge">
-        <button v-if="workMode === 'quadrant' && canOrder" type="button" :disabled="modeSwitchDisabled"
-          aria-label="调整待办顺序" aria-haspopup="dialog" @click="openOrder($event.currentTarget)">
-          <ArrowUpDown :size="15" />排序
-        </button>
-        <button v-if="!recent" type="button" class="todo-focus-open" :aria-pressed="filter === 'open'"
+        <button v-if="workMode === 'simple' && !recent" type="button" class="todo-focus-open" :aria-pressed="filter === 'open'"
           :disabled="modeSwitchDisabled" @click="togglePending">
           <Funnel :size="15" />{{ pendingButtonLabel }}
         </button>
@@ -2411,10 +2404,6 @@ onUnmounted(() => {
         <button v-if="canOpenCalendar" type="button" @click="openCalendar()"><CalendarDays :size="15" />在日历查看这天</button>
       </div>
       <div class="todo-toolbar-secondary">
-        <div v-if="workMode === 'quadrant'" class="todo-view-options" role="group" aria-label="四象限视图">
-          <button type="button" :aria-pressed="viewMode === 'grid'" :disabled="modeSwitchDisabled" @click="switchViewMode('grid')"><LayoutGrid class="h-4 w-4" aria-hidden="true" />网格</button>
-          <button type="button" :aria-pressed="viewMode === 'list'" :disabled="modeSwitchDisabled" @click="switchViewMode('list')"><ListIcon class="h-4 w-4" aria-hidden="true" />列表</button>
-        </div>
         <button type="button" class="todo-preference-status" :disabled="todoPreferences.status.value !== 'error'" @click="todoPreferences.update({})" :title="todoPreferences.status.value === 'error' ? '重新保存当前模式' : '按账号记住当前模式'" role="status">{{ preferenceStatusLabel }}</button>
       </div>
     </nav>
@@ -2454,28 +2443,9 @@ onUnmounted(() => {
           @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @postpone="postponeTodoToTomorrow">
           <template #persistent><PersistentTodoSection :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" /></template>
         </TodoTaskList>
-        <template v-else>
-          <div class="todo-mobile-board-title shrink-0">
-            <div class="todo-board-tabs" role="tablist" aria-label="四象限待办分类"
-              @keydown.left.prevent="navigateBoardTabs($event, !persistentTab)"
-              @keydown.right.prevent="navigateBoardTabs($event, !persistentTab)"
-              @keydown.home.prevent="navigateBoardTabs($event, false)"
-              @keydown.end.prevent="navigateBoardTabs($event, true)">
-              <button id="todo-day-tab" type="button" role="tab" aria-controls="todo-day-panel"
-                :aria-selected="!persistentTab" :tabindex="persistentTab ? -1 : 0"
-                :disabled="modeSwitchDisabled" @click="persistentTab = false">
-                <span>{{ filter !== 'day' ? filterTitle : selectedDate === today ? '今日待办' : '当日待办' }}</span>
-                <small class="todo-mobile-board-progress">{{ recent ? dayStats.pending + " 项" : "已完成 " + dayStats.done + "/" + dayStats.total }}</small>
-              </button>
-              <button id="todo-persistent-tab" type="button" role="tab" aria-controls="todo-persistent-panel"
-                :aria-selected="persistentTab" :tabindex="persistentTab ? 0 : -1"
-                :disabled="modeSwitchDisabled" @click="persistentTab = true">
-                <span>长期待办</span>
-                <small>{{ persistent.list.status === "error" ? "读取失败" : persistent.list.status === "loading" ? "读取中" : "共 " + persistent.list.items.length + " 项" }}</small>
-              </button>
-            </div>
-            <div v-show="persistentTab" ref="persistentToolbar" class="todo-persistent-actions"></div>
-            <div v-show="!persistentTab" class="todo-mobile-board-actions flex shrink-0 items-center gap-2">
+        <TodoBoardTabs v-else v-model="persistentTab" mobile :day-label="boardLabel" :progress="boardProgress"
+          :disabled="modeSwitchDisabled" :persistent="persistent" @order="openPersistentOrder" @retry="fetchWorkspace">
+          <template #actions>
               <button type="button" class="todo-toolbar-action todo-focus-open" :disabled="modeSwitchDisabled"
                 :aria-label="pendingButtonLabel" :title="pendingButtonLabel"
                 :aria-pressed="recent ? undefined : filter === 'open'" @click="togglePending">
@@ -2487,14 +2457,7 @@ onUnmounted(() => {
                 <component :is="viewMode === 'grid' ? ListIcon : LayoutGrid" class="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{{ viewMode === 'grid' ? '清单视图' : '网格视图' }}</span>
               </button>
-            </div>
-          </div>
-
-        <div v-show="persistentTab" id="todo-persistent-panel" role="tabpanel" aria-labelledby="todo-persistent-tab" class="todo-board-panel">
-          <PersistentTodoSection :toolbar="persistentToolbar" :list="persistent.list" :save="persistent.save"
-            @order="openPersistentOrder" @retry="fetchWorkspace" />
-        </div>
-        <div v-show="!persistentTab" id="todo-day-panel" role="tabpanel" aria-labelledby="todo-day-tab" class="todo-board-panel">
+          </template>
         <template v-if="viewMode === 'grid'">
           <section
             ref="radialStageRef"
@@ -2749,8 +2712,7 @@ onUnmounted(() => {
               @click="openQuickAdd(undefined, $event.currentTarget)">添加待办…</button>
           </footer>
         </template>
-        </div>
-        </template>
+        </TodoBoardTabs>
       </main>
       <div
         v-if="workMode === 'quadrant' && !persistentTab && viewMode === 'grid' && radialAnchor"
@@ -2948,8 +2910,31 @@ onUnmounted(() => {
           @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @postpone="postponeTodoToTomorrow">
         <template #persistent><PersistentTodoSection :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" /></template>
       </TodoTaskList>
-      <template v-else>
-      <PersistentTodoSection compact :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" />
+      <TodoBoardTabs v-else v-model="persistentTab" :day-label="boardLabel" :progress="boardProgress"
+        :disabled="modeSwitchDisabled" :persistent="persistent" @order="openPersistentOrder" @retry="fetchWorkspace">
+        <template #actions>
+          <div class="todo-bridge">
+            <button v-if="canOrder" type="button" :disabled="modeSwitchDisabled" aria-label="调整待办顺序"
+              title="调整待办顺序" aria-haspopup="dialog" @click="openOrder($event.currentTarget)">
+              <ArrowUpDown :size="15" aria-hidden="true" /><span>排序</span>
+            </button>
+            <button type="button" class="todo-focus-open" :disabled="modeSwitchDisabled"
+              :aria-label="pendingButtonLabel" :title="pendingButtonLabel"
+              :aria-pressed="recent ? undefined : filter === 'open'" @click="togglePending">
+              <component :is="recent ? CalendarCheck2 : Funnel" :size="15" aria-hidden="true" /><span>{{ pendingButtonLabel }}</span>
+            </button>
+          </div>
+          <div class="todo-view-options" role="group" aria-label="四象限视图">
+            <button type="button" aria-label="网格" title="网格" :aria-pressed="viewMode === 'grid'"
+              :disabled="modeSwitchDisabled" @click="switchViewMode('grid')">
+              <LayoutGrid :size="16" aria-hidden="true" /><span>网格</span>
+            </button>
+            <button type="button" aria-label="列表" title="列表" :aria-pressed="viewMode === 'list'"
+              :disabled="modeSwitchDisabled" @click="switchViewMode('list')">
+              <ListIcon :size="16" aria-hidden="true" /><span>列表</span>
+            </button>
+          </div>
+        </template>
       <section v-if="viewMode === 'grid'" class="grid min-h-0 min-w-0 flex-1 grid-cols-2 grid-rows-2 gap-3" aria-label="四象限网格">
       <div
         v-for="quadrant in QUADRANTS"
@@ -3033,7 +3018,7 @@ onUnmounted(() => {
                 {{ todoAttribution(todo) }}
               </span>
             </button>
-            <div class="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+            <div class="todo-quadrant-actions flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
               <button
                 type="button"
                 class="flex h-7 w-7 items-center justify-center rounded-lg text-gray-400 hover:bg-white/70 hover:text-indigo-600 dark:hover:bg-slate-900/50 dark:hover:text-indigo-300"
@@ -3135,7 +3120,7 @@ onUnmounted(() => {
         </div>
       </div>
     </section>
-    </template>
+      </TodoBoardTabs>
     </div>
     </div>
     </template>
@@ -4431,15 +4416,6 @@ html.dark .todo-edit-header-button.is-cancel {
 }
 .todo-mobile-week-day.is-selected.has-pending::after { background: #ccfbf1; }
 
-.todo-mobile-board-title {
-  display: flex;
-  min-height: 34px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 2px 4px;
-}
-
 .todo-mobile-quadrants > article:nth-child(4) .todo-mobile-quadrant-body {
   padding-bottom: 42px;
 }
@@ -5211,7 +5187,6 @@ html.dark .todo-island-toast {
     --todo-mobile-muted: var(--mobile-muted, #b4c4d8);
     --todo-mobile-border: var(--mobile-border, #314259);
   }
-  .todo-mobile-board-title { min-height: 44px; padding: 4px 0; }
   .todo-mobile-quadrants { gap: 10px; padding-top: 0; }
   .todo-mobile-paperclips { display: none; }
   .todo-mobile-quadrant-card { border-width: 1px; }

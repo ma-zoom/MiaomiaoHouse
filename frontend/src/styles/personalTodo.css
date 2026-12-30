@@ -1404,7 +1404,25 @@ html.dark .todo-page.todo-modern .task-carryover {
   font-size: 12px;
 }
 
-/* 移动工作台 */
+/* 四象限的日期与长期清单共用标签，操作区随当前面板切换。 */
+.todo-board-title {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.todo-mobile-board-actions,
+.todo-desktop-board-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.todo-mobile .todo-persistent-panel { padding-inline: 12px; }
+
 .todo-board-panel {
   display: flex;
   flex-direction: column;
@@ -1446,7 +1464,7 @@ html.dark .todo-page.todo-modern .task-carryover {
 }
 
 .todo-board-tabs [aria-selected="true"] { color: var(--td-accent); }
-.todo-board-tabs #todo-persistent-tab[aria-selected="true"] { color: var(--td-carried); }
+.todo-board-tabs .todo-persistent-tab[aria-selected="true"] { color: var(--td-carried); }
 .todo-board-tabs [aria-selected="true"]::after {
   content: "";
   position: absolute;
@@ -2107,7 +2125,7 @@ html.dark .todo-page.todo-modern .task-carryover {
   }
 }
 
-/* 四象限的快捷筛选留在原工具栏，窄屏用图标切换网格和清单。 */
+/* 日期筛选和视图切换 */
 .todo-page.todo-modern .todo-bridge .todo-focus-open {
   min-width: 102px;
 }
@@ -2137,6 +2155,64 @@ html.dark .todo-page.todo-modern .task-carryover {
   .todo-page.todo-modern .todo-bridge button svg {
     display: none;
   }
+}
+
+/* 桌面日期和长期清单使用等高的工具栏，按拖动分栏后的实际宽度收起按钮文字。 */
+.todo-page.todo-modern:not(.is-simple) .todo-desktop-side { flex-shrink: 1; }
+.todo-page.todo-modern:not(.is-simple) .todo-desktop-board {
+  min-width: 280px;
+  container: todo-board / inline-size;
+}
+.todo-desktop-board-title {
+  min-height: 56px;
+  padding: 6px 8px;
+  gap: 4px;
+  border-radius: 14px;
+  background: var(--td-surface);
+  box-shadow: var(--td-shadow);
+}
+.todo-desktop-board-title .todo-board-tabs { width: clamp(140px, 42%, 212px); }
+.todo-desktop-board-actions .todo-bridge { flex-wrap: nowrap; }
+.todo-desktop-board-actions .todo-view-options button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.todo-desktop-board .todo-persistent-panel .persistent-section {
+  box-shadow: var(--td-shadow);
+}
+@container todo-board (max-width: 536px) {
+  .todo-page.todo-modern .todo-desktop-board-actions .todo-bridge {
+    gap: 2px;
+  }
+  .todo-page.todo-modern .todo-desktop-board-actions .todo-bridge button {
+    min-width: 32px;
+    padding-inline: 0;
+  }
+  .todo-page.todo-modern .todo-desktop-board-actions .todo-bridge button svg { display: block; }
+  .todo-desktop-board-actions .todo-bridge button span { display: none; }
+}
+@container todo-board (max-width: 420px) {
+  .todo-page.todo-modern .todo-desktop-quadrant .todo-q-head { padding-inline: 8px; gap: 4px; }
+  .todo-page.todo-modern .todo-desktop-quadrant .todo-q-icon { display: none; }
+  .todo-page.todo-modern .todo-desktop-quadrant .todo-q-head h3 { font-size: 13px; }
+  .todo-desktop-quadrant .todo-q-body { padding-inline: 4px; }
+  .todo-desktop-quadrant [data-todo-id] { padding: 4px; gap: 4px; }
+  .todo-desktop-quadrant .todo-quadrant-actions { flex-direction: column; gap: 0; }
+}
+@container todo-board (max-width: 371px) {
+  .todo-desktop-board-title { padding-inline: 4px; }
+  .todo-page.todo-modern .todo-desktop-quadrant .todo-q-count { display: none; }
+  .todo-page.todo-modern .todo-desktop-quadrant .todo-q-add { width: 28px; }
+  .todo-board-tabs button { font-size: 13px; }
+  .todo-desktop-board-actions { gap: 2px; }
+  .todo-page.todo-modern .todo-desktop-board-actions :is(.todo-view-options, .todo-bridge) button {
+    width: 28px;
+    min-width: 0;
+    padding-inline: 0;
+  }
+  .todo-page.todo-modern .todo-desktop-board-actions .todo-view-options svg { display: block; }
+  .todo-desktop-board-actions .todo-view-options span { display: none; }
 }
 
 /* 小窗口保留可拖动分栏。矮横屏触控设备沿用移动端导航，不占用侧栏宽度。 */

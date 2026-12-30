@@ -679,6 +679,51 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(modal.open).toBe(false);
   }, 15000);
 
+  it.each(["grid", "list"])("电脑四象限 %s 通过标签查看长期待办，切回后保持原布局和滚动位置", async layout => {
+    const { default: TodoQuadrantView } = await import("../src/components/TodoQuadrantView.vue");
+    const { getTodoPreferences, getPersistentTodos } = await import("../src/api/client.js");
+    getTodoPreferences.mockResolvedValueOnce({ preferences: { mode: "quadrant", quadrantLayout: layout } });
+    getPersistentTodos.mockResolvedValueOnce({ workspaceId: 7, items: [
+      { id: "long-1", content: "长期关注一" }, { id: "long-2", content: "长期关注二" }
+    ] });
+    const { container } = await mountShell("/personal-todo", user(), createMemoryHistory(),
+      key => key === "personal-todo" ? TodoQuadrantView : probePage(key));
+    const get = selector => container.querySelector(".todo-desktop-board " + selector);
+    await vi.waitFor(() => expect(get("#todo-desktop-persistent-tab")?.textContent).toContain("共 2 项"));
+    const day = get("#todo-desktop-day-tab"), long = get("#todo-desktop-persistent-tab");
+    const panel = tab => get("#" + tab.getAttribute("aria-controls"));
+    const actions = get(".todo-desktop-board-actions");
+    const tools = get(".todo-persistent-actions");
+    const card = panel(day).querySelector(".todo-q-body");
+    expect(day.getAttribute("aria-selected")).toBe("true");
+    expect(panel(day).querySelectorAll(".todo-q-add")).toHaveLength(4);
+    expect(panel(day).querySelector(".persistent-section")).toBeNull();
+    expect(panel(long).style.display).toBe("none");
+    expect(tools.style.display).toBe("none");
+    card.scrollTop = 50;
+    long.click();
+    await flush();
+    expect(panel(day).style.display).toBe("none");
+    expect(actions.style.display).toBe("none");
+    expect(panel(long).style.display).not.toBe("none");
+    expect(panel(long).querySelectorAll(".persistent-section li")).toHaveLength(2);
+    expect(tools.querySelector('[aria-label="新增长期待办"]')).not.toBeNull();
+    expect(tools.querySelector('[aria-label="调整长期待办顺序"]')).not.toBeNull();
+    const list = panel(long).querySelector("ul");
+    list.scrollTop = 87;
+    long.dispatchEvent(new KeyboardEvent("keydown", { key:"Home", bubbles:true }));
+    await flush();
+    expect(day.getAttribute("aria-selected")).toBe("true");
+    expect(panel(day).querySelector(".todo-q-body")).toBe(card);
+    expect(card.scrollTop).toBe(50);
+    expect(actions.querySelector(".todo-view-options [aria-pressed=true]").textContent.trim())
+      .toBe(layout === "grid" ? "网格" : "列表");
+    day.dispatchEvent(new KeyboardEvent("keydown", { key:"End", bubbles:true }));
+    await flush();
+    expect(panel(long).querySelector("ul").scrollTop).toBe(87);
+    expect(container.querySelector("#todo-persistent-tab").getAttribute("aria-selected")).toBe("true");
+  }, 15000);
+
   it("手机四象限切换长期清单时移除中央加号，返回时按当前网格重测并保留滚动位置", async () => {
     const { default: TodoQuadrantView } = await import("../src/components/TodoQuadrantView.vue");
     const { container } = await mountShell("/personal-todo", user(), createMemoryHistory(),
@@ -706,7 +751,8 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(panel(persistent).style.display).not.toBe("none");
     expect(get(".todo-radial-add")).toBeNull();
     expect(get(".todo-persistent-actions [aria-label='新增长期待办']")).not.toBeNull();
-    expect(get(".todo-desktop-board .persistent-section.compact")).not.toBeNull();
+    expect(get("#todo-desktop-persistent-tab").getAttribute("aria-selected")).toBe("true");
+    expect(get("#todo-desktop-day-panel").style.display).toBe("none");
     height = 600;
     persistent.dispatchEvent(new KeyboardEvent("keydown", { key:"ArrowLeft", bubbles:true }));
     await flush();
