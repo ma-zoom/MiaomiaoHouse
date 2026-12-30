@@ -75,7 +75,8 @@ const DEFAULT_CITY = {
   timezone: DEFAULT_WEATHER_TIME_ZONE
 };
 
-const currentCity = ref({ ...DEFAULT_CITY });
+// 初始化时默认城市只用于显示，等定位或已保存的城市确认后再请求补充数据。
+const currentCity = ref({ ...DEFAULT_CITY, isLocationFallback: true });
 const { display: weatherPlace, refresh: refreshWeatherPlace } = useWeatherPlace({ city: currentCity, token: () => props.sessionToken, scope: () => props.storageScope, request: getWeatherLocation, addressRequest: getWeatherAddress });
 const isLocating = ref(false);
 const isInitializingWeather = ref(false);
@@ -2659,14 +2660,6 @@ onUnmounted(() => {
     0 18px 45px rgba(30, 64, 175, 0.10),
     0 2px 12px rgba(15, 23, 42, 0.04) !important;
 }
-.weather-stage-card {
-  animation: weather-card-enter 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
-}
-.weather-stage-card--metrics { animation-delay: 60ms; }
-.weather-stage-card--hourly { animation-delay: 100ms; }
-.weather-stage-card--trend { animation-delay: 150ms; }
-.weather-stage-card--life { animation-delay: 200ms; }
 .weather-glass-panel::before {
   position: absolute;
   inset: 0;
@@ -2999,8 +2992,6 @@ onUnmounted(() => {
     min-width: 0;
     min-height: 0;
     border-radius: 14px;
-    animation: none;
-    will-change: auto;
   }
 
   .weather-view.is-desktop-layout .weather-glass-panel {
@@ -3425,11 +3416,6 @@ onUnmounted(() => {
   50% { opacity: 0.82; transform: translate3d(1.5%, 1%, 0) scale(1.02); }
 }
 
-@keyframes weather-card-enter {
-  from { opacity: 0; transform: translate3d(0, 10px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-
 @keyframes weather-weather-icon-float {
   0%, 100% { transform: translate3d(0, 0, 0) rotate(-2deg); }
   50% { transform: translate3d(0, -3px, 0) rotate(2deg); }
@@ -3448,7 +3434,6 @@ onUnmounted(() => {
   .weather-mood-sunny .weather-sky-sheen,
   .weather-mood-cloudy::after,
   .weather-mood-cloudy .weather-sky-sheen,
-  .weather-stage-card,
   .weather-live-main-icon,
   .weather-chart-line {
     animation: none;
@@ -3987,11 +3972,6 @@ onUnmounted(() => {
   .weather-rain-splash {
     display: none;
   }
-
-  .weather-stage-card {
-    animation-duration: 300ms;
-    will-change: auto;
-  }
 }
 
 @media (max-width: 359.98px) {
@@ -4041,7 +4021,6 @@ onUnmounted(() => {
   .weather-ambient-light,
   .weather-sky-sheen,
   .weather-rainfall,
-  .weather-stage-card,
   .weather-live-main-icon,
   .weather-chart-line,
   .weather-chart-halo,
@@ -4114,6 +4093,7 @@ onUnmounted(() => {
   .weather-content > * + * { margin-top: 0 !important; }
   .weather-main-grid { display: flex; flex-direction: column; gap: 12px; }
   .weather-hero-row, .weather-workspace-row, .weather-charts-stack, .weather-telemetry-stack { display: contents; }
+  /* 主预报各卡片首帧一起显示，独立数据在各自卡片内更新。 */
   .weather-main-grid .weather-stage-card {
     flex: 0 0 auto !important;
     height: auto !important;
@@ -4304,7 +4284,7 @@ onUnmounted(() => {
       border: 1px solid rgba(255, 255, 255, 0.1) !important;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 18px rgba(0, 0, 0, 0.25) !important;
     }
-    .weather-stage-card, .weather-live-main-icon { animation: none; }
+    .weather-live-main-icon { animation: none; }
   }
 }
 /* 天气保留天空渐变；阅读卡片提高不透明度，避免多层玻璃降低对比。 */
@@ -4348,7 +4328,6 @@ onUnmounted(() => {
   .weather-metric-footer span { white-space: normal !important; }
   .weather-hourly-scroll { touch-action: pan-x pan-y pinch-zoom; }
   .weather-view .text-slate-400 { color: var(--weather-reading-muted); }
-  .weather-stage-card { animation-duration: 280ms; }
 }
 @media (max-width: 820px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-width: 960px) and (max-height: 500px) {
   .weather-view {

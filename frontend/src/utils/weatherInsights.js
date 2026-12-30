@@ -130,10 +130,8 @@ export function useWeatherInsights({ city, weather, token, scope, request }) {
     }
   }
 
-  watch([key, () => weather.value?.fetchedAt], ([nextKey], [prevKey]) => {
-    const force = !!nextKey && nextKey === prevKey && !!weather.value?.fetchedAt;
-    void refresh(force);
-  }, { immediate: true });
+  // 主预报与补充数据并行加载，主预报到达时复用同一地点的查询。手动刷新仍可强制更新。
+  watch([key, () => weather.value?.fetchedAt], () => { void refresh(); }, { immediate: true });
 
   onScopeDispose(() => {
     destroyed = true;

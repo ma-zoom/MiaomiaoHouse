@@ -81,3 +81,40 @@ test("useWeatherInsights aborts stale city lookups and isolates account switches
     scope.stop();
   }
 });
+
+test("the first forecast reuses pending and recent insights without suppressing a manual refresh", async () => {
+  const scope = effectScope();
+  const city = ref({ latitude: 36.67, longitude: 117, isLocationFallback: true });
+  const weather = ref(null);
+  const calls = [];
+  const insights = scope.run(() => useWeatherInsights({
+    city, weather, token: () => "session", scope: () => "user",
+    request: (token, latitude, longitude, options, signal) => new Promise(resolve => {
+      calls.push({ options, signal, resolve });
+    })
+  }));
+  try {
+    assert.equal(calls.length, 0);
+    city.value = { latitude: 36.67, longitude: 117 };
+    await tick();
+    assert.equal(calls.length, 1);
+    weather.value = { fetchedAt: "2026-12-30T08:00:00Z" };
+    await tick();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].signal.aborted, false);
+    calls[0].resolve({ ...city.value, status: "available", airQuality: { status: "available", aqi: 38 } });
+    await tick();
+    weather.value = { fetchedAt: "2026-12-30T08:01:00Z" };
+    await tick();
+    assert.equal(calls.length, 1);
+    assert.equal(insights.state.airQuality.aqi, 38);
+    const refresh = insights.refresh();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].options.refresh, true);
+    calls[1].resolve({ ...city.value, status: "available", airQuality: { status: "available", aqi: 42 } });
+    await refresh;
+    assert.equal(insights.state.airQuality.aqi, 42);
+  } finally {
+    scope.stop();
+  }
+});
