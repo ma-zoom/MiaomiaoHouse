@@ -1099,17 +1099,18 @@ function countGroupBlocks(group) {
 }
 
 // 统计 TODO 完成率
-const todoStats = computed(() => {
-  const todayObj = new Date();
-  const year = todayObj.getFullYear();
-  const month = String(todayObj.getMonth() + 1).padStart(2, "0");
-  const day = String(todayObj.getDate()).padStart(2, "0");
-  const todayStr = `${year}-${month}-${day}`;
+function countsTowardTodoProgress(block) {
+  return block.block_type === "todo"
+    && ((block.record_type || "daily") !== "daily" || Boolean(block.content?.trim() || block.todo_time));
+}
 
-  const todayBlocks = blocks.value.filter((b) => b.schedule_date === todayStr);
-  const allTodos = todayBlocks.filter((b) => b.block_type === "todo");
-  const completed = allTodos.filter((b) => b.completed).length;
-  const total = allTodos.length;
+const todayTodos = computed(() => blocks.value.filter((block) =>
+  block.schedule_date === todayStr.value && (block.record_type || "daily") === "daily" && countsTowardTodoProgress(block)
+));
+
+const todoStats = computed(() => {
+  const completed = todayTodos.value.filter((block) => block.completed).length;
+  const total = todayTodos.value.length;
   const rate = total > 0 ? Math.round((completed / total) * 100) : 0;
   return { completed, total, rate };
 });
@@ -1118,7 +1119,6 @@ const animatedRate = ref(0);
 const completionCelebrationVisible = ref(false);
 const completionCelebrationCount = ref(0);
 const pendingTodoSaves = new Set();
-const failedTodoSaves = new Set();
 const lastCelebratedAt = new Map();
 const COMPLETION_CELEBRATION_COOLDOWN_MS = 30 * 60 * 1000;
 let completionCandidateDate = null;
@@ -1127,8 +1127,11 @@ function celebrateTodayCompletion() {
   const date = completionCandidateDate;
   completionCandidateDate = null;
   if (!date || date !== todayStr.value || loading.value || activeDocScheduleTab.value !== "records") return;
-  const todos = blocks.value.filter((item) => item.schedule_date === date && (item.record_type || "daily") === "daily" && item.block_type === "todo");
-  if (!todos.length || todos.some((item) => !item.completed || failedTodoSaves.has(item.id))) return;
+  const todos = todayTodos.value;
+  if (!todos.length || todos.some((item) => !item.completed)) return;
+  const todoIds = new Set(todos.map((item) => String(item.id)));
+  if (recoveryDrafts.value.some((draft) => draft.status !== "recovered"
+    && todoIds.has(draft.id) && draft.base.completed !== draft.value.completed)) return;
   const key = "ma_doc_schedule_celebrated_at";
   const now = Date.now();
   const storedAt = Number(getScopedStorageItem(key, props.storageScope));
@@ -1830,9 +1833,10 @@ async function moveBlockToReport(block, selectedTarget = null) {
 async function toggleTodo(block) {
   block.completed = !block.completed;
   const saveToken = Symbol();
-  pendingTodoSaves.add(saveToken);
-  if (block.schedule_date === todayStr.value && (block.record_type || "daily") === "daily") {
-    completionCandidateDate = block.completed ? block.schedule_date : null;
+  const isTodayTodo = todayTodos.value.includes(block);
+  if (isTodayTodo) {
+    pendingTodoSaves.add(saveToken);
+    completionCandidateDate = block.completed && todoStats.value.completed === todoStats.value.total ? block.schedule_date : null;
     if (!block.completed) completionCelebrationVisible.value = false;
   }
   syncStatus.value = "saving";
@@ -1847,16 +1851,13 @@ async function toggleTodo(block) {
       todo_time: block.todo_time || null,
       sequence: block.sequence
     });
-    failedTodoSaves.delete(block.id);
     syncStatus.value = "synced";
   } catch (error) {
-    failedTodoSaves.add(block.id);
-    completionCandidateDate = null;
+    if (isTodayTodo) completionCandidateDate = null;
     syncStatus.value = "error";
     console.error("更新完成状态失败", error);
   } finally {
-    pendingTodoSaves.delete(saveToken);
-    if (pendingTodoSaves.size === 0) celebrateTodayCompletion();
+    if (pendingTodoSaves.delete(saveToken) && pendingTodoSaves.size === 0) celebrateTodayCompletion();
   }
 }
 
@@ -3910,7 +3911,7 @@ function getParentCatTodoStats(pCat) {
   let completed = 0;
   pCat.categories.forEach((c) => {
     c.blocks.forEach((b) => {
-      if (b.block_type === "todo") {
+      if (countsTowardTodoProgress(b)) {
         total++;
         if (b.completed) {
           completed++;

@@ -24,6 +24,7 @@ const fixture = vi.hoisted(() => ({
   getDocScheduleCategoryMeta: vi.fn(),
   saveDocScheduleCategoryMeta: vi.fn(),
   createDocScheduleBlock: vi.fn(),
+  saveDocScheduleBlock: vi.fn(),
   deleteDocScheduleBlock: vi.fn(),
   changeDocScheduleCategory: vi.fn()
 }));
@@ -54,6 +55,7 @@ vi.mock("../src/api/client.js", () => ({
   updatePersonalTodo: fixture.updatePersonalTodo,
   getDocScheduleBlocks: fixture.getDocScheduleBlocks,
   createDocScheduleBlock: fixture.createDocScheduleBlock,
+  saveDocScheduleBlock: fixture.saveDocScheduleBlock,
   deleteDocScheduleBlock: fixture.deleteDocScheduleBlock,
   changeDocScheduleCategory: fixture.changeDocScheduleCategory,
   getDocScheduleCalendar: fixture.getDocScheduleCalendar,
@@ -195,6 +197,7 @@ beforeEach(() => {
   fixture.getDocScheduleCategoryMeta.mockReset().mockResolvedValue({ items: [] });
   fixture.saveDocScheduleCategoryMeta.mockReset();
   fixture.createDocScheduleBlock.mockReset().mockImplementation(async (_token, item) => ({ item }));
+  fixture.saveDocScheduleBlock.mockReset();
   fixture.deleteDocScheduleBlock.mockReset();
   fixture.changeDocScheduleCategory.mockReset();
   fixture.getDocScheduleCalendar.mockReset().mockImplementation(async (_token, month, pageSize) => ({ month, pageSize, days: [] }));
@@ -1335,6 +1338,45 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     await flush();
     expect(restored.container.querySelector(".doc-fluid-background-toggle").getAttribute("aria-checked")).toBe("true");
     expect(localStorage.getItem("ma_doc_schedule_fluid_background:bob")).toBeNull();
+  });
+
+  it("celebrates the last saved daily todo with a blank placeholder still present", async () => {
+    const now = new Date();
+    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+    const rows = [
+      { id: "finished", completed: true, content: "Checked export" },
+      { id: "last", content: "Confirm the report" },
+      { id: "blank", content: "  ", category: "Draft category" },
+      { id: "note", block_type: "text", content: "Report notes" }
+    ].map((row, index) => ({
+      schedule_date: today, record_type: "daily", parent_category: "Project", category: "Tasks",
+      block_type: "todo", completed: false, sequence: (index + 1) * 1000, ...row
+    }));
+    fixture.getDocScheduleBlocks.mockImplementation(async (_token, _start, _end, { recordType }) => ({
+      items: recordType === "daily" ? rows.map((row) => ({ ...row })) : []
+    }));
+    let acknowledge;
+    fixture.saveDocScheduleBlock.mockImplementation((_token, id, changes) => new Promise((resolve) => {
+      acknowledge = () => resolve({ item: { ...Object.assign(rows.find((row) => row.id === id), changes) } });
+    }));
+
+    const resolvePage = (name) => name === "doc-schedule" ? DocScheduleView : probePage(name);
+    const { container } = await mountShell("/doc-schedule", user(), createMemoryHistory(), resolvePage);
+    const lastTodo = () => container.querySelector("#daily-report-more-last")?.closest(".daily-report-row")
+      .querySelector(".daily-report-todo-toggle");
+    const celebration = () => document.body.querySelector(".daily-completion-celebration");
+    await vi.waitFor(() => expect(lastTodo()).toBeTruthy());
+    lastTodo().click();
+    await vi.waitFor(() => expect(fixture.saveDocScheduleBlock).toHaveBeenCalledWith(
+      "test-token", "last", { completed: true }, { completed: false }
+    ));
+    expect(celebration()).toBeNull();
+    acknowledge();
+    await vi.waitFor(() => expect(celebration()?.querySelector('[role="status"] strong')).toBeTruthy());
+    expect(celebration().parentElement).toBe(document.body);
+    expect(celebration().querySelector('[role="status"] p').textContent).toMatch(/^2 /);
+    expect([...container.querySelector(".doc-progress-counts").children].map((item) => item.lastElementChild.textContent))
+      .toEqual(["2", "2"]);
   });
 
   it("日报记录直接清理空行和空子分类，有内容或状态时仍确认", async () => {
