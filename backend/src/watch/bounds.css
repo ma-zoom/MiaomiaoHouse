@@ -1,0 +1,86 @@
+/* 仅在 /api/watch/debug/ 加载。标线不占布局空间，也不拦截滚动。 */
+:root {
+  --edge: #ff5977;
+  --head: #49efb7;
+  --item: #62c3ff;
+  --safe: #ffd165;
+}
+#refresh {
+  border-radius: 50%;
+  font-size: .78rem;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+#refresh[aria-pressed="true"] { color: var(--bg); background: var(--accent); }
+.show-bounds main {
+  background: repeating-linear-gradient(135deg, #ffae321a 0 .3rem, #ffae3238 .3rem .6rem)
+    top / 100% var(--measured-top) no-repeat;
+}
+.show-bounds header {
+  outline: .1rem solid var(--head);
+  outline-offset: -.1rem;
+}
+.show-bounds #today li { box-shadow: inset 0 .15rem var(--item); }
+/* 测量时保留真实行高，避免读数面板截断下方的示例文字。 */
+.show-bounds #persistent, .show-bounds .mask-sample #today li > * { visibility: hidden; }
+.show-bounds .mask-sample #today { background: none; }
+#bounds {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  padding-top: env(safe-area-inset-top, 0px);
+  box-shadow: inset 0 0 0 .14rem var(--edge);
+  pointer-events: none;
+  overflow: hidden;
+}
+/* 左边标尺每 10 个 CSS 像素一格。右侧黄色短线是原始安全区下沿。 */
+#bounds::before, #bounds::after { content: ""; position: absolute; }
+#bounds::before {
+  left: 0;
+  top: 0;
+  width: .65rem;
+  height: 100vh;
+  background: repeating-linear-gradient(var(--edge) 0 1px, transparent 1px 10px);
+}
+#bounds::after {
+  right: 0;
+  top: env(safe-area-inset-top, 0px);
+  width: 1.15rem;
+  height: .16rem;
+  background: var(--safe);
+}
+.readings {
+  position: absolute;
+  bottom: max(1.4rem, 100% - 18rem);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100% - 1.6rem, 12.5rem);
+  padding: .32rem .52rem;
+  border: 1px solid #526471;
+  border-radius: .75rem;
+  background: #0b141e;
+  color: #c5d4e3;
+  font-size: .7rem;
+  line-height: 1.36;
+}
+.readings div {
+  display: grid;
+  grid-template-columns: 3.2em 1fr 3.3em 2.5em;
+  white-space: nowrap;
+}
+.readings b { font-family: ui-monospace, Menlo, Consolas, monospace; color: #fff; }
+.readings b:last-child { text-align: right; }
+.readings .window span:first-child { color: var(--edge); }
+.readings .safe span { color: var(--safe); }
+.readings .positions span:first-child { color: var(--head); }
+.readings .positions span:last-of-type { color: var(--item); }
+@media (max-width: 184px) {
+  .readings { width: calc(100% - 1.4rem); padding-inline: .35rem; font-size: .66rem; }
+  .readings div { grid-template-columns: 3.2em 1fr 2.3em 2.5em; }
+  .readings .screen, .readings .window, .readings .visible {
+    grid-template-columns: 2.3em 1fr 2.3em 2.5em;
+  }
+}
+@media (max-height: 165px) {
+  .readings { bottom: .45rem; font-size: .64rem; line-height: 1.12; padding-block: .18rem; }
+}

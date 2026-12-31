@@ -40,7 +40,7 @@ function validateBody(req, keys) {
     keys.every(key => Object.hasOwn(req.body, key)), 400, "请求参数不正确。");
 }
 
-export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, todos, agenda, roleService, userService, requireAuth, requireMenuAccess }) {
+export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, weatherService, todos, agenda, roleService, userService, requireAuth, requireMenuAccess }) {
   const router = Router();
   router.use((req, res, next) => {
     res.set({
@@ -54,13 +54,16 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
   });
   // 强制刷新只为这三个静态文件提供新路径，数据和授权接口仍使用原地址。
   for (const [route, name] of [["/", "index.html"], ["/watch.css", "watch.css"], ["/watch.js", "watch.js"]]) {
-    router.get([route, "/refresh/:stamp(\\d{13})" + route], (req, res) => {
+    router.get([route, "/refresh/:stamp(\\d{13})" + route, "/debug" + route], (req, res) => {
       // 相对资源地址需要以目录结尾，兼容没有尾斜杠的旧书签。
       if (name === "index.html" && !req.originalUrl.split("?")[0].endsWith("/")) {
-        return res.redirect(req.baseUrl + (req.params.stamp ? "/refresh/" + req.params.stamp : "") + "/");
+        return res.redirect(req.baseUrl + (req.path === "/" ? "" : req.path) + "/");
       }
       res.sendFile(name, { root: watchDir, cacheControl: false });
     });
+  }
+  for (const name of ["bounds.js", "bounds.css"]) {
+    router.get("/debug/" + name, (_req, res) => res.sendFile(name, { root: watchDir, cacheControl: false }));
   }
 
   // 只有主站会话可以配置授权。链接本身不能换取会话，也不能读取设置。
@@ -116,7 +119,7 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
     if (workspace.isShared) {
       viewer.membership = { userId: link.userId, workspaceId: workspace.id, active: true, role: workspace.memberRole };
     }
-    res.locals.watch = { link, viewer, date: stamp(nowInChina()).slice(0, 10) };
+    res.locals.watch = { link, viewer, user, date: stamp(nowInChina()).slice(0, 10) };
     next();
   }));
 
@@ -148,6 +151,19 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
       date: ctx.date, shared: ctx.viewer.workspace.isShared, allowComplete: ctx.link.allowComplete,
       items, persistentItems: persistent.map(row => ({ title: row.content }))
     });
+  }));
+
+  // 单独读取以免天气服务拖慢清单。共同清单仍使用链接持有人的天气地点。
+  watch.get("/daylight", handle(async (_req, res) => {
+    const { user } = res.locals.watch;
+    if (!await roleService.userCanAccessMenu(user, "weather")) return res.json(null);
+    try {
+      const times = await weatherService.getDaylight(user.id, user.weatherLat, user.weatherLng);
+      // 不将地点、整份预报或账号信息交给手表链接。
+      res.json(times && { sunrise: times.sunrise, sunset: times.sunset, expiresAt: times.expiresAt });
+    } catch {
+      res.json(null);
+    }
   }));
 
   watch.post("/:id/complete", handle(async (req, res) => {

@@ -101,14 +101,14 @@
 
 #### 色彩配对
 
-下表为 [personalTodo.css](frontend/src/styles/personalTodo.css) 中普通清单使用的局部配色。按文字与背景成对维护。浮层通过独立容器继承待办页基础主题。
+下表为 [personalTodo.css](frontend/src/styles/personalTodo.css) 中普通清单使用的局部配色。深色模式下，普通清单和四象限共用页面底色 `--td-canvas` 和卡片底色 `--td-surface`。桌面端分别使用 `--ma-dark-bg` 和 `--ma-dark-surface`，移动端分别使用 `--mobile-surface-soft` 和 `--mobile-surface`。浮层通过独立容器继承待办页基础主题。
 
 | 用途 | 浅色文字 / 背景 | 深色文字 / 背景 |
 | --- | --- | --- |
-| 正文与列表 | `#182932` / `#ffffff` | `#edf2f7` / `#19232e` |
+| 正文与列表 | `#182932` / `#ffffff` | `#edf2f7` / `--td-surface` |
 | 顺延分组 | `#8c511d` / `#fbf1e3` | `#ffcf96` / `#473629` |
 | 当前分组 | `#076b63` / `#e3f5f1` | `#78e5cf` / `#183e3c` |
-| 完成分组 | `#42535d` / `#f6f8fa` | `#c1cdd7` / `#10171f` |
+| 次要文字与页面底色 | `#42535d` / `#f6f8fa` | `#c1cdd7` / `--td-canvas` |
 | 主按钮与月历选中日 | `#ffffff` / `#076b63` | `#073b37` / `#78e5cf` |
 
 选中日的公历、农历和图标一起切换前景色。尤其注意深色主题下亮青底配白字的问题。分组计数与组名使用相同的前景色。

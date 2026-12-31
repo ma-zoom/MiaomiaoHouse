@@ -52,12 +52,12 @@
 html.dark .todo-page.todo-modern,
 html.dark .workspace.is-personal-todo-workspace,
 html.dark .todo-mobile-more-menu {
-  --td-canvas: #1c1c1e;
-  --td-surface: #2c2c2e;
-  --td-raised: rgba(118, 118, 128, 0.24);
+  --td-canvas: var(--mobile-surface-soft, var(--ma-dark-bg));
+  --td-surface: var(--mobile-surface, var(--ma-dark-surface));
+  --td-raised: var(--ma-dark-surface-raised);
   --td-line: rgba(255, 255, 255, 0.12);
   --td-line-strong: rgba(255, 255, 255, 0.18);
-  --td-toolbar: #2c2c2e;
+  --td-toolbar: var(--td-surface);
   --td-carried: #ffcf96;
   --td-carried-bg: #473629;
   --td-text: #f2f2f7;
@@ -86,7 +86,7 @@ html.dark .todo-mobile-more-menu {
   --td-shadow-dialog: 0 24px 80px rgba(0, 0, 0, 0.46);
   --todo-mobile-page-bg: var(--td-canvas);
   --todo-mobile-paper-bg: var(--td-surface);
-  --todo-mobile-raised-bg: #1c1c1e;
+  --todo-mobile-raised-bg: var(--td-canvas);
   --todo-mobile-border: var(--td-line);
   --todo-mobile-border-strong: var(--td-line-strong);
   --todo-mobile-ink: var(--td-text);
@@ -96,8 +96,8 @@ html.dark .todo-mobile-more-menu {
   color-scheme: dark;
 }
 
-/* 普通清单独立配色，四象限和其他页面继续使用原主题。 */
-:root .todo-page.todo-modern.is-simple {
+/* 普通清单保留浅色配色，深色底色和卡片与四象限共用系统主题。 */
+:root:not(.dark) .todo-page.todo-modern.is-simple {
   --td-canvas: #f6f8fa;
   --td-surface: #fff;
   --td-line: #e2e8ea;
@@ -112,13 +112,12 @@ html.dark .todo-mobile-more-menu {
 }
 
 html.dark .todo-page.todo-modern.is-simple {
-  --td-canvas: #10171f;
-  --td-surface: #19232e;
   --td-line: #30404c;
   --td-line-strong: #435160;
   --td-text: #edf2f7;
   --td-text-2: #c1cdd7;
   --td-text-3: #a5b5c2;
+  --td-muted: var(--td-text-3);
   --td-accent: #78e5cf;
   --td-accent-soft: #183e3c;
   --td-on-accent: #073b37;

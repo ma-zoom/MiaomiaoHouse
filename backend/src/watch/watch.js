@@ -1,11 +1,80 @@
 (() => {
   "use strict";
   const el = id => document.getElementById(id);
+  const diagnostic = location.pathname.toLowerCase() === "/api/watch/debug/";
   const dialog = el("feedback");
   const refresh = el("refresh");
   let model = null;
   let pending = null;
   let taps = [];
+  const watchToken = () => /^#t=([\w-]{43})$/.exec(location.hash)?.[1];
+  let daylight = null;
+  let daylightRequest = null;
+  let nextCheck = 0;
+  let themeTimer;
+
+  function updateTheme() {
+    clearTimeout(themeTimer);
+    const now = Date.now();
+    if (daylight && now >= daylight.expiresAt) {
+      daylight = null;
+      nextCheck = 0;
+    }
+    // 未读到预报前采用天气页的 06:00–19:00 规则，按待办使用的北京时间计算。
+    const hour = 3600000;
+    const midnight = Math.floor((now + 8 * hour) / 86400000) * 86400000 - 8 * hour;
+    const { sunrise, sunset, expiresAt } = daylight || {
+      sunrise: midnight + 6 * hour, sunset: midnight + 19 * hour, expiresAt: midnight + 24 * hour
+    };
+    document.documentElement.dataset.theme = now >= sunrise && now < sunset ? "light" : "dark";
+    if (diagnostic) return;
+    const next = now < sunrise ? sunrise : now < sunset ? sunset : expiresAt;
+    themeTimer = setTimeout(() => {
+      updateTheme();
+      if (!daylight && !document.hidden) refreshDaylight();
+    }, next - now);
+  }
+
+  // 主题请求不阻塞读写。只在进入、跨日和间隔较久的刷新时核对天气地点。
+  async function refreshDaylight() {
+    const token = watchToken();
+    if (!token || !model || daylightRequest || Date.now() < nextCheck) return;
+    const request = new AbortController();
+    daylightRequest = request;
+    const timeout = setTimeout(() => request.abort(), 15000);
+    nextCheck = Date.now() + 60000;
+    try {
+      const response = await fetch("/api/watch/todos/daylight", {
+        signal: request.signal, cache: "no-store", credentials: "omit", redirect: "error",
+        headers: { Authorization: "Watch " + token }
+      });
+      if (!response.ok) return;
+      const times = await response.json();
+      if (daylightRequest !== request || !times) return;
+      const { sunrise, sunset, expiresAt } = times;
+      if (![sunrise, sunset, expiresAt].every(Number.isFinite) || sunrise >= sunset ||
+          sunset >= expiresAt || expiresAt <= Date.now()) return;
+      daylight = { sunrise, sunset, expiresAt };
+      nextCheck = Date.now() + 15 * 60000;
+      updateTheme();
+    } catch {
+      // 网络失败时保留当天有效时间，不影响清单和原有错误弹窗。
+    } finally {
+      clearTimeout(timeout);
+      if (daylightRequest === request) daylightRequest = null;
+    }
+  }
+  updateTheme();
+
+  // 腕上浏览器的 100vh 包含工具栏，实际可见高度可能更小。
+  function updateViewportHeight() {
+    const height = Math.min(window.innerHeight, window.visualViewport?.height || window.innerHeight);
+    if (height > 0) document.documentElement.style.setProperty("--watch-height", height + "px");
+  }
+  updateViewportHeight();
+  window.addEventListener("pageshow", updateViewportHeight);
+  window.addEventListener("resize", updateViewportHeight);
+  window.visualViewport?.addEventListener("resize", updateViewportHeight);
 
   // 样式与脚本已按本次刷新目录加载，地址栏恢复为原书签。
   if (/^\/api\/watch\/refresh\/\d{13}\/$/.test(location.pathname)) {
@@ -102,6 +171,10 @@
 
   function clear() {
     model = null;
+    daylightRequest?.abort();
+    daylightRequest = daylight = null;
+    nextCheck = 0;
+    updateTheme();
     el("heading").textContent = "今日待办";
     el("count").hidden = true;
     el("arc").setAttribute("stroke-dasharray", "0 107");
@@ -114,7 +187,7 @@
 
   async function sync(item, control) {
     if (pending || refresh.disabled) return;
-    const token = /^#t=([\w-]{43})$/.exec(location.hash)?.[1];
+    const token = watchToken();
     if (!token) {
       clear();
       feedback("链接不完整，请从个人待办复制完整链接，保留 # 后的内容。", false);
@@ -152,7 +225,10 @@
         summary();
       } else {
         const result = await response.json();
-        if (pending === controller) render(result);
+        if (pending === controller) {
+          render(result);
+          refreshDaylight();
+        }
       }
     } catch {
       if (pending === controller) feedback(item ? "无法确认是否完成，请刷新核对。" : "读取失败，请检查网络后刷新。", true, control);
@@ -165,6 +241,20 @@
         if (control) control.disabled = false;
       }
     }
+  }
+
+  // 诊断页复用清单布局，在绑定任何个人数据读写和刷新逻辑前退出。
+  if (diagnostic) {
+    document.title = "手表边界诊断";
+    render({
+      date: "2026-12-30", shared: true, allowComplete: false,
+      items: [{ title: "示例待办" }],
+      persistentItems: [{ title: "示例一" }, { title: "示例二" }, { title: "示例三" }]
+    });
+    const script = document.createElement("script");
+    script.src = "./bounds.js";
+    document.head.append(script);
+    return;
   }
 
   el("close").onclick = () => dialog.close();
@@ -195,13 +285,17 @@
   });
   window.addEventListener("pageshow", event => {
     if (event.persisted) {
+      updateTheme();
       taps = [];
       sync();
     }
   });
   document.addEventListener("visibilitychange", () => {
     taps = [];
-    if (!document.hidden && !dialog.open) sync();
+    if (document.hidden) return;
+    updateTheme();
+    if (dialog.open) refreshDaylight();
+    else sync();
   });
   sync();
 })();

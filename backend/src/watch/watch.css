@@ -17,26 +17,25 @@
   font: 16px/1.33 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
   -webkit-text-size-adjust: 100%;
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --ink: #162a32;
-    --secondary: #526573;
-    --accent: #006b60;
-    --panel: #fff;
-    --border: #e1e7ea;
-    --warm: #934d11;
-    --muted: #5c6e7a;
-    --bg: #edf2f4;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ink: #162a32;
+  --secondary: #526573;
+  --accent: #006b60;
+  --panel: #fff;
+  --border: #e1e7ea;
+  --warm: #934d11;
+  --muted: #5c6e7a;
+  --bg: #edf2f4;
 }
 @media (max-width: 480px) {
-  :root { font-size: clamp(15px, 100vw / 13, 32px); --hit: max(44px, 2.75rem); }
-}
-/* 46 mm 全屏高 248pt，顶部控件约占 56pt。浏览器已扣掉工具栏时，
-   给清单留出约 192/208 的屏宽，避免再按全屏安全区空出一行。 */
-@media (max-width: 480px) and (min-aspect-ratio: 4/5) {
-  :root { --top: clamp(.25rem, env(safe-area-inset-top, 0px), min(3.5rem, 100vh - 92vw)); }
+  :root {
+    font-size: clamp(15px, 100vw / 13, 32px);
+    --hit: max(44px, 2.75rem);
+    /* 46 mm 全屏时最多避让 56pt，保留约 192/208 屏宽的内容高度。
+       工具栏已占用这部分高度时，只留最小间距。 */
+    --top: max(.25rem, min(env(safe-area-inset-top, 0px), 3.5rem, var(--watch-height, 100vh) - 92vw));
+  }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

@@ -881,7 +881,7 @@ export function createApp(options = {}) {
   }
 
   app.use("/api/watch", createWatchTodoRouter({
-    links: watchTodoStore, persistentTodoStore, dayOrders,
+    links: watchTodoStore, persistentTodoStore, dayOrders, weatherService,
     todos: personalTodoStore, agenda: unified ? options.agendaStore : null,
     roleService, userService, requireAuth, requireMenuAccess
   }));

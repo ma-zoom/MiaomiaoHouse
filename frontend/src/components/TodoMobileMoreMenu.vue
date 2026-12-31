@@ -127,5 +127,5 @@ onBeforeUnmount(detach);
 .todo-more-trigger:focus-visible { outline: 2px solid #0f766e; outline-offset: -2px; }
 .todo-more-error-dot { position: absolute; top: 7px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: #e11d48; }
 .todo-mobile-more-menu { position: fixed; z-index: 70; overflow-y: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid #dbe3eb; border-radius: 14px; background: #fff; color: #172033; box-shadow: 0 14px 40px #0f172a26; }
-:global(html.dark .todo-mobile-more-menu) { border-color: #34445a; background: #101c2d; color: #edf4ff; }
+:global(html.dark .todo-mobile-more-menu) { border-color: #34445a; background: var(--td-surface, var(--mobile-surface)); color: #edf4ff; }
 </style>
