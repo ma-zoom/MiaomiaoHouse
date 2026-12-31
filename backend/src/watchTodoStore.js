@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS watch_todo_links (
   token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
   token_ciphertext VARBINARY(96) NULL,
   allow_complete TINYINT(1) NOT NULL DEFAULT 0,
+  include_pickups TINYINT(1) NOT NULL DEFAULT 0,
   expires_at_ms BIGINT UNSIGNED NOT NULL,
   CONSTRAINT fk_watch_link_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
@@ -23,22 +24,23 @@ export class MySqlWatchTodoStore {
 
   async read(field, value) {
     const [[row]] = await this.pool.execute(
-      `SELECT user_id, workspace_id, token_hash, token_ciphertext, allow_complete, expires_at_ms
+      `SELECT user_id, workspace_id, token_hash, token_ciphertext, allow_complete, include_pickups, expires_at_ms
          FROM watch_todo_links WHERE ${field} = ?`, [value]
     );
     return row ? {
       userId: Number(row.user_id), workspaceId: Number(row.workspace_id),
       hash: row.token_hash, ciphertext: row.token_ciphertext,
-      allowComplete: !!row.allow_complete, expiresAt: Number(row.expires_at_ms)
+      allowComplete: !!row.allow_complete, includePickups: !!row.include_pickups, expiresAt: Number(row.expires_at_ms)
     } : null;
   }
 
   async issue(link) {
     await this.pool.execute(
-      `INSERT INTO watch_todo_links (user_id, workspace_id, token_hash, token_ciphertext, allow_complete, expires_at_ms)
-       VALUES (:userId, :workspaceId, :hash, :ciphertext, :allowComplete, :expiresAt)
+      `INSERT INTO watch_todo_links (user_id, workspace_id, token_hash, token_ciphertext, allow_complete, include_pickups, expires_at_ms)
+       VALUES (:userId, :workspaceId, :hash, :ciphertext, :allowComplete, :includePickups, :expiresAt)
        ON DUPLICATE KEY UPDATE workspace_id = :workspaceId, token_hash = :hash,
-         token_ciphertext = :ciphertext, allow_complete = :allowComplete, expires_at_ms = :expiresAt`, link
+         token_ciphertext = :ciphertext, allow_complete = :allowComplete, include_pickups = :includePickups,
+         expires_at_ms = :expiresAt`, { includePickups: false, ...link }
     );
   }
 
@@ -50,6 +52,13 @@ export class MySqlWatchTodoStore {
           AND token_ciphertext IS NULL`,
       [ciphertext, link.userId, link.workspaceId, link.hash, Date.now()]
     );
+  }
+
+  async setPickups(link, enabled) {
+    const [result] = await this.pool.execute(
+      "UPDATE watch_todo_links SET include_pickups = ? WHERE user_id = ? AND workspace_id = ? AND token_hash = ?",
+      [enabled, link.userId, link.workspaceId, link.hash]);
+    return result.affectedRows === 1;
   }
 
   async restrict(userId) {
@@ -74,6 +83,11 @@ export class MemoryWatchTodoStore {
     const current = this.links.get(link.userId);
     if (current?.hash === link.hash && current.workspaceId === link.workspaceId &&
       current.expiresAt > Date.now() && !current.ciphertext) current.ciphertext = ciphertext;
+  }
+  async setPickups(link, enabled) {
+    if (this.links.get(link.userId) !== link) return false;
+    link.includePickups = enabled;
+    return true;
   }
   async restrict(userId) {
     const link = await this.get(userId);

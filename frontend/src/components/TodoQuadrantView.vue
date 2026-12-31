@@ -67,6 +67,9 @@ import TodoTaskList from "./TodoTaskList.vue";
 import TodoOrderDialog from "./TodoOrderDialog.vue";
 import { DEFAULT_TODO_QUADRANT } from "../../../shared/todoPreferences.mjs";
 import { orderedTodos } from "../../../shared/todoOrder.mjs";
+import PickupCodeDialog from "./PickupCodeDialog.vue";
+import PickupCodeSection from "./PickupCodeSection.vue";
+import { usePickupCodes } from "../utils/usePickupCodes.js";
 import PersistentTodoSection from "./PersistentTodoSection.vue";
 import TodoBoardTabs from "./TodoBoardTabs.vue";
 import { usePersistentTodos } from "../utils/usePersistentTodos.js";
@@ -238,6 +241,14 @@ const emptyWorkspace = () => ({
 });
 const workspace = ref(emptyWorkspace());
 const persistent = usePersistentTodos(props, handleLostWorkspace);
+const pickups = usePickupCodes(props, handleLostWorkspace);
+const pickupDialog = ref(null);
+function openPickup(...args) { pickupDialog.value?.open(...args); }
+function finishPickupPaste() {
+  if (quickAdd.value.visible) closeQuickAdd();
+  else if (agendaEditor.value) agenda.close();
+  if (workMode.value === "quadrant") boardTab.value = "pickup";
+}
 let latestWorkspaceRequestId = 0;
 const agenda = useAgendaActions(
   props, "list", computed(() => workspace.value?.id ? workspace.value : null),
@@ -276,8 +287,8 @@ const todoPreferences = useTodoPreferences(props, () => !modeSwitchDisabled.valu
 const workMode = computed(() => todoPreferences.preferences.value.mode);
 const viewMode = computed(() => todoPreferences.preferences.value.quadrantLayout);
 // 电脑和手机共用当前标签，不改变账号保存的网格、列表偏好。
-const persistentTab = ref(false);
-watch(workMode, () => { persistentTab.value = false; });
+const boardTab = ref("day");
+watch(workMode, () => { boardTab.value = "day"; });
 const preferenceStatusLabel = computed(() => ({
   loading: "正在同步", saving: "保存中", saved: "已记住", error: "未同步"
 })[todoPreferences.status.value]);
@@ -864,7 +875,7 @@ const todoSwipe = useTodoSwipe({
 provide(TODO_SWIPE, todoSwipe);
 const { activeSwipeTodoId, swipeOffsetMap, isTouchSwiping, onTodoTouchStart, onTodoTouchMove,
   onTodoTouchEnd, onTodoTouchCancel, closeSwipeAction, handleSwipeClick } = todoSwipe;
-watch([selectedDate, workMode, viewMode, persistentTab], () => {
+watch([selectedDate, workMode, viewMode, boardTab], () => {
   onTodoTouchCancel();
   closeSwipeAction();
 });
@@ -1213,6 +1224,7 @@ function setSyncStatus(status) {
 function clearWorkspaceTasks() {
   latestWorkspaceRequestId++;
   persistent.reset();
+  pickups.reset();
   orderDialog.value?.close();
   dayOrders.value = {};
   plannerOpen.value = false;
@@ -1299,10 +1311,15 @@ async function fetchWorkspace() {
     if (!result.workspace?.id) throw new Error("无法读取当前待办清单。");
     workspace.value = result.workspace;
     workspaceLoadStatus.value = "ready";
-    return await persistent.load(result.workspace);
+    const loaded = await Promise.all([persistent.load(result.workspace), pickups.load(result.workspace)]);
+    return loaded.every(Boolean);
   } catch (error) {
     if (requestId !== latestWorkspaceRequestId) return true;
-    if (error?.status === 401 || error?.status === 403) persistent.reset();
+    if (error?.status === 401 || error?.status === 403) {
+      persistent.reset();
+      pickups.reset();
+    }
+    pickups.list.status = "error";
     persistent.list.status = "error";
     workspaceLoadStatus.value = "error";
     showCollaborationMessage(error?.message || "共同待办状态加载失败。请稍后重试。", "error");
@@ -1374,7 +1391,7 @@ async function handleTodoMutationError(error) {
 }
 
 function selectDate(key) {
-  persistentTab.value = false;
+  boardTab.value = "day";
   filter.value = "day";
   selectedDate.value = key;
   visibleMonth.value = key.slice(0, 7);
@@ -1988,10 +2005,10 @@ function syncRadialAnchor() {
   radialAnchor.value = next;
 }
 
-// 标签切换保留两个面板的滚动位置，返回时在 DOM 更新后重测网格中心。
-watch([mobileWorkbenchRef, radialStageRef, persistentTab], ([workbench, stage, hidden], _, onCleanup) => {
+// 标签切换保留各面板的滚动位置，返回时在 DOM 更新后重测网格中心。
+watch([mobileWorkbenchRef, radialStageRef, boardTab], ([workbench, stage, tab], _, onCleanup) => {
   clearRadialGesture();
-  if (hidden) {
+  if (tab !== "day") {
     radialAnchor.value = null;
     return;
   }
@@ -2106,7 +2123,7 @@ async function revealAgenda(key) {
   if (!key || !props.unifiedAgenda) return;
   const task = todos.value.find(row => row.id === key);
   if (!task) return;
-  persistentTab.value = false;
+  boardTab.value = "day";
   await nextTick();
   const root = todoPageRef.value;
   const card = [...(root?.querySelectorAll("[data-todo-id]") || [])]
@@ -2175,13 +2192,14 @@ onUnmounted(() => {
 
 <template>
   <TodoOrderDialog ref="orderDialog" @refresh="refreshPageData" />
+  <PickupCodeDialog ref="pickupDialog" :list="pickups.list" :save="pickups.save" @imported="finishPickupPaste" />
   <WatchTodoSettings ref="watchSettings" :session-token="sessionToken" />
   <TodoPlanner v-if="plannerOpen" :rows="sortedTodos" :filter="filter" :today="today" :date="selectedDate"
     :label="plannerLabel" :quadrants="QUADRANTS" :overrides="shiftRules" :ready="rulesReady"
     :move="movePlanned" :reload="() => fetchTodos({ showLoading: false })"
     @edit="editPlanned" @filter="applyFilter" @close="plannerOpen=false" />
   <AgendaEditor v-if="agendaEditor" :key="agendaEditor.serial" :context="agendaEditor" :token="sessionToken" :can-locate="canOpenCalendar"
-    @choose="editAgenda" @saved="agenda.changed" @refresh="fetchTodos({showLoading:false})" @close="agenda.close" @locate="locateCalendarEntry" />
+    @paste-title="pickupDialog.offerPaste($event)" @choose="editAgenda" @saved="agenda.changed" @refresh="fetchTodos({showLoading:false})" @close="agenda.close" @locate="locateCalendarEntry" />
   <div ref="todoPageRef" class="todo-page todo-modern relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-50/70 dark:bg-slate-950/30"
     :class="{ 'is-simple': workMode === 'simple' }"
     :inert="quickAdd.visible || null">
@@ -2340,7 +2358,7 @@ onUnmounted(() => {
         </button>
         <TodoMobileMoreMenu :disabled="!todoPreferences.ready.value" :has-preference-error="todoPreferences.status.value === 'error'">
           <template #default="{ close }">
-            <button v-if="workMode === 'quadrant' && !persistentTab && canOrder" type="button" role="menuitem" class="todo-more-action"
+            <button v-if="workMode === 'quadrant' && boardTab === 'day' && canOrder" type="button" role="menuitem" class="todo-more-action"
               aria-label="调整待办顺序" aria-haspopup="dialog" :disabled="modeSwitchDisabled" @click="close(); openOrder()">
               <ArrowUpDown :size="16" />待办排序
             </button>
@@ -2441,9 +2459,12 @@ onUnmounted(() => {
         <TodoTaskList :recent="recent" v-if="workMode === 'simple'" :can-order="canOrder" @order="openOrder" :items="sortedTodos" title="待办清单" mobile continuous :current-label="recent ? recentLabel : selectedDate === today ? '今天' : selectedDateCompact.date"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
           @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @postpone="postponeTodoToTomorrow">
-          <template #persistent><PersistentTodoSection :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" /></template>
+          <template #persistent>
+            <PersistentTodoSection :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" />
+            <PickupCodeSection :list="pickups.list" @open="openPickup" @toggle="pickups.toggle" @retry="fetchWorkspace" />
+          </template>
         </TodoTaskList>
-        <TodoBoardTabs v-else v-model="persistentTab" mobile :day-label="boardLabel" :progress="boardProgress"
+        <TodoBoardTabs v-else v-model="boardTab" :pickups="pickups" @open-pickup="openPickup" mobile :day-label="boardLabel" :progress="boardProgress"
           :disabled="modeSwitchDisabled" :persistent="persistent" @order="openPersistentOrder" @retry="fetchWorkspace">
           <template #actions>
               <button type="button" class="todo-toolbar-action todo-focus-open" :disabled="modeSwitchDisabled"
@@ -2715,7 +2736,7 @@ onUnmounted(() => {
         </TodoBoardTabs>
       </main>
       <div
-        v-if="workMode === 'quadrant' && !persistentTab && viewMode === 'grid' && radialAnchor"
+        v-if="workMode === 'quadrant' && boardTab === 'day' && viewMode === 'grid' && radialAnchor"
         v-show="!quickAdd.visible"
         class="todo-radial-host"
         :class="{ 'is-aiming': radialAdd.active }"
@@ -2908,9 +2929,12 @@ onUnmounted(() => {
       <TodoTaskList :recent="recent" v-if="workMode === 'simple'" :can-order="canOrder" @order="openOrder" :items="sortedTodos" title="待办清单" continuous :current-label="recent ? recentLabel : selectedDate === today ? '今天' : selectedDateCompact.date"
           :is-mutating="isTodoMutating" :reminder-label="remindAtShort" :attribution="todoAttribution" :carryover-days="carryoverDays"
           @create="openQuickAdd()" @complete="toggleComplete" @edit="openEdit" @delete="removeTodo" @postpone="postponeTodoToTomorrow">
-        <template #persistent><PersistentTodoSection :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" /></template>
+        <template #persistent>
+          <PersistentTodoSection :list="persistent.list" :save="persistent.save" @order="openPersistentOrder" @retry="fetchWorkspace" />
+          <PickupCodeSection :list="pickups.list" @open="openPickup" @toggle="pickups.toggle" @retry="fetchWorkspace" />
+        </template>
       </TodoTaskList>
-      <TodoBoardTabs v-else v-model="persistentTab" :day-label="boardLabel" :progress="boardProgress"
+      <TodoBoardTabs v-else v-model="boardTab" :pickups="pickups" @open-pickup="openPickup" :day-label="boardLabel" :progress="boardProgress"
         :disabled="modeSwitchDisabled" :persistent="persistent" @order="openPersistentOrder" @retry="fetchWorkspace">
         <template #actions>
           <div class="todo-bridge">
@@ -3412,6 +3436,7 @@ onUnmounted(() => {
             id="todo-quick-content"
             ref="quickAddInputRef"
             v-model="quickAdd.content"
+            @paste="pickupDialog.offerPaste($event)"
             :disabled="quickAdd.saving"
             aria-label="待办内容"
             type="text"

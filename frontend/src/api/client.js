@@ -627,6 +627,10 @@ export async function revealWatchLink(token, { workspaceId, expiresAt }) {
   return watchUrl(result.token);
 }
 
+export function setWatchPickups(token, { workspaceId, expiresAt }, enabled) {
+  return request(watchLinkPath + "/pickups", { token, method: "POST", body: { workspaceId, expiresAt, enabled } });
+}
+
 export function restrictWatchLink(token) {
   return request(watchLinkPath + "/read-only", { token, method: "POST" });
 }
@@ -666,6 +670,15 @@ async function changeTodo(path, options) {
 
 export function savePersonalTodoOrder(token, body) {
   return changeTodo("/api/personal-todo-order", { method: "PUT", token, body });
+}
+
+export function getPickupCodes(token, expectedWorkspaceId) {
+  const query = new URLSearchParams({ expectedWorkspaceId: String(expectedWorkspaceId) });
+  return request(`/api/pickup-codes?${query}`, { token, cache: "no-store" });
+}
+
+export function changePickupCodes(token, body) {
+  return changeTodo("/api/pickup-codes", { method: "POST", token, body });
 }
 
 export function getPersistentTodos(token, expectedWorkspaceId) {

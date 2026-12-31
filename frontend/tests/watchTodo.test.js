@@ -14,7 +14,7 @@ const items = [
 ];
 
 async function load(t, { allowComplete = false, shared = false, fragment = "#t=" + token, directory = "", fail = false,
-  today = items, persistentItems = [{ title: "长期保留" }], viewport } = {}) {
+  today = items, pickupItems = [], persistentItems = [{ title: "长期保留" }], viewport } = {}) {
   const { window } = new JSDOM(read("index.html"), {
     url: "https://example.com/api/watch/" + directory + fragment, runScripts: "outside-only", pretendToBeVisual: true
   });
@@ -35,7 +35,7 @@ async function load(t, { allowComplete = false, shared = false, fragment = "#t="
   window.fetch = async (path, options) => {
     requests.push({ path, ...options });
     if (fail && options.method === "POST") return Response.json({ message: "暂时无法完成" }, { status: 503 });
-    return Response.json({ date: "2026-12-30", shared, allowComplete, items: today, persistentItems });
+    return Response.json({ date: "2026-12-30", shared, allowComplete, items: today, pickupItems, persistentItems });
   };
   // jsdom 不执行跨文档导航，记录 replace 的目标，其他地址操作仍使用真实 DOM。
   const navigations = [];
@@ -271,6 +271,25 @@ test("watch only submits the selected item once and leaves its row in place", as
   assert.equal(find("#today .done"), row);
   assert.equal(row.querySelector("button"), null);
   assert.equal(find("#count").textContent, "已完成 2 / 4");
+});
+
+test("Watch displays pickup codes separately and checks a package without changing today's progress", async t => {
+  const pickupItems = [{ id: "pickup-3", code: "001234", name: "<猫粮>", revision: 2, done: false }];
+  const { find, requests } = await load(t, { pickupItems, allowComplete: true });
+  assert.equal(find("#packages .code").textContent, "001234");
+  assert.equal(find("#packages .meta").textContent, "<猫粮>");
+  const row = find("#packages li"), progress = find("#completed").textContent;
+  find("#packages button").click();
+  await tick();
+  assert.equal(find("#packages .done"), row);
+  assert.equal(find("#pickup-count").textContent, "全部已取");
+  assert.equal(find("#completed").textContent, progress);
+  assert.equal(requests[1].path, "/api/watch/todos/pickups/pickup-3/complete");
+  assert.deepEqual(JSON.parse(requests[1].body), { revision: 2 });
+  const readonly = await load(t, { pickupItems, today: [] });
+  assert.equal(readonly.find("#packages button"), null);
+  assert.equal(readonly.find("#mode").textContent, "只读");
+  assert.equal(readonly.find("#count").hidden, true);
 });
 
 test("an incomplete bookmark never requests data", async t => {

@@ -7,6 +7,7 @@ import { WORK_PREFERENCES_TABLE_SQL } from "./workPreferencesStore.js";
 import { LAUNCH_PREFERENCES_TABLE_SQL } from "./launchPreferencesStore.js";
 import { HOME_PREFERENCES_TABLE_SQL } from "./homePreferencesStore.js";
 import { TODO_DAY_ORDER_SQL } from "./todoDayOrder.js";
+import { PICKUP_CODE_TABLE_SQL } from "./pickupCodeStore.js";
 import { PERSISTENT_TODO_TABLE_SQL } from "./persistentTodoStore.js";
 import { WATCH_TODO_TABLE_SQL } from "./watchTodoStore.js";
 import { TODO_PREFERENCES_TABLE_SQL } from "./todoPreferencesStore.js";
@@ -486,6 +487,8 @@ async function checkAndMigrateDb(p) {
     await p.query(TODO_PREFERENCES_TABLE_SQL);
     await p.query(WATCH_TODO_TABLE_SQL);
     await ensureColumn(p, "watch_todo_links", "token_ciphertext", "VARBINARY(96) NULL AFTER token_hash");
+    await ensureColumn(p, "watch_todo_links", "include_pickups", "TINYINT(1) NOT NULL DEFAULT 0 AFTER allow_complete");
+    await p.query(PICKUP_CODE_TABLE_SQL);
     await p.query(PERSISTENT_TODO_TABLE_SQL);
     await ensureColumn(p, "personal_persistent_todos", "sort_order", "INT UNSIGNED NULL AFTER content");
     await p.query(TODO_DAY_ORDER_SQL);

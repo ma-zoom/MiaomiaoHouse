@@ -134,6 +134,61 @@ async function fixture(unified = false) {
   return { api, auth, users, alice, mama, todos, links, workspace, session, issue, read, complete, add };
 }
 
+it.each([false,true])("shares pickups by workspace and restricts every Watch action (unified=%s)", async unified => {
+  const { api, auth, workspace, session, mama, alice, read, issue } = await fixture(unified);
+  const owner = await session(mama);
+  const endpoint = "/api/pickup-codes";
+  const get = token => api.get(endpoint).set("Authorization", token);
+  const write = (token, workspaceId, body) => api.post(endpoint).set("Authorization", token)
+    .send({ expectedWorkspaceId: workspaceId, ...body });
+  const items = [{ code: "001234", name: "抽纸" }, { code: "A1-08", name: "" }];
+  const batch = { type: "import", requestId: "f".repeat(32), items };
+  await api.get(endpoint).expect(401);
+  await write(auth, workspace.id, { ...batch, items: [...items, { code: "", name: "" }] }).expect(400);
+  expect((await get(auth)).body.items).toEqual([]);
+  const personal = (await write(auth, workspace.id, batch).expect(200)).body.items;
+  expect((await write(auth, workspace.id, batch)).body.items).toEqual(personal);
+  expect(personal.map(row => row.code)).toEqual(["001234", "A1-08"]);
+  const share = enabled => api.put("/api/personal-todo-sharing/" + alice.id)
+    .set("Authorization", owner).send({ enabled }).expect(200);
+  await share(true);
+  const { workspaceId } = (await get(owner)).body;
+  await write(auth, workspace.id, batch).expect(409);
+  expect((await get(auth)).body.items).toEqual([]);
+  const shared = (await write(owner, workspaceId, batch)).body.items;
+  const { id, revision } = shared[0];
+  expect((await get(auth)).body.items).toEqual(shared);
+  await write(auth, workspaceId, { type: "complete", id: personal[0].id, revision }).expect(404);
+  const key = await issue(true);
+  const completePath = list + "/pickups/" + id + "/complete";
+  const complete = () => api.post(completePath).set("Authorization", key).send({ revision });
+  await complete().expect(403);
+  expect((await read(key)).body.pickupItems).toEqual([]);
+  const { expiresAt } = (await api.get(manage).set("Authorization", auth)).body;
+  const enable = token => api.post(manage + "/pickups").set("Authorization", token)
+    .send({ workspaceId, expiresAt, enabled: true });
+  await enable(key).expect(401);
+  await enable(auth).expect(204);
+  expect((await read(key)).body.pickupItems).toEqual(shared);
+  await complete().expect(204);
+  await complete().expect(204);
+  const taken = (await get(owner)).body.items[0];
+  expect(taken).toMatchObject({ done: true, revision: revision + 1 });
+  await write(owner, workspaceId, { type: "edit", id, revision, ...items[1] }).expect(409);
+  await write(owner, workspaceId, { type: "reopen", id, revision: taken.revision }).expect(200);
+  await complete().expect(409);
+  const edited = (await write(auth, workspaceId, { type: "edit", id, revision: 3, code: "0987", name: "猫粮" })).body.items[0];
+  expect(edited).toMatchObject({ done: false, revision: 4, name: "猫粮" });
+  await api.post(manage + "/read-only").set("Authorization", auth).expect(204);
+  await api.post(completePath).set("Authorization", key).send({ revision: 4 }).expect(403);
+  await write(owner, workspaceId, { type: "delete", id, revision: 4 }).expect(200);
+  expect((await read(key)).body.pickupItems).toEqual([shared[1]]);
+  await share(false);
+  await read(key).expect(401);
+  await write(auth, workspaceId, batch).expect(409);
+  expect((await get(auth)).body.items).toEqual(personal);
+});
+
 it("serves a standalone, uncached watch page and keeps credentials separate", async () => {
   const { api, auth, links, issue, read, alice } = await fixture();
   for (const path of ["/", "/watch.js", "/watch.css"]) {
@@ -166,7 +221,7 @@ it("reveals only the signed-in owner's current link, including from another sess
   const second = await session(alice);
   const { body } = await api.get(manage).set("Authorization", second).expect(200);
   const params = { workspaceId: row.workspaceId, expiresAt: row.expiresAt };
-  expect(body).toEqual({ ...params, allowComplete: true, state: "active", shared: true, canReveal: true });
+  expect(body).toEqual({ ...params, allowComplete: true, includePickups: false, state: "active", shared: true, canReveal: true });
   const reveal = (authorization, data = params) =>
     api.post(manage + "/reveal").set("Authorization", authorization).send(data);
   await reveal(key).expect(401);

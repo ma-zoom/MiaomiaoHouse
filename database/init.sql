@@ -862,6 +862,23 @@ CREATE TABLE IF NOT EXISTS personal_todo_workspaces (
   INDEX idx_personal_todo_workspace_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS personal_pickup_codes (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  workspace_id BIGINT UNSIGNED NOT NULL,
+  code VARCHAR(40) NOT NULL,
+  item_name VARCHAR(120) NOT NULL DEFAULT '',
+  created_by_user_id BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  line_number SMALLINT UNSIGNED NOT NULL,
+  revision INT UNSIGNED NOT NULL DEFAULT 1,
+  picked_at_ms BIGINT UNSIGNED NULL,
+  picked_by_user_id BIGINT UNSIGNED NULL,
+  deleted_at DATETIME(3) NULL,
+  UNIQUE KEY uk_pickup_import (workspace_id, created_by_user_id, request_id, line_number),
+  INDEX idx_pickup_active (workspace_id, deleted_at, picked_at_ms, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- 每个账号最多保留一条有效的手表待办链接。旧链接首次使用后补存密文。
 CREATE TABLE IF NOT EXISTS watch_todo_links (
   user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
@@ -869,6 +886,7 @@ CREATE TABLE IF NOT EXISTS watch_todo_links (
   token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
   token_ciphertext VARBINARY(96) NULL,
   allow_complete TINYINT(1) NOT NULL DEFAULT 0,
+  include_pickups TINYINT(1) NOT NULL DEFAULT 0,
   expires_at_ms BIGINT UNSIGNED NOT NULL,
   CONSTRAINT fk_watch_link_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

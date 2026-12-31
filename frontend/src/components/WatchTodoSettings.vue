@@ -1,13 +1,13 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Check, Copy, Eye, EyeOff, Watch, X } from "@lucide/vue";
-import { getWatchLink, issueWatchLink, revealWatchLink, restrictWatchLink, revokeWatchLink } from "../api/client.js";
+import { getWatchLink, issueWatchLink, setWatchPickups, revealWatchLink, restrictWatchLink, revokeWatchLink } from "../api/client.js";
 
 const props = defineProps({ sessionToken: { type: String, required: true } });
 const modal = ref(null), notice = ref(null), input = ref(null);
 const settings = ref(null), busy = ref(""), allowComplete = ref(false), confirmShared = ref(false);
 const link = ref(""), copied = ref(false), feedback = ref(""), confirmation = ref("");
-const saving = computed(() => ["issue", "restrict", "revoke"].includes(busy.value));
+const saving = computed(() => ["issue", "restrict", "revoke", "pickups"].includes(busy.value));
 const active = computed(() => settings.value?.state === "active");
 const restrict = computed(() => active.value && settings.value.allowComplete && !allowComplete.value);
 const label = computed(() => restrict.value ? "改为只读" : active.value ? "重新生成链接" : "生成专属链接");
@@ -76,9 +76,13 @@ async function run(action) {
       const recheck = !!settings.value;
       link.value = "";
       copied.value = confirmShared.value = false;
-      settings.value = data;
+      settings.value = { ...data, includePickups: data.state !== "active" || !!data.includePickups };
       allowComplete.value = data.allowComplete;
       if (recheck && active.value && !data.canReveal) inform("还未收到原书签的访问。请在手表上刷新待办后再试。");
+    } else if (action === "pickups") {
+      const enabled = !settings.value.includePickups;
+      await setWatchPickups(props.sessionToken, settings.value, enabled);
+      if (id === generation) settings.value.includePickups = enabled;
     } else if (action === "restrict") {
       await restrictWatchLink(props.sessionToken);
       if (id === generation) settings.value.allowComplete = false;
@@ -86,11 +90,12 @@ async function run(action) {
       await revokeWatchLink(props.sessionToken);
       if (id !== generation) return;
       settings.value.state = "none";
+      settings.value.includePickups = true;
       link.value = "";
       settings.value.allowComplete = allowComplete.value = confirmShared.value = false;
     } else if (action === "issue") {
       const data = await issueWatchLink(props.sessionToken, {
-        workspaceId: settings.value.workspaceId, allowComplete: allowComplete.value, confirmShared: confirmShared.value
+        workspaceId: settings.value.workspaceId, allowComplete: allowComplete.value, includePickups: settings.value.includePickups, confirmShared: confirmShared.value
       });
       if (id !== generation) return;
       settings.value = { ...settings.value, state: "active", canReveal: true, allowComplete: data.allowComplete, expiresAt: data.expiresAt };
@@ -177,7 +182,7 @@ onBeforeUnmount(reset);
         <div class="state" role="status"><strong>{{ settings?.shared ? '共同待办' : '个人待办' }}</strong><span>{{ status }}</span></div>
         <template v-if="settings">
           <p v-if="active">有效至 {{ new Date(settings.expiresAt).toLocaleDateString('zh-CN') }}。持有链接即可访问，请勿转发。</p>
-          <p v-else>无需登录即可查看当天清单和长期待办。链接有效期为 180 天，任何拿到链接的人都能访问，请勿转发。</p>
+          <p v-else>链接有效期为 180 天。任何拿到链接的人都能查看当天清单、长期待办和已开启的取件码，请勿转发。</p>
           <div v-if="active && settings.canReveal" class="watch-link">
             <div class="address">
               <textarea v-if="link" ref="input" :value="link" aria-label="手表专属链接" readonly spellcheck="false" autocomplete="off" @click="input.select()" />
@@ -199,7 +204,10 @@ onBeforeUnmount(reset);
             <button type="button" :disabled="!!busy" @click="run('load')">{{ busy === 'load' ? '检查中…' : '重新检查' }}</button>
           </div>
           <label><input type="checkbox" v-model="allowComplete" :disabled="!!busy" />允许标记完成</label>
-          <p>手表上无法撤销完成，长期待办始终只读。</p>
+          <label v-if="active"><input type="checkbox" :checked="settings.includePickups" :disabled="!!busy"
+            @click.prevent="settings.includePickups ? run('pickups') : inform('持有当前链接的人将能看到本清单的取件码和物品名称。确认开启？', 'pickups')" />在手表显示取件码</label>
+          <label v-else><input v-model="settings.includePickups" type="checkbox" :disabled="!!busy" />在手表显示取件码</label>
+          <p>允许完成时可勾选待办和取件码，撤销请在主站操作。长期待办始终只读。</p>
           <label v-if="settings.shared"><input type="checkbox" v-model="confirmShared" :disabled="!!busy" />确认新链接可访问共同清单</label>
           <footer>
             <button v-if="settings.state !== 'none'" type="button" class="danger" :disabled="!!busy"
@@ -215,7 +223,7 @@ onBeforeUnmount(reset);
       <footer>
         <button type="button" @click="notice.close()">{{ confirmation ? '取消' : '知道了' }}</button>
         <button v-if="confirmation" type="button" class="primary" @click="notice.close(); run(confirmation)">
-          {{ confirmation === 'issue' ? '重新生成' : '确认停用' }}
+          {{ confirmation === 'issue' ? '重新生成' : confirmation === 'pickups' ? '确认开启' : '确认停用' }}
         </button>
       </footer>
     </dialog>

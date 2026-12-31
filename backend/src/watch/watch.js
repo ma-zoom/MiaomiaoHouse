@@ -7,6 +7,7 @@
   let model = null;
   let pending = null;
   let taps = [];
+  let midnight, refreshDue = false;
 
   const root = document.documentElement;
   const main = document.querySelector("main");
@@ -70,7 +71,10 @@
     el("total").textContent = total;
     el("count").hidden = !total;
     el("arc").setAttribute("stroke-dasharray", (total ? 106.81 * done / total : 0) + " 107");
-    el("mode").textContent = total ? (model.allowComplete ? "可勾选" : "只读") : "";
+    const pickups = model.pickupItems || [];
+    const waiting = pickups.filter(row => !row.done).length;
+    el("pickup-count").textContent = waiting ? "待取 " + waiting : "全部已取";
+    el("mode").textContent = total || pickups.length ? (model.allowComplete ? "可勾选" : "只读") : "";
     el("summary").hidden = false;
   }
 
@@ -81,12 +85,13 @@
     return element;
   }
 
-  function mark(item) {
+  function mark(item, pickup = false) {
+    const title = pickup ? "取件码 " + item.code : item.title;
     const editable = model.allowComplete && !item.done;
     const control = node(editable ? "button" : "span", "mark");
     if (editable) {
-      control.setAttribute("aria-label", "完成 " + item.title);
-      control.onclick = () => sync(item, control);
+      control.setAttribute("aria-label", "完成 " + title);
+      control.onclick = () => sync(item, control, pickup);
     } else {
       control.setAttribute("role", "img");
       control.setAttribute("aria-label", item.done ? "已完成" : "未完成");
@@ -103,6 +108,24 @@
     el("heading").textContent = data.shared ? "共同待办" : "今日待办";
     el("today").replaceChildren();
     el("ongoing").replaceChildren();
+    el("packages").replaceChildren();
+    el("pickups").hidden = !data.pickupItems?.length;
+    for (const item of data.pickupItems || []) {
+      const row = node("li", item.done ? "done" : "");
+      const task = node("div", "task");
+      task.append(node("span", "code", item.code));
+      if (item.name) task.append(node("span", "meta", item.name));
+      row.append(mark(item, true), task);
+      el("packages").append(row);
+    }
+    clearTimeout(midnight);
+    refreshDue = false;
+    if (data.pickupItems?.length && Number.isFinite(data.pickupRefreshAfter)) {
+      midnight = setTimeout(() => {
+        refreshDue = true;
+        refreshAtMidnight();
+      }, Math.max(1000, data.pickupRefreshAfter));
+    }
     summary();
     // 顺延仍属于当日任务，长期项单独渲染，始终没有操作入口。
     for (const item of data.items) {
@@ -130,11 +153,22 @@
     const amount = el("ongoing").childElementCount;
     el("persistent").hidden = !amount;
     el("amount").textContent = amount;
-    el("empty").hidden = !!data.items.length;
+    el("empty").hidden = !!data.items.length || !!data.pickupItems?.length;
     el("empty").textContent = "今天没有待办";
   }
 
+  function refreshAtMidnight() {
+    if (!refreshDue || document.hidden || dialog.open || pending) return;
+    refreshDue = false;
+    sync();
+  }
+  dialog.addEventListener("close", refreshAtMidnight);
+
   function clear() {
+    clearTimeout(midnight);
+    refreshDue = false;
+    el("pickups").hidden = true;
+    el("packages").replaceChildren();
     model = null;
     el("heading").textContent = "今日待办";
     el("count").hidden = true;
@@ -146,7 +180,7 @@
     el("empty").textContent = "尚未读取清单";
   }
 
-  async function sync(item, control) {
+  async function sync(item, control, pickup) {
     if (pending || refresh.disabled) return;
     const token = /^#t=([\w-]{43})$/.exec(location.hash)?.[1];
     if (!token) {
@@ -164,7 +198,8 @@
       refresh.disabled = control.disabled = true;
     }
     try {
-      const response = await fetch("/api/watch/todos" + (item ? "/" + encodeURIComponent(item.id) + "/complete" : ""), {
+      const path = pickup ? "/pickups/" : "/";
+      const response = await fetch("/api/watch/todos" + (item ? path + encodeURIComponent(item.id) + "/complete" : ""), {
         signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error",
         method: item ? "POST" : "GET",
         headers: { Authorization: "Watch " + token, "Content-Type": "application/json" },
@@ -173,7 +208,7 @@
       if (pending !== controller) return;
       if (!response.ok) {
         if (response.status === 401) clear();
-        if (response.status === 403 && model) render({ ...model, allowComplete: false });
+        if (response.status === 403 && model) render({ ...model, pickupItems: [], allowComplete: false });
         const error = await response.json();
         if (pending === controller) feedback(error.message, response.status !== 401, control);
         return;
@@ -182,7 +217,7 @@
         // 原位更新，保留行高与表冠滚动位置。刷新仍按清单顺序显示。
         item.done = true;
         control.parentElement.classList.add("done");
-        control.replaceWith(mark(item));
+        control.replaceWith(mark(item, pickup));
         summary();
       } else {
         const result = await response.json();
@@ -197,6 +232,7 @@
         refresh.removeAttribute("aria-busy");
         refresh.disabled = false;
         if (control) control.disabled = false;
+        refreshAtMidnight();
       }
     }
   }

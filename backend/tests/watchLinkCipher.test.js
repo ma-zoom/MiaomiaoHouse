@@ -68,6 +68,7 @@ it("keeps the SQL schema consistent and only backfills a matching unexpired reco
   const sql = readFileSync(new URL("../../database/init.sql", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   expect(sql).toContain(WATCH_TODO_TABLE_SQL.trim() + ";");
   const { link, token } = makeLink();
+  link.includePickups = true;
   link.ciphertext = createWatchLinkCipher({secret: ""}).seal(link, token);
   const execute = vi.fn();
   const store = new MySqlWatchTodoStore({ execute });
@@ -75,7 +76,7 @@ it("keeps the SQL schema consistent and only backfills a matching unexpired reco
   expect(execute).toHaveBeenCalledWith(expect.stringContaining("token_ciphertext = :ciphertext"), link);
   execute.mockResolvedValueOnce([[{
     user_id: "7", workspace_id: "9", token_hash: link.hash, token_ciphertext: link.ciphertext,
-    allow_complete: 1, expires_at_ms: String(link.expiresAt)
+    allow_complete: 1, include_pickups: 1, expires_at_ms: String(link.expiresAt)
   }]]);
   expect(await store.get(7)).toEqual(link);
   await store.backfill(link, link.ciphertext);

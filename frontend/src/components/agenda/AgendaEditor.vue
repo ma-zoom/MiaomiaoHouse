@@ -27,7 +27,7 @@ const props = defineProps({
   token: { type: String, required: true },
   canLocate: Boolean,
 });
-const emit = defineEmits(["close", "saved", "refresh", "locate", "choose"]);
+const emit = defineEmits(["close", "saved", "refresh", "locate", "choose", "pasteTitle"]);
 const ctx = props.context,
   entry = ctx.entry,
   ws = ctx.workspace;
@@ -437,6 +437,7 @@ onBeforeUnmount(() => {
                   <input
                     ref="titleField"
                     v-model="form.title"
+                    @paste="!entry && emit('pasteTitle', $event)"
                     placeholder="输入事项名称"
                     maxlength="500"
                     required

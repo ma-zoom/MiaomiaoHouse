@@ -45,6 +45,9 @@ vi.mock("../src/api/client.js", () => ({
   getCalendarEvents: fixture.getCalendarEvents,
   getAgenda: fixture.getAgenda, getAgendaEntry: fixture.getAgendaEntry, saveAgenda: fixture.saveAgenda,
   savePersistentTodoOrder: vi.fn(),
+  getPickupCodes: vi.fn(async () => ({ workspaceId: 7, items: [
+    { id: "pickup-1", code: "001234", name: "猫粮", done: false, revision: 1 }
+  ] })),
   getPersistentTodos: vi.fn(async () => ({ workspaceId: 7, items: [{ id: "long-1", content: "长期留意" }] })),
   getPersonalTodoWorkspace: vi.fn(async () => ({ workspace: { id: 7, name: "个人待办", members: [] } })),
   listNotes: vi.fn(), getNote: vi.fn(), updateNote: vi.fn(),
@@ -722,6 +725,12 @@ describe("真实 AppShell 与 RouterView 集成", () => {
     expect(actions.querySelector(".todo-view-options [aria-pressed=true]").textContent.trim())
       .toBe(layout === "grid" ? "网格" : "列表");
     day.dispatchEvent(new KeyboardEvent("keydown", { key:"End", bubbles:true }));
+    await flush();
+    const pickup = get("#todo-desktop-pickup-tab");
+    expect(pickup.getAttribute("aria-selected")).toBe("true");
+    expect(panel(pickup).querySelector(".description").textContent).toContain("001234");
+    expect(container.querySelector("#todo-pickup-tab").getAttribute("aria-selected")).toBe("true");
+    pickup.dispatchEvent(new KeyboardEvent("keydown", { key:"ArrowLeft", bubbles:true }));
     await flush();
     expect(panel(long).querySelector("ul").scrollTop).toBe(87);
     expect(container.querySelector("#todo-persistent-tab").getAttribute("aria-selected")).toBe("true");

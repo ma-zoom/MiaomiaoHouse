@@ -15,6 +15,8 @@ import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 import { MemoryTodoDayOrders, MySqlTodoDayOrders, saveTodoDayOrder, visibleDayOrders } from "./todoDayOrder.js";
+import { createPickupCodeRouter } from "./pickupCodeRoutes.js";
+import { MemoryPickupCodeStore, MySqlPickupCodeStore } from "./pickupCodeStore.js";
 import { createPersistentTodoRouter } from "./persistentTodoRoutes.js";
 import { MemoryPersistentTodoStore, MySqlPersistentTodoStore } from "./persistentTodoStore.js";
 import { createWatchTodoRouter } from "./watchTodoRoutes.js";
@@ -622,6 +624,8 @@ export function createApp(options = {}) {
     options.personalTodoStore ?? new MySqlPersonalTodoWorkspaceStore(getPool());
   const dayOrders = options.dayOrders ?? (process.env.NODE_ENV === "test"
     ? new MemoryTodoDayOrders() : new MySqlTodoDayOrders(getPool()));
+  const pickupStore = options.pickupStore ?? (process.env.NODE_ENV === "test"
+    ? new MemoryPickupCodeStore() : new MySqlPickupCodeStore(getPool()));
   const persistentTodoStore = options.persistentTodoStore ?? (process.env.NODE_ENV === "test"
     ? new MemoryPersistentTodoStore() : new MySqlPersistentTodoStore(getPool()));
   const watchTodoStore = options.watchTodoStore ?? (process.env.NODE_ENV === "test"
@@ -881,7 +885,7 @@ export function createApp(options = {}) {
   }
 
   app.use("/api/watch", createWatchTodoRouter({
-    links: watchTodoStore, persistentTodoStore, dayOrders,
+    links: watchTodoStore, persistentTodoStore, pickupStore, dayOrders,
     todos: personalTodoStore, agenda: unified ? options.agendaStore : null,
     roleService, userService, requireAuth, requireMenuAccess
   }));
@@ -3137,6 +3141,9 @@ export function createApp(options = {}) {
       store: dayOrders, todos: personalTodoStore, resolveWorkspace: resolvePersonalTodoWorkspace,
       agenda: unified ? options.agendaStore : null, viewerFor: user => agendaViewer(user, roleService, personalTodoStore)
     }));
+
+  app.use("/api/pickup-codes", requireAuth, requireMenuAccess("personal-todo"),
+    createPickupCodeRouter(pickupStore, resolvePersonalTodoWorkspace));
 
   app.use("/api/persistent-todos", requireAuth, requireMenuAccess("personal-todo"),
     createPersistentTodoRouter(persistentTodoStore, resolvePersonalTodoWorkspace));

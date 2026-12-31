@@ -1431,11 +1431,13 @@ html.dark .todo-page.todo-modern .task-carryover {
 
 .todo-board-tabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: clamp(140px, 42vw, 212px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: clamp(190px, 48vw, 300px);
   gap: 4px;
   flex: none;
 }
+
+.todo-board-tabs .tab-short { display: none; }
 
 .todo-board-tabs button {
   display: flex;
@@ -2170,7 +2172,7 @@ html.dark .todo-page.todo-modern .task-carryover {
   background: var(--td-surface);
   box-shadow: var(--td-shadow);
 }
-.todo-desktop-board-title .todo-board-tabs { width: clamp(140px, 42%, 212px); }
+.todo-desktop-board-title .todo-board-tabs { width: clamp(200px, 48%, 300px); }
 .todo-desktop-board-actions .todo-bridge { flex-wrap: nowrap; }
 .todo-desktop-board-actions .todo-view-options button {
   display: inline-flex;
@@ -2180,7 +2182,7 @@ html.dark .todo-page.todo-modern .task-carryover {
 .todo-desktop-board .todo-persistent-panel .persistent-section {
   box-shadow: var(--td-shadow);
 }
-@container todo-board (max-width: 536px) {
+@container todo-board (max-width: 645px) {
   .todo-page.todo-modern .todo-desktop-board-actions .todo-bridge {
     gap: 2px;
   }
@@ -2200,9 +2202,11 @@ html.dark .todo-page.todo-modern .task-carryover {
   .todo-desktop-quadrant .todo-quadrant-actions { flex-direction: column; gap: 0; }
 }
 @container todo-board (max-width: 371px) {
-  .todo-desktop-board-title { padding-inline: 4px; }
   .todo-page.todo-modern .todo-desktop-quadrant .todo-q-count { display: none; }
   .todo-page.todo-modern .todo-desktop-quadrant .todo-q-add { width: 28px; }
+}
+@container todo-board (max-width: 466px) {
+  .todo-desktop-board-title { padding-inline: 4px; }
   .todo-board-tabs button { font-size: 13px; }
   .todo-desktop-board-actions { gap: 2px; }
   .todo-page.todo-modern .todo-desktop-board-actions :is(.todo-view-options, .todo-bridge) button {
@@ -2212,6 +2216,13 @@ html.dark .todo-page.todo-modern .task-carryover {
   }
   .todo-page.todo-modern .todo-desktop-board-actions .todo-view-options svg { display: block; }
   .todo-desktop-board-actions .todo-view-options span { display: none; }
+}
+
+@container todo-board (max-width: 345px) {
+  .todo-desktop-board-title .todo-board-tabs { width: calc(100% - 130px); gap: 2px; }
+  .todo-desktop-board-title .tab-full { display: none; }
+  .todo-desktop-board-title .tab-short { display: inline; }
+  .todo-desktop-board-title .todo-board-tabs small { font-size: 11px; }
 }
 
 /* 小窗口保留可拖动分栏。矮横屏触控设备沿用移动端导航，不占用侧栏宽度。 */
@@ -2305,6 +2316,17 @@ html.dark .todo-page.todo-modern .task-carryover {
     justify-content: center;
   }
 }
+@media (max-width: 475px) {
+  .todo-page.todo-modern .todo-mobile-board-actions :is(.todo-focus-open, .todo-view-mode-toggle) {
+    min-width:44px; width:44px; justify-content:center; padding-inline:0;
+  }
+  .todo-page.todo-modern .todo-mobile-board-actions .todo-focus-open svg { display:block; }
+  .todo-page.todo-modern .todo-mobile-board-actions button span { display:none; }
+}
+@media (max-width: 350px) {
+  .todo-mobile-board-title .persistent-tools button { font-size: 0; gap: 0; }
+}
 @media (max-width: 379px) {
+  .todo-mobile-board-title .todo-board-tabs { width: 184px; }
   .todo-board-tabs button { font-size: 13px; }
 }

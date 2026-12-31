@@ -82,6 +82,32 @@ it("rechecks a legacy bookmark without issuing a new one, and offers manual copy
   expect(query("textarea")).toBeNull();
 });
 
+it("confirms pickup visibility on existing bookmarks, preserving the original link and permissions", async () => {
+  const { request } = await mount({ ...current, includePickups: false });
+  const checkbox = [...document.querySelectorAll("label")].find(el => el.textContent.includes("显示取件码")).querySelector("input");
+  checkbox.click();
+  await nextTick();
+  expect(checkbox.checked).toBe(false);
+  expect(request).toHaveBeenCalledTimes(1);
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  button("确认开启").click();
+  await flush();
+  const [path, options] = request.mock.lastCall;
+  expect(path.endsWith("/api/watch/link/pickups")).toBe(true);
+  expect(JSON.parse(options.body)).toEqual({ workspaceId: 12, expiresAt: current.expiresAt, enabled: true });
+  expect(checkbox.checked).toBe(true);
+  request.mockResolvedValueOnce(respond({ message: "请重试" }, 503));
+  checkbox.click();
+  await flush();
+  expect(checkbox.checked).toBe(true);
+  expect(query(".notice[open]").textContent).toContain("请重试");
+  button("知道了").click();
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  checkbox.click();
+  await flush();
+  expect(checkbox.checked).toBe(false);
+});
+
 it("does not copy a stale link after revocation or when the dialog closes during retrieval", async () => {
   const { request, writeText } = await mount();
   request.mockResolvedValueOnce(respond({ message: "链接状态已变化" }, 409));

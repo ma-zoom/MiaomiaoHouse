@@ -5,6 +5,7 @@ import { orderedTodos } from "../../shared/todoOrder.mjs";
 import { nowInChina, stamp } from "../../shared/calendarEvents.mjs";
 import { listAgenda, mutateAgenda } from "./agendaService.js";
 import { hashToken } from "./sessionService.js";
+import { pickupSnapshot } from "./pickupCodeStore.js";
 import { createWatchLinkCipher } from "./watchLinkCipher.js";
 
 const linkLifetime = 180 * 86400000;
@@ -41,7 +42,7 @@ function validateBody(req, keys) {
     keys.every(key => Object.hasOwn(req.body, key)), 400, "请求参数不正确。");
 }
 
-export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, todos, agenda, roleService, userService, requireAuth, requireMenuAccess }) {
+export function createWatchTodoRouter({ links, persistentTodoStore, pickupStore, dayOrders, todos, agenda, roleService, userService, requireAuth, requireMenuAccess }) {
   const router = Router();
   const cipher = createWatchLinkCipher();
   router.use((req, res, next) => {
@@ -85,6 +86,7 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
     res.json({
       state, workspaceId: workspace.id, shared: workspace.isShared,
       allowComplete: state === "active" && link.allowComplete,
+      includePickups: state === "active" && !!link.includePickups,
       canReveal: state === "active" && !!link.ciphertext,
       expiresAt: link?.expiresAt ?? null
     });
@@ -105,7 +107,11 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
   }));
 
   admin.post("/", handle(async (req, res) => {
-    validateBody(req, ["workspaceId", "allowComplete", "confirmShared"]);
+    const fields = ["workspaceId", "allowComplete", "confirmShared"];
+    if (req.body?.includePickups !== undefined) fields.push("includePickups");
+    validateBody(req, fields);
+    const includePickups = req.body.includePickups ?? false;
+    check(typeof includePickups === "boolean", 400, "请选择是否展示取件码。");
     const { workspaceId, allowComplete, confirmShared } = req.body;
     check(typeof allowComplete === "boolean" && typeof confirmShared === "boolean", 400, "请选择访问权限。");
     const user = req.auth.session.user;
@@ -114,14 +120,23 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
     check(!workspace.isShared || confirmShared, 403, "请确认手表将访问共同待办。");
     const token = randomBytes(32).toString("base64url");
     const expiresAt = Date.now() + linkLifetime;
-    const link = { userId: Number(user.id), workspaceId, hash: hashToken(token), allowComplete, expiresAt };
+    const link = { userId: Number(user.id), workspaceId, hash: hashToken(token), allowComplete, includePickups, expiresAt };
     try {
       link.ciphertext = cipher.seal(link, token);
     } catch {
       return res.status(503).json({ message: "无法安全保存链接，请联系管理员检查手表链接密钥。原有链接未更改。" });
     }
     await links.issue(link);
-    res.status(201).json({ token, expiresAt, allowComplete });
+    res.status(201).json({ token, expiresAt, allowComplete, includePickups });
+  }));
+  admin.post("/pickups", handle(async (req, res) => {
+    validateBody(req, ["workspaceId", "expiresAt", "enabled"]);
+    const { workspaceId, expiresAt, enabled } = req.body;
+    const { link, state } = await currentLink(req.auth.session.user);
+    check(typeof enabled === "boolean", 400, "请选择是否展示取件码。");
+    check(state === "active" && workspaceId === link.workspaceId && expiresAt === link.expiresAt &&
+      await links.setPickups(link, enabled), 409, "链接状态已变化，请重新打开手表访问。");
+    res.sendStatus(204);
   }));
   admin.post("/read-only", handle(async (req, res) => {
     await links.restrict(req.auth.session.user.id);
@@ -173,7 +188,10 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
 
   watch.get("/", handle(async (req, res) => {
     const ctx = res.locals.watch;
-    const [items, persistent] = await Promise.all([today(ctx, true), persistentTodoStore.list(ctx.link.workspaceId)]);
+    const [items, persistent, pickups] = await Promise.all([
+      today(ctx, true), persistentTodoStore.list(ctx.link.workspaceId),
+      ctx.link.includePickups ? pickupSnapshot(pickupStore, ctx.link.workspaceId) : null
+    ]);
     // 升级前只有摘要。仅在旧书签通过权限检查并成功读取清单后补存，不改变原有授权。
     if (!ctx.link.ciphertext) {
       try {
@@ -185,8 +203,22 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
     }
     res.json({
       date: ctx.date, shared: ctx.viewer.workspace.isShared, allowComplete: ctx.link.allowComplete,
+      pickupItems: pickups?.items ?? [], pickupRefreshAfter: pickups?.refreshAfter,
       items, persistentItems: persistent.map(row => ({ title: row.content }))
     });
+  }));
+
+  watch.post("/pickups/:id/complete", handle(async (req, res) => {
+    const { link } = res.locals.watch;
+    check(link.includePickups && link.allowComplete, 403, "当前链接无法标记取件，请刷新。");
+    validateBody(req, ["revision"]);
+    const { revision } = req.body;
+    check(/^pickup-[1-9]\d{0,19}$/.test(req.params.id) && Number.isSafeInteger(revision) && revision > 0,
+      400, "取件操作无效。");
+    await pickupStore.write(link.workspaceId, link.userId, {
+      type: "complete", revision, id: req.params.id.slice(7)
+    });
+    res.sendStatus(204);
   }));
 
   watch.post("/:id/complete", handle(async (req, res) => {
