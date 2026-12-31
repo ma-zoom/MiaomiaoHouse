@@ -14,13 +14,14 @@
     <header>
       <div class="overview">
         <div class="headline">
-          <h1 id="heading">今日待办</h1>
+          <h1 id="heading" aria-label="今日待办">今日</h1>
           <span id="count" role="status" aria-atomic="true" hidden><span class="sr-only">已完成 </span><span id="completed"></span><span> / </span><span id="total"></span></span>
         </div>
         <div id="summary" hidden>
           <time id="date"></time>
           <span id="mode"></span>
         </div>
+        <h2 id="pickup-heading" hidden><span>取件码</span><span id="pickup-count" aria-live="polite"></span></h2>
       </div>
       <button id="refresh" aria-label="刷新待办" title="点按刷新数据，2 秒内连点 3 次重新加载页面和样式">
         <svg viewBox="0 0 40 40" aria-hidden="true">
@@ -31,8 +32,7 @@
         </svg>
       </button>
     </header>
-    <section id="pickups" hidden>
-      <h2><span>取件码</span><span id="pickup-count" aria-live="polite"></span></h2>
+    <section id="pickups" aria-labelledby="pickup-heading" hidden>
       <ul id="packages" aria-label="取件码"></ul>
     </section>
     <div id="empty">正在读取…</div>

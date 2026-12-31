@@ -1,4 +1,4 @@
-/* S11 46 mm 的 208pt 表面为基准，同时兼容按物理像素布局的浏览器。 */
+/* 以 S11 46 mm 的 208pt 宽度为基准。快捷指令打开网页时，顶部由系统留出控件空间。 */
 :root {
   color-scheme: dark;
   --bg: #000;
@@ -10,7 +10,7 @@
   --warm: #ffba62;
   --hit: 44px;
   --watch-width: 100vw;
-  --top: max(.25rem, env(safe-area-inset-top, 0px));
+  --top: .25rem;
   --bottom: max(.5rem, env(safe-area-inset-bottom, 0px));
   --left: max(.4rem, env(safe-area-inset-left, 0px));
   --right: max(.4rem, env(safe-area-inset-right, 0px));
@@ -19,12 +19,8 @@
 }
 @media (max-width: 480px) {
   :root {
-    /* 兼顾按点布局和腕上浏览器的 320px 缩放视口。 */
     font-size: clamp(16px, var(--watch-width) / 13, 32px);
     --hit: clamp(44px, var(--watch-width) * .216, 90px);
-    /* 46 mm 全屏时最多避让 56pt，保留约 192/208 屏宽的内容高度。
-       工具栏已占用这部分高度时，只留最小间距。 */
-    --top: max(.25rem, min(env(safe-area-inset-top, 0px), 3.5rem, var(--watch-height, 100vh) - var(--watch-width) * .92));
   }
 }
 * { box-sizing: border-box; }
@@ -34,7 +30,7 @@ body { margin: 0; color: var(--ink); background: var(--bg); font-variant-numeric
 main {
   margin: auto;
   max-width: 27rem;
-  padding: var(--top) var(--right) max(1.25rem, var(--bottom)) var(--left);
+  padding: 0 var(--right) max(1.25rem, var(--bottom)) var(--left);
 }
 @media (max-width: 480px) {
   /* 与字号共用稳定宽度，边缘微小的变化留在外侧，避免临界长度的标题反复换行。 */
@@ -45,23 +41,25 @@ main {
   }
 }
 header, h2 { display: flex; align-items: center; justify-content: space-between; }
-header { padding: 0 0 .25rem .5rem; column-gap: .125rem; }
-.overview { min-width: 0; }
-.headline, #summary { display: flex; flex-wrap: wrap; align-items: baseline; }
-.headline { column-gap: .375rem; }
+header { padding-left: .3rem; column-gap: .125rem; }
+/* 取件标题与概览共用刷新按钮左侧，进度和权限在窄屏按组换行。 */
+.overview {
+  min-width: 0; flex: 1; display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: .12rem .25rem; padding-block: .125rem;
+}
+.headline, #summary { display: flex; align-items: center; white-space: nowrap; }
+.headline { column-gap: .25rem; }
 #summary, .meta { font-size: .75rem; color: var(--secondary); }
-#summary { margin-top: .125rem; line-height: 1.25; align-items: center; }
-#date, #mode { white-space: nowrap; }
 #mode:not(:empty) { display: flex; align-items: center; }
-#mode:not(:empty)::before { content: ""; margin: 0 .35rem; width: .2rem; height: .2rem; border-radius: 50%; background: currentColor; }
+#mode:not(:empty)::before { content: ""; margin: 0 .175rem; width: .2rem; height: .2rem; border-radius: 50%; background: currentColor; }
 /* 分子和分母等宽，完成数从 9 变成 10 时表头不换行。 */
 #count {
-  display: grid; grid-template-columns: 1fr auto 1fr; gap: .15em; flex: none;
+  display: grid; grid-template-columns: 1fr auto 1fr; gap: .08em; flex: none;
   color: var(--accent); font-size: .875rem; font-weight: 600;
 }
 #completed { text-align: right; }
 h1, h2, p { margin: 0; }
-h1 { font-size: 1.0625rem; line-height: 1.25; font-weight: 650; white-space: nowrap; }
+h1 { font-size: .875rem; line-height: 1.25; font-weight: 650; white-space: nowrap; }
 button {
   -webkit-appearance: none;
   appearance: none;
@@ -76,7 +74,7 @@ button {
 }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 button:active { opacity: .65; }
-#refresh { flex: none; width: var(--hit); height: var(--hit); display: grid; place-items: center; color: var(--accent); border-radius: 50%; }
+#refresh { align-self: flex-start; flex: none; width: var(--hit); height: var(--hit); display: grid; place-items: center; color: var(--accent); border-radius: 50%; }
 #refresh svg { width: 2.375rem; height: 2.375rem; fill: none; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; }
 #refresh .face { fill: var(--panel); stroke: none; }
 #refresh .base { opacity: .22; }
@@ -128,13 +126,13 @@ li:not(.done) span.mark::before { width: .5rem; height: .5rem; }
 .done .label { text-decoration: line-through; color: var(--muted); }
 .done .meta { color: var(--muted); }
 
-#pickups { margin-bottom: .5rem; }
-#pickups h2 { padding: .125rem .5rem .375rem; font-size: .94rem; color: var(--accent); }
+#pickups:not([hidden]) ~ #today:not(:empty) { margin-top: .375rem; }
+#pickup-heading { flex-basis: 100%; justify-content: flex-start; gap: .4rem; font-size: .94rem; color: var(--accent); }
 #pickup-count { font-weight: 500; font-size: .8rem; }
 #packages .code { font-size: 1.17rem; line-height: 1.25; font-weight: 650; }
 #packages .done .code { color: var(--secondary); }
 #packages .task { word-break: break-word; }
-#persistent h2 { padding: .75rem .5rem .375rem; color: var(--warm); font-size: .9375rem; font-weight: 600; }
+#persistent h2 { padding: .3rem .5rem .18rem; color: var(--warm); font-size: .9375rem; font-weight: 600; }
 #amount { margin-left: .35rem; font-size: .82rem; }
 .readonly { display: flex; align-items: center; gap: .2rem; font-size: .75rem; font-weight: 400; color: var(--secondary); }
 .readonly svg { width: 1em; height: 1em; stroke: currentColor; stroke-width: 1.6; fill: none; }
@@ -145,7 +143,7 @@ li:not(.done) span.mark::before { width: .5rem; height: .5rem; }
 dialog {
   position: fixed; inset: var(--top) var(--right) var(--bottom) var(--left);
   width: min(100% - var(--left) - var(--right), 18rem); max-width: none;
-  max-height: calc(100% - var(--top) - var(--bottom));
+  max-height: calc(var(--watch-height, 100vh) - var(--top) - var(--bottom));
   border-radius: 1.25rem; color: var(--ink); background: var(--panel);
   border: none; padding: .625rem; margin: auto; overscroll-behavior: contain;
 }
@@ -155,12 +153,11 @@ dialog p { padding: .25rem; font-size: .88rem; text-align: center; overflow-wrap
 dialog button { border-radius: 999px; flex: 1; min-height: var(--hit); font-weight: 600; font-size: .9rem; }
 #retry { background: var(--accent); color: var(--bg); }
 #close { background: #3a3a3c; }
-@media (max-width: 180px) {
+@media (max-width: 202px) {
   header { padding-left: .125rem; column-gap: 0; }
-  h1 { font-size: 1rem; }
-  .headline { column-gap: .25rem; }
-  #count { font-size: .82rem; }
-  #summary { column-gap: .25rem; letter-spacing: -.02em; }
+  h1, #count { font-size: .8125rem; }
+  .overview, .headline { column-gap: .15rem; }
+  #summary { font-size: .6875rem; column-gap: .25rem; }
+  #pickup-heading { font-size: .875rem; gap: .25rem; }
   #mode:not(:empty)::before { display: none; }
 }
-@media (min-width: 481px) { main { padding-top: 2rem; } }

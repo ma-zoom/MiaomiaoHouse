@@ -65,48 +65,48 @@ test("the watch stays dark and only loads todo data on open, resume and refresh"
   assert.ok(requests.every(req => req.path === "/api/watch/todos" && req.method === "GET"));
 });
 
-test("the list and bounds preview follow the visible watch height when the toolbar changes", async t => {
+test("the list and bounds preview follow the visible height of the Shortcuts web view", async t => {
+  // 真机诊断读数。网址栏收起后多出 40 个 CSS 像素，窗口和可见区域可能分两次更新。
+  const viewport = { width: 320, height: 240, scale: 0.65 };
   for (const directory of ["", "debug/"]) {
-    const { find, window } = await load(t, { directory, viewport: { width: 320, height: 292, scale: 0.64 } });
+    const { find, window, requests } = await load(t, { directory, viewport });
     const height = () => find("html").style.getPropertyValue("--watch-height");
-    assert.equal(height(), "292px");
-    window.innerHeight = 389;
+    assert.equal(height(), "240px");
+    window.scrollY = 45;
+    window.innerHeight = 280;
     window.dispatchEvent(new window.Event("resize"));
-    assert.equal(height(), "292px");
-    window.visualViewport.height = 389;
+    assert.equal(height(), "240px");
+    window.visualViewport.height = 280;
     window.visualViewport.dispatchEvent(new window.Event("resize"));
-    assert.equal(height(), "389px");
-    window.innerHeight = 292;
+    assert.equal(height(), "280px");
+    window.innerHeight = 240;
     window.dispatchEvent(new window.PageTransitionEvent("pageshow", { persisted: true }));
-    assert.equal(height(), "292px");
+    assert.equal(height(), "240px");
+    window.visualViewport.height = 240;
+    window.visualViewport.dispatchEvent(new window.Event("resize"));
+    assert.equal(height(), "240px");
+    assert.equal(find("html").style.getPropertyValue("--watch-width"), "320px");
+    assert.equal(find("main").style.paddingTop, "");
+    assert.equal(window.scrollY, 45);
+    assert.equal(requests.length, directory ? 0 : 2);
   }
 });
 
-test("toolbar movement keeps the reading position until the watch returns to the top", async t => {
-  const viewport = { width: 320, height: 292, scale: 0.64 };
+test("shortcut toolbar changes never introduce a second top inset, including at scroll origin", async t => {
+  const viewport = { width: 208, height: 162, scale: 1 };
   const { window, find, requests } = await load(t, { viewport });
   const main = find("main");
-  // jsdom 不解析设备安全区，用两种已测得的内距模拟工具栏展开和收起。
-  const css = window.document.createElement("style");
-  window.document.head.append(css);
-  css.textContent = "main { padding-top: 6px; }";
-  window.dispatchEvent(new window.Event("resize"));
-  const top = () => window.getComputedStyle(main).paddingTop;
-  assert.equal(top(), "6px");
-
-  window.scrollY = 220;
-  css.textContent = "main { padding-top: 62px; }";
-  window.innerHeight = window.visualViewport.height = 389;
-  window.visualViewport.dispatchEvent(new window.Event("resize"));
-  assert.equal(find("html").style.getPropertyValue("--watch-height"), "389px");
-  assert.equal(top(), "6px");
-  window.dispatchEvent(new window.Event("scroll"));
-  assert.equal(window.scrollY, 220);
-  assert.equal(top(), "6px");
-
-  window.scrollY = 0;
-  window.dispatchEvent(new window.Event("scroll"));
-  assert.equal(top(), "62px");
+  const width = () => find("html").style.getPropertyValue("--watch-width");
+  for (const [y, height] of [[0, 162], [40, 186], [40, 162], [0, 186], [0, 162]]) {
+    window.scrollY = y;
+    window.innerHeight = window.visualViewport.height = height;
+    window.visualViewport.dispatchEvent(new window.Event("resize"));
+    window.dispatchEvent(new window.Event("scroll"));
+    assert.equal(find("html").style.getPropertyValue("--watch-height"), height + "px");
+    assert.equal(width(), "208px");
+    assert.equal(main.style.paddingTop, "");
+    assert.equal(window.scrollY, y);
+  }
   assert.equal(requests.length, 1);
 });
 
@@ -217,11 +217,14 @@ test("the refreshed document restores the bookmark without changing the watch au
 
 test("a shared watch list shows progress, the date and permissions in the header", async t => {
   const { find } = await load(t, { shared: true });
-  assert.equal(find("header h1").textContent, "共同待办");
+  assert.equal(find("header h1").textContent, "共同");
+  assert.equal(find("header h1").getAttribute("aria-label"), "共同待办");
+  assert.equal(find("header > #refresh #arc").getAttribute("stroke-dasharray"), "26.7025 107");
+  assert.equal(find("#pickup-heading").hidden, true);
   assert.equal(find("header #count").hidden, false);
   assert.equal(find("header #count").textContent, "已完成 1 / 4");
   assert.equal(find("header #date").dateTime, "2026-12-30");
-  assert.equal(find("header #date").textContent, "12/30 周三");
+  assert.equal(find("header #date").textContent, "12/30");
   assert.equal(find("header #mode").textContent, "只读");
   assert.equal(find("#today button, #persistent button"), null);
 });
@@ -271,11 +274,16 @@ test("watch only submits the selected item once and leaves its row in place", as
   assert.equal(find("#today .done"), row);
   assert.equal(row.querySelector("button"), null);
   assert.equal(find("#count").textContent, "已完成 2 / 4");
+  assert.equal(find("header #arc").getAttribute("stroke-dasharray"), "53.405 107");
 });
 
 test("Watch displays pickup codes separately and checks a package without changing today's progress", async t => {
   const pickupItems = [{ id: "pickup-3", code: "001234", name: "<猫粮>", revision: 2, done: false }];
   const { find, requests } = await load(t, { pickupItems, allowComplete: true });
+  assert.equal(find("header h1").textContent, "今日");
+  assert.equal(find("header #pickup-heading").hidden, false);
+  assert.equal(find("#pickups").getAttribute("aria-labelledby"), "pickup-heading");
+  assert.equal(find("header #pickup-count").textContent, "待取 1");
   assert.equal(find("#packages .code").textContent, "001234");
   assert.equal(find("#packages .meta").textContent, "<猫粮>");
   const row = find("#packages li"), progress = find("#completed").textContent;
@@ -290,6 +298,21 @@ test("Watch displays pickup codes separately and checks a package without changi
   assert.equal(readonly.find("#packages button"), null);
   assert.equal(readonly.find("#mode").textContent, "只读");
   assert.equal(readonly.find("#count").hidden, true);
+});
+
+test("the compact header clears its pickup summary and keeps refresh on a bookmark change", async t => {
+  const pickupItems = [{ id: "pickup-1", code: "7777", done: false }];
+  const { find, window } = await load(t, { shared: true, pickupItems });
+  const refresh = find("header > #refresh");
+  window.fetch = async () => Response.json({ message: "链接已失效" }, { status: 401 });
+  window.dispatchEvent(new window.Event("hashchange"));
+  await tick();
+  assert.equal(find("#pickup-heading").hidden, true);
+  assert.equal(find("#pickups").hidden, true);
+  assert.equal(find("#packages li"), null);
+  assert.equal(find("#heading").textContent, "今日");
+  assert.equal(find("header #refresh"), refresh);
+  assert.equal(find("#arc").getAttribute("stroke-dasharray"), "0 107");
 });
 
 test("an incomplete bookmark never requests data", async t => {
