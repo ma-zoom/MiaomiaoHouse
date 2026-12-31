@@ -30,7 +30,7 @@ body { margin: 0; color: var(--ink); background: var(--bg); font-variant-numeric
 main {
   margin: auto;
   max-width: 27rem;
-  padding: 0 var(--right) max(1.25rem, var(--bottom)) var(--left);
+  padding: 6px var(--right) max(1.25rem, var(--bottom)) var(--left);
 }
 @media (max-width: 480px) {
   /* 与字号共用稳定宽度，边缘微小的变化留在外侧，避免临界长度的标题反复换行。 */
