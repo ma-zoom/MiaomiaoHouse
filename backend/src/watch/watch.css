@@ -9,6 +9,7 @@
   --accent: #53e6be;
   --warm: #ffba62;
   --hit: 44px;
+  --watch-width: 100vw;
   --top: max(.25rem, env(safe-area-inset-top, 0px));
   --bottom: max(.5rem, env(safe-area-inset-bottom, 0px));
   --left: max(.4rem, env(safe-area-inset-left, 0px));
@@ -19,11 +20,11 @@
 @media (max-width: 480px) {
   :root {
     /* 兼顾按点布局和腕上浏览器的 320px 缩放视口。 */
-    font-size: clamp(16px, 100vw / 13, 32px);
-    --hit: clamp(44px, 21.6vw, 90px);
+    font-size: clamp(16px, var(--watch-width) / 13, 32px);
+    --hit: clamp(44px, var(--watch-width) * .216, 90px);
     /* 46 mm 全屏时最多避让 56pt，保留约 192/208 屏宽的内容高度。
        工具栏已占用这部分高度时，只留最小间距。 */
-    --top: max(.25rem, min(env(safe-area-inset-top, 0px), 3.5rem, var(--watch-height, 100vh) - 92vw));
+    --top: max(.25rem, min(env(safe-area-inset-top, 0px), 3.5rem, var(--watch-height, 100vh) - var(--watch-width) * .92));
   }
 }
 * { box-sizing: border-box; }
@@ -34,6 +35,14 @@ main {
   margin: auto;
   max-width: 27rem;
   padding: var(--top) var(--right) max(1.25rem, var(--bottom)) var(--left);
+}
+@media (max-width: 480px) {
+  /* 与字号共用稳定宽度，边缘微小的变化留在外侧，避免临界长度的标题反复换行。 */
+  main {
+    width: calc(var(--watch-width) - var(--left) - var(--right));
+    margin-inline: var(--left) var(--right);
+    padding-inline: 0;
+  }
 }
 header, h2 { display: flex; align-items: center; justify-content: space-between; }
 header { padding: 0 0 .25rem .5rem; column-gap: .125rem; }

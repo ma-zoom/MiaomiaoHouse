@@ -82,6 +82,49 @@ test("the list and bounds preview follow the visible watch height when the toolb
   }
 });
 
+test("toolbar movement keeps the reading position until the watch returns to the top", async t => {
+  const viewport = { width: 320, height: 292, scale: 0.64 };
+  const { window, find, requests } = await load(t, { viewport });
+  const main = find("main");
+  // jsdom 不解析设备安全区，用两种已测得的内距模拟工具栏展开和收起。
+  const css = window.document.createElement("style");
+  window.document.head.append(css);
+  css.textContent = "main { padding-top: 6px; }";
+  window.dispatchEvent(new window.Event("resize"));
+  const top = () => window.getComputedStyle(main).paddingTop;
+  assert.equal(top(), "6px");
+
+  window.scrollY = 220;
+  css.textContent = "main { padding-top: 62px; }";
+  window.innerHeight = window.visualViewport.height = 389;
+  window.visualViewport.dispatchEvent(new window.Event("resize"));
+  assert.equal(find("html").style.getPropertyValue("--watch-height"), "389px");
+  assert.equal(top(), "6px");
+  window.dispatchEvent(new window.Event("scroll"));
+  assert.equal(window.scrollY, 220);
+  assert.equal(top(), "6px");
+
+  window.scrollY = 0;
+  window.dispatchEvent(new window.Event("scroll"));
+  assert.equal(top(), "62px");
+  assert.equal(requests.length, 1);
+});
+
+test("minor viewport rounding preserves watch text width but a real resize updates it", async t => {
+  const { window, find } = await load(t, { viewport: { width: 320, height: 292 } });
+  const width = () => find("html").style.getPropertyValue("--watch-width");
+  window.scrollY = 120;
+  for (const value of [319, 322, 318, 321, 320]) {
+    window.innerWidth = value;
+    window.dispatchEvent(new window.Event("resize"));
+    assert.equal(width(), "320px");
+  }
+  window.innerWidth = 208;
+  window.dispatchEvent(new window.Event("resize"));
+  assert.equal(width(), "208px");
+  assert.equal(window.scrollY, 120);
+});
+
 test("the bounds preview only renders sample rows and never reads or changes a personal list", async t => {
   for (const fragment of ["", "#t=" + token]) {
     const { find, requests, navigations, window } = await load(t, { directory: "debug/", fragment });

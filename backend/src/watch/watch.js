@@ -8,15 +8,38 @@
   let pending = null;
   let taps = [];
 
-  // 腕上浏览器的 100vh 包含工具栏，实际可见高度可能更小。
-  function updateViewportHeight() {
+  const root = document.documentElement;
+  const main = document.querySelector("main");
+  let layoutWidth = 0;
+  let pendingInset = false;
+
+  function updateViewport() {
+    // 滚动时工具栏可能使宽度有一两个像素的取整误差，避免整列文字和行高随之缩放。
+    const width = root.clientWidth || window.innerWidth;
     const height = Math.min(window.innerHeight, window.visualViewport?.height || window.innerHeight);
-    if (height > 0) document.documentElement.style.setProperty("--watch-height", height + "px");
+    if (width <= 0 || height <= 0) return;
+    const resized = Math.abs(width - layoutWidth) > 2;
+    pendingInset = !resized && window.scrollY !== 0;
+    if (resized) {
+      layoutWidth = width;
+      root.style.setProperty("--watch-width", width + "px");
+    }
+
+    // 对话框始终按实际可见高度避让工具栏，清单只在页首或真正改变宽度时重新测量。
+    root.style.setProperty("--watch-height", height + "px");
+    if (pendingInset) return;
+
+    // 固定计算后的值，防止滑动中安全区变化把所有待办一起推移。
+    main.style.removeProperty("padding-top");
+    main.style.paddingTop = getComputedStyle(main).paddingTop;
   }
-  updateViewportHeight();
-  window.addEventListener("pageshow", updateViewportHeight);
-  window.addEventListener("resize", updateViewportHeight);
-  window.visualViewport?.addEventListener("resize", updateViewportHeight);
+  updateViewport();
+  window.addEventListener("pageshow", updateViewport);
+  window.addEventListener("resize", updateViewport);
+  window.visualViewport?.addEventListener("resize", updateViewport);
+  window.addEventListener("scroll", () => {
+    if (pendingInset && window.scrollY === 0) updateViewport();
+  }, { passive: true });
 
   // 样式与脚本已按本次刷新目录加载，地址栏恢复为原书签。
   if (/^\/api\/watch\/refresh\/\d{13}\/$/.test(location.pathname)) {
