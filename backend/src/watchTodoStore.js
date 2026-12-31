@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS watch_todo_links (
   user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
   workspace_id BIGINT UNSIGNED NOT NULL,
   token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  token_ciphertext VARBINARY(96) NULL,
   allow_complete TINYINT(1) NOT NULL DEFAULT 0,
   expires_at_ms BIGINT UNSIGNED NOT NULL,
   CONSTRAINT fk_watch_link_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
@@ -22,21 +23,32 @@ export class MySqlWatchTodoStore {
 
   async read(field, value) {
     const [[row]] = await this.pool.execute(
-      `SELECT user_id, workspace_id, allow_complete, expires_at_ms
+      `SELECT user_id, workspace_id, token_hash, token_ciphertext, allow_complete, expires_at_ms
          FROM watch_todo_links WHERE ${field} = ?`, [value]
     );
     return row ? {
       userId: Number(row.user_id), workspaceId: Number(row.workspace_id),
+      hash: row.token_hash, ciphertext: row.token_ciphertext,
       allowComplete: !!row.allow_complete, expiresAt: Number(row.expires_at_ms)
     } : null;
   }
 
   async issue(link) {
     await this.pool.execute(
-      `INSERT INTO watch_todo_links (user_id, workspace_id, token_hash, allow_complete, expires_at_ms)
-       VALUES (:userId, :workspaceId, :hash, :allowComplete, :expiresAt)
+      `INSERT INTO watch_todo_links (user_id, workspace_id, token_hash, token_ciphertext, allow_complete, expires_at_ms)
+       VALUES (:userId, :workspaceId, :hash, :ciphertext, :allowComplete, :expiresAt)
        ON DUPLICATE KEY UPDATE workspace_id = :workspaceId, token_hash = :hash,
-         allow_complete = :allowComplete, expires_at_ms = :expiresAt`, link
+         token_ciphertext = :ciphertext, allow_complete = :allowComplete, expires_at_ms = :expiresAt`, link
+    );
+  }
+
+  async backfill(link, ciphertext) {
+    // 只补当前凭证，不得覆盖并发重新签发的链接或恢复已停用的记录。
+    await this.pool.execute(
+      `UPDATE watch_todo_links SET token_ciphertext = ?
+        WHERE user_id = ? AND workspace_id = ? AND token_hash = ? AND expires_at_ms > ?
+          AND token_ciphertext IS NULL`,
+      [ciphertext, link.userId, link.workspaceId, link.hash, Date.now()]
     );
   }
 
@@ -58,6 +70,11 @@ export class MemoryWatchTodoStore {
   async get(userId) { return this.links.get(Number(userId)); }
   async find(hash) { return [...this.links.values()].find(link => link.hash === hash); }
   async issue(link) { this.links.set(link.userId, { ...link }); }
+  async backfill(link, ciphertext) {
+    const current = this.links.get(link.userId);
+    if (current?.hash === link.hash && current.workspaceId === link.workspaceId &&
+      current.expiresAt > Date.now() && !current.ciphertext) current.ciphertext = ciphertext;
+  }
   async restrict(userId) {
     const link = await this.get(userId);
     if (link) link.allowComplete = false;

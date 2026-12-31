@@ -609,11 +609,22 @@ export function getWatchLink(token) {
   return request(watchLinkPath, { token, cache: "no-store" });
 }
 
-export async function issueWatchLink(token, options) {
-  const { token: credential, ...settings } = await request(watchLinkPath, { token, method: "POST", body: options });
+function watchUrl(credential) {
   const url = new URL("/api/watch/", window.location.origin);
   url.hash = "t=" + credential;
-  return { ...settings, url: url.href };
+  return url.href;
+}
+
+export async function issueWatchLink(token, options) {
+  const { token: credential, ...settings } = await request(watchLinkPath, { token, method: "POST", body: options });
+  return { ...settings, url: watchUrl(credential) };
+}
+
+export async function revealWatchLink(token, { workspaceId, expiresAt }) {
+  const result = await request(watchLinkPath + "/reveal", {
+    token, method: "POST", cache: "no-store", body: { workspaceId, expiresAt }
+  });
+  return watchUrl(result.token);
 }
 
 export function restrictWatchLink(token) {

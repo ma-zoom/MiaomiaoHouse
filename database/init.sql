@@ -862,11 +862,12 @@ CREATE TABLE IF NOT EXISTS personal_todo_workspaces (
   INDEX idx_personal_todo_workspace_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- 每个账号最多保留一条有效的手表待办链接，仅存凭证摘要
+-- 每个账号最多保留一条有效的手表待办链接。旧链接首次使用后补存密文。
 CREATE TABLE IF NOT EXISTS watch_todo_links (
   user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
   workspace_id BIGINT UNSIGNED NOT NULL,
   token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  token_ciphertext VARBINARY(96) NULL,
   allow_complete TINYINT(1) NOT NULL DEFAULT 0,
   expires_at_ms BIGINT UNSIGNED NOT NULL,
   CONSTRAINT fk_watch_link_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE

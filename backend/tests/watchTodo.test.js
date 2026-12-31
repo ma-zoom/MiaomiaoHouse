@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { TODO_DAY_ORDER_SQL } from "../src/todoDayOrder.js";
 import request from "supertest";
@@ -153,6 +153,85 @@ it("serves a standalone, uncached watch page and keeps credentials separate", as
   await api.delete(list).set("Authorization", key).expect(404);
   await api.put(list + "/1").set("Authorization", key).send({ completed: false }).expect(404);
   await read(key).expect(200).expect("Cache-Control", /no-store/);
+});
+
+it("reveals only the signed-in owner's current link, including from another session", async () => {
+  const { api, auth, alice, mama, links, issue, read, session, todos } = await fixture();
+  await todos.setSharedMember(mama.id, alice.id, { enabled: true });
+  const key = await issue(true);
+  const token = key.slice(6);
+  const row = await links.get(alice.id);
+  expect(Buffer.isBuffer(row.ciphertext)).toBe(true);
+  expect(row.ciphertext.includes(token)).toBe(false);
+  const second = await session(alice);
+  const { body } = await api.get(manage).set("Authorization", second).expect(200);
+  const params = { workspaceId: row.workspaceId, expiresAt: row.expiresAt };
+  expect(body).toEqual({ ...params, allowComplete: true, state: "active", shared: true, canReveal: true });
+  const reveal = (authorization, data = params) =>
+    api.post(manage + "/reveal").set("Authorization", authorization).send(data);
+  await reveal(key).expect(401);
+  await reveal(await session(mama)).expect(409);
+  await reveal(second, { ...params, userId: mama.id }).expect(400);
+  await reveal(second, { ...params, workspaceId: 0 }).expect(409);
+  await reveal(second, { ...params, expiresAt: params.expiresAt - 1 }).expect(409);
+  await reveal(second).expect("Cache-Control", /no-store/).expect(200, { token });
+  await api.post(manage + "/read-only").set("Authorization", second).expect(204);
+  await reveal(second).expect(200, { token });
+  expect((await read(key)).body.allowComplete).toBe(false);
+  await todos.setSharedMember(mama.id, alice.id, { enabled: false });
+  await reveal(second).expect(409);
+  await read(key).expect(401);
+});
+
+it.each([true, false])("backfills a legacy bookmark only on successful access (unified = %s)", async unified => {
+  const { api, auth, alice, links, issue, read } = await fixture(unified);
+  const key = await issue(true);
+  const row = await links.get(alice.id);
+  row.ciphertext = null;
+  const original = { ...row };
+  const params = { workspaceId: row.workspaceId, expiresAt: row.expiresAt };
+  const reveal = () => api.post(manage + "/reveal").set("Authorization", auth).send(params);
+  const status = async () => (await api.get(manage).set("Authorization", auth).expect(200)).body;
+  expect(await status()).toMatchObject({ ...params, state: "active", canReveal: false });
+  await reveal().expect(422);
+  await read("Watch " + "x".repeat(43)).expect(401);
+  expect(row).toEqual(original);
+  expect((await read(key).expect(200)).body.allowComplete).toBe(true);
+  expect(await status()).toMatchObject({ ...params, state: "active", canReveal: true });
+  const saved = row.ciphertext;
+  expect(Buffer.isBuffer(saved)).toBe(true);
+  expect(row).toEqual({ ...original, ciphertext: saved });
+  await reveal().expect(200, { token: key.slice(6) });
+  await read(key).expect(200);
+  expect(row.ciphertext).toBe(saved);
+  await api.delete(manage).set("Authorization", auth).expect(204);
+  await reveal().expect(409);
+  await read(key).expect(401);
+});
+
+it("keeps watch access working if legacy storage fails or the saved credential cannot be read", async () => {
+  const { api, auth, alice, links, issue, read } = await fixture();
+  const key = await issue();
+  const row = await links.get(alice.id);
+  row.ciphertext = null;
+  vi.spyOn(links, "backfill").mockRejectedValueOnce(new Error("temporary failure"));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await read(key).expect(200);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(row.ciphertext).toBeNull();
+  } finally {
+    warn.mockRestore();
+  }
+  await read(key).expect(200);
+  row.ciphertext[20] ^= 1;
+  const params = { workspaceId: row.workspaceId, expiresAt: row.expiresAt };
+  const reveal = () => api.post(manage + "/reveal").set("Authorization", auth).send(params);
+  await reveal().expect(503);
+  await read(key).expect(200);
+  row.expiresAt = Date.now() - 1;
+  await reveal().expect(409);
+  await read(key).expect(401);
 });
 
 it("reloads only the watch document, style and script under a fresh directory", async () => {

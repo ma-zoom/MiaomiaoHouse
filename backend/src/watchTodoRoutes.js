@@ -5,6 +5,7 @@ import { orderedTodos } from "../../shared/todoOrder.mjs";
 import { nowInChina, stamp } from "../../shared/calendarEvents.mjs";
 import { listAgenda, mutateAgenda } from "./agendaService.js";
 import { hashToken } from "./sessionService.js";
+import { createWatchLinkCipher } from "./watchLinkCipher.js";
 
 const linkLifetime = 180 * 86400000;
 const invalidLink = "链接已失效，请在个人待办中重新生成。";
@@ -42,6 +43,7 @@ function validateBody(req, keys) {
 
 export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, todos, agenda, roleService, userService, requireAuth, requireMenuAccess }) {
   const router = Router();
+  const cipher = createWatchLinkCipher();
   router.use((req, res, next) => {
     res.set({
       "Cache-Control": "no-store",
@@ -70,19 +72,38 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
   const admin = Router();
   router.use("/link", requireAuth, requireMenuAccess("personal-todo"), admin);
 
-  async function settings(user) {
+  async function currentLink(user) {
     const workspace = await todos.getActiveWorkspaceForUser(user);
     const link = await links.get(user.id);
     const state = !link ? "none" : link.expiresAt <= Date.now() ? "expired"
-      : link.workspaceId !== workspace.id ? "changed" : "active";
-    return {
-      state, workspaceId: workspace.id, shared: workspace.isShared,
-      allowComplete: state === "active" && link.allowComplete,
-      expiresAt: link?.expiresAt ?? null
-    };
+      : link.workspaceId !== workspace.id || !["owner", "editor"].includes(workspace.memberRole) ? "changed" : "active";
+    return { workspace, link, state };
   }
 
-  admin.get("/", handle(async (req, res) => res.json(await settings(req.auth.session.user))));
+  admin.get("/", handle(async (req, res) => {
+    const { workspace, link, state } = await currentLink(req.auth.session.user);
+    res.json({
+      state, workspaceId: workspace.id, shared: workspace.isShared,
+      allowComplete: state === "active" && link.allowComplete,
+      canReveal: state === "active" && !!link.ciphertext,
+      expiresAt: link?.expiresAt ?? null
+    });
+  }));
+
+  // 只有本人主动查看或复制时才返回原凭证。清单和到期时间用于识别其他设备上的变更。
+  admin.post("/reveal", handle(async (req, res) => {
+    validateBody(req, ["workspaceId", "expiresAt"]);
+    const { link, state } = await currentLink(req.auth.session.user);
+    check(state === "active" && req.body.workspaceId === link.workspaceId && req.body.expiresAt === link.expiresAt,
+      409, "链接状态已变化，请重新打开手表访问。");
+    check(link.ciphertext, 422, "请在手表上用原书签刷新一次，再查看链接。");
+    try {
+      res.json({ token: cipher.open(link) });
+    } catch {
+      res.status(503).json({ message: "链接暂时无法读取，原书签仍可使用。请联系管理员检查手表链接密钥。" });
+    }
+  }));
+
   admin.post("/", handle(async (req, res) => {
     validateBody(req, ["workspaceId", "allowComplete", "confirmShared"]);
     const { workspaceId, allowComplete, confirmShared } = req.body;
@@ -93,7 +114,13 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
     check(!workspace.isShared || confirmShared, 403, "请确认手表将访问共同待办。");
     const token = randomBytes(32).toString("base64url");
     const expiresAt = Date.now() + linkLifetime;
-    await links.issue({ userId: Number(user.id), workspaceId, hash: hashToken(token), allowComplete, expiresAt });
+    const link = { userId: Number(user.id), workspaceId, hash: hashToken(token), allowComplete, expiresAt };
+    try {
+      link.ciphertext = cipher.seal(link, token);
+    } catch {
+      return res.status(503).json({ message: "无法安全保存链接，请联系管理员检查手表链接密钥。原有链接未更改。" });
+    }
+    await links.issue(link);
     res.status(201).json({ token, expiresAt, allowComplete });
   }));
   admin.post("/read-only", handle(async (req, res) => {
@@ -144,9 +171,18 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
     }));
   }
 
-  watch.get("/", handle(async (_req, res) => {
+  watch.get("/", handle(async (req, res) => {
     const ctx = res.locals.watch;
     const [items, persistent] = await Promise.all([today(ctx, true), persistentTodoStore.list(ctx.link.workspaceId)]);
+    // 升级前只有摘要。仅在旧书签通过权限检查并成功读取清单后补存，不改变原有授权。
+    if (!ctx.link.ciphertext) {
+      try {
+        const token = req.get("Authorization").slice("Watch ".length);
+        await links.backfill(ctx.link, cipher.seal(ctx.link, token));
+      } catch {
+        console.warn("手表旧链接补存失败，保留原有访问权限，下次读取时重试。");
+      }
+    }
     res.json({
       date: ctx.date, shared: ctx.viewer.workspace.isShared, allowComplete: ctx.link.allowComplete,
       items, persistentItems: persistent.map(row => ({ title: row.content }))
@@ -181,7 +217,7 @@ export function createWatchTodoRouter({ links, persistentTodoStore, dayOrders, t
   router.use((error, _req, res, _next) => {
     const status = error.status || 500;
     res.status(status).json({ message: status >= 500 ? "暂时无法访问待办，请重试。" :
-      status === 409 ? "清单已变化，请刷新后核对。" : error.message });
+      status === 409 && res.locals.watch ? "清单已变化，请刷新后核对。" : error.message });
   });
   return router;
 }

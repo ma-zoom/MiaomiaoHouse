@@ -485,6 +485,7 @@ async function checkAndMigrateDb(p) {
     await p.query(HOME_PREFERENCES_TABLE_SQL);
     await p.query(TODO_PREFERENCES_TABLE_SQL);
     await p.query(WATCH_TODO_TABLE_SQL);
+    await ensureColumn(p, "watch_todo_links", "token_ciphertext", "VARBINARY(96) NULL AFTER token_hash");
     await p.query(PERSISTENT_TODO_TABLE_SQL);
     await ensureColumn(p, "personal_persistent_todos", "sort_order", "INT UNSIGNED NULL AFTER content");
     await p.query(TODO_DAY_ORDER_SQL);
