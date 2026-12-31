@@ -347,62 +347,6 @@ describe("weather service", () => {
 
   const cachedForecast = () => ({ ...structuredClone(mockOpenMeteo), source: "qweather", sources: { daily: "qweather" }, cacheVersion: 3 });
 
-  it("uses the correct local day of a multi-day forecast for the watch without a paid refresh", async () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-06-11T19:30Z"));
-    const data = { utc_offset_seconds: 20700, daily: {
-      time: ["2026-06-11", "2026-06-12"], sunrise: ["05:00", "2026-06-12T05:42"],
-      sunset: ["19:00", "2026-06-12T18:54"]
-    } };
-    query.mockImplementation(async sql => sql.includes("SELECT lat_lon_key") ?
-      [[{ lat_lon_key: "27.71,85.32", forecast_json: JSON.stringify(data) }]] : [[]]);
-    const service = createWeatherService();
-    expect(await service.getDaylight(37)).toEqual({
-      sunrise: Date.parse("2026-06-12T05:42+05:45"), sunset: Date.parse("2026-06-12T18:54+05:45"),
-      expiresAt: Date.parse("2026-06-13T00:00+05:45")
-    });
-    expect(query).toHaveBeenCalledWith(expect.stringContaining("WHERE user_id = ? ORDER BY updated_at DESC"), [37]);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it("handles daylight saving and ignores malformed or mismatched sunrise and sunset pairs", async () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-03-08T06:30Z"));
-    const data = { timezone: "America/New_York", utc_offset_seconds: -18000, daily: {
-      time: ["2026-03-08"], sunrise: ["07:17"], sunset: ["18:55"]
-    } };
-    query.mockImplementation(async () => [[{ forecast_json: JSON.stringify(data) }]]);
-    const service = createWeatherService();
-    expect(await service.getDaylight(1)).toEqual({
-      sunrise: Date.parse("2026-03-08T07:17-04:00"), sunset: Date.parse("2026-03-08T18:55-04:00"),
-      expiresAt: Date.parse("2026-03-09T00:00-04:00")
-    });
-    for (const bad of [null, "28:33", "2026-03-07T05:12", "20:00"]) {
-      data.daily.sunrise[0] = bad;
-      expect(await service.getDaylight(1)).toMatchObject({
-        sunrise: Date.parse("2026-03-08T06:00-04:00"), sunset: Date.parse("2026-03-08T19:00-04:00")
-      });
-    }
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it("loads a missing forecast once for the saved or default location and follows later city changes", async () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-06-12T03:00Z"));
-    mockCache({}, "2026-01-01T00:00Z");
-    const service = createWeatherService();
-    const calls = () => fetchSpy.mock.calls.map(([url]) => new URL(url).pathname);
-    await Promise.all([service.getDaylight(1, 31.23, 121.47), service.getDaylight(1, 31.23, 121.47)]);
-    expect(calls()).toHaveLength(3);
-    expect(calls()).toContain("/weather/v1/daily/31.23/121.47");
-    expect(await service.getDaylight(1)).toMatchObject({
-      sunrise: Date.parse("2026-06-12T05:00+08:00"), sunset: Date.parse("2026-06-12T19:00+08:00")
-    });
-    await service.getDaylight(2, null, null);
-    expect(calls()).toContain("/weather/v1/daily/36.67/117.00");
-    await service.getWeatherForecast(1, 38.11, 118.22);
-    await service.getDaylight(1, 31.23, 121.47);
-    expect(calls()).toHaveLength(9);
-    expect(calls()).toContain("/weather/v1/daily/38.11/118.22");
-  });
-
   it("uses a fresh forecast cache on the same location date", async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-06-12T12:00Z"));
     mockCache(cachedForecast(), "2026-06-12T11:59Z");

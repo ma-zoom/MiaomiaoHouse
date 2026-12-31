@@ -105,13 +105,13 @@ it("unified tasks keep their relative order on the watch without revealing a pri
   expect((await read(key)).body.items.map(x => x.title)).toEqual(["A","C","B"]);
 });
 
-async function fixture(unified = false, weatherService, roles = new MemoryRoleStore()) {
+async function fixture(unified = false) {
   const users = new MemoryUserStore();
   const sessions = createSessionService({ store: new MemorySessionStore() });
   const todos = new MemoryPersonalTodoWorkspaceStore();
   const links = new MemoryWatchTodoStore();
   const app = createApp({
-    sessionService: sessions, userStore: users, roleStore: roles, weatherService,
+    sessionService: sessions, userStore: users, roleStore: new MemoryRoleStore(),
     personalTodoStore: todos, watchTodoStore: links, enableReminderScheduler: false,
     agendaReminders: unified, agendaStore: unified ? new MemoryAgendaStore() : null
   });
@@ -134,48 +134,6 @@ async function fixture(unified = false, weatherService, roles = new MemoryRoleSt
   return { api, auth, users, alice, mama, todos, links, workspace, session, issue, read, complete, add };
 }
 
-it("restricts daylight to the watch account, including for shared and read-only lists", async () => {
-  const times = { sunrise: 1000, sunset: 2000, expiresAt: 3000 };
-  const calls = [];
-  const roles = new MemoryRoleStore();
-  const weather = { async getDaylight(id) {
-    calls.push(id);
-    return { ...times, city: "private", latitude: 36, longitude: 117 };
-  } };
-  const { api, alice, mama, session, issue, auth, read } = await fixture(false, weather, roles);
-  const owner = await session(mama);
-  await api.put("/api/personal-todo-sharing/" + alice.id).set("Authorization", owner).send({ enabled: true }).expect(200);
-  const key = await issue();
-  const path = list + "/daylight";
-  const daylight = () => api.get(path).set("Authorization", key);
-  await api.get(path).expect(401);
-  await api.get(path).set("Authorization", auth).expect(401);
-  await api.get(path + "?lat=1").set("Authorization", key).expect(400);
-  await api.get("/api/weather/forecast").set("Authorization", key).expect(401);
-  await daylight().expect(200, times).expect("Cache-Control", /no-store/);
-  expect(calls).toEqual([alice.id]);
-  await roles.setMenuKeys("user", ["personal-todo"]);
-  expect((await daylight().expect(200)).body).toBeNull();
-  expect(calls).toEqual([alice.id]);
-  await read(key).expect(200);
-  await api.delete(manage).set("Authorization", auth).expect(204);
-  await daylight().expect(401);
-});
-
-it("keeps weather errors out of watch list reads and completion", async () => {
-  let calls = 0;
-  const { api, issue, add, read, complete } = await fixture(false, {
-    async getDaylight() { calls++; throw new Error("weather unavailable"); }
-  });
-  const key = await issue(true);
-  const task = await add("今天");
-  await read(key).expect(200);
-  expect(calls).toBe(0);
-  expect((await api.get(list + "/daylight").set("Authorization", key).expect(200)).body).toBeNull();
-  await complete(key, task.id).expect(204);
-  expect(calls).toBe(1);
-});
-
 it("serves a standalone, uncached watch page and keeps credentials separate", async () => {
   const { api, auth, links, issue, read, alice } = await fixture();
   for (const path of ["/", "/watch.js", "/watch.css"]) {
@@ -185,6 +143,7 @@ it("serves a standalone, uncached watch page and keeps credentials separate", as
   await api.get(list).expect(401);
   await read(auth).expect(401);
   const key = await issue();
+  await api.get(list + "/daylight").set("Authorization", key).expect(404);
   const token = key.slice(6);
   expect((await links.get(alice.id)).hash).not.toBe(token);
   expect(JSON.stringify((await api.get(manage).set("Authorization", auth)).body)).not.toContain(token);

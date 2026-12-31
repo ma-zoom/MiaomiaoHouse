@@ -14,7 +14,7 @@ const items = [
 ];
 
 async function load(t, { allowComplete = false, shared = false, fragment = "#t=" + token, directory = "", fail = false,
-  today = items, persistentItems = [{ title: "长期保留" }], viewport, now, forecast = () => null } = {}) {
+  today = items, persistentItems = [{ title: "长期保留" }], viewport } = {}) {
   const { window } = new JSDOM(read("index.html"), {
     url: "https://example.com/api/watch/" + directory + fragment, runScripts: "outside-only", pretendToBeVisual: true
   });
@@ -24,23 +24,7 @@ async function load(t, { allowComplete = false, shared = false, fragment = "#t="
     window.innerHeight = viewport.height;
     window.visualViewport = Object.assign(new window.EventTarget(), viewport);
   }
-  const requests = [], themeRequests = [];
-  const timers = new Map();
-  if (now) {
-    window.Date.now = () => now;
-    window.setTimeout = (fn, ms) => {
-      timers.set(fn, now + ms);
-      return fn;
-    };
-    window.clearTimeout = fn => timers.delete(fn);
-  }
-  async function advance(to) {
-    now = to;
-    for (const [fn, at] of [...timers]) {
-      if (at <= now && timers.delete(fn)) fn();
-    }
-    await tick();
-  }
+  const requests = [];
   const find = selector => window.document.querySelector(selector);
   const dialog = find("dialog");
   dialog.showModal = () => { dialog.open = true; };
@@ -49,10 +33,6 @@ async function load(t, { allowComplete = false, shared = false, fragment = "#t="
     dialog.dispatchEvent(new window.Event("close"));
   };
   window.fetch = async (path, options) => {
-    if (path === "/api/watch/todos/daylight") {
-      themeRequests.push(options);
-      return Response.json(await forecast(options.headers.Authorization));
-    }
     requests.push({ path, ...options });
     if (fail && options.method === "POST") return Response.json({ message: "暂时无法完成" }, { status: 503 });
     return Response.json({ date: "2026-12-30", shared, allowComplete, items: today, persistentItems });
@@ -66,85 +46,23 @@ async function load(t, { allowComplete = false, shared = false, fragment = "#t="
   };
   window.Function("location", read("watch.js"))(location);
   await tick();
-  return { find, requests, themeRequests, navigations, window, advance };
+  return { find, requests, navigations, window };
 }
 
-const sunrise = Date.parse("2026-12-30T07:18+08:00");
-const sunset = Date.parse("2026-12-30T17:04+08:00");
-const expiresAt = Date.parse("2026-12-31T00:00+08:00");
-
-test("sunrise and sunset change only the palette and renew at midnight", async t => {
-  let day = 0;
-  const forecast = () => {
-    const offset = day++ * 86400000;
-    return { sunrise: sunrise + offset, sunset: sunset + offset, expiresAt: expiresAt + offset };
-  };
-  const { find, requests, themeRequests, advance } = await load(t, { now: sunrise - 1, forecast });
-  const theme = () => find("html").dataset.theme;
-  assert.equal(theme(), "dark");
-  assert.doesNotMatch(read("watch.css"), /prefers-color-scheme/);
-  assert.equal(themeRequests[0].headers.Authorization, "Watch " + token);
-  assert.equal(themeRequests[0].credentials, "omit");
-  assert.equal(themeRequests[0].cache, "no-store");
-  const row = find("#today li");
-  await advance(sunrise);
-  assert.equal(theme(), "light");
-  await advance(sunset - 1);
-  assert.equal(theme(), "light");
-  await advance(sunset);
-  assert.equal(theme(), "dark");
-  assert.equal(themeRequests.length, 1);
-  await advance(expiresAt);
-  assert.equal(themeRequests.length, 2);
-  await advance(sunrise + 86400000 - 1);
-  assert.equal(theme(), "dark");
-  await advance(sunrise + 86400000);
-  assert.equal(theme(), "light");
-  assert.equal(find("#today li"), row);
-  assert.equal(requests.length, 1);
-});
-
-test("weather failures silently use the weather page fallback and leave completion available", async t => {
-  const start = Date.parse("2026-12-30T06:00+08:00");
-  const { find, advance, themeRequests } = await load(t, {
-    now: start - 1, allowComplete: true, forecast: () => { throw new Error("offline"); }
-  });
-  assert.equal(find("html").dataset.theme, "dark");
-  await advance(start);
-  assert.equal(find("html").dataset.theme, "light");
-  find("#refresh").click();
-  await tick();
-  assert.equal(themeRequests.length, 1);
-  find("#today button").click();
-  await tick();
-  assert.ok(find("#today li").classList.contains("done"));
-  await advance(start + 13 * 3600000);
-  assert.equal(find("html").dataset.theme, "dark");
-  assert.equal(find("dialog").open, false);
-});
-
-test("changing links discards slow daylight responses and resuming reevaluates local time", async t => {
-  let resolveFirst;
-  const slow = new Promise(resolve => { resolveFirst = resolve; });
-  const { window, find, themeRequests } = await load(t, {
-    now: sunset + 1, forecast: key => key === "Watch " + token ? slow : { sunrise, sunset, expiresAt }
-  });
-  assert.ok(find("#today li"));
-  window.history.replaceState(null, "", "#t=" + "b".repeat(43));
-  window.dispatchEvent(new window.Event("hashchange"));
-  await tick();
-  assert.equal(themeRequests[0].signal.aborted, true);
-  resolveFirst({ sunrise, sunset: sunset + 60000, expiresAt });
-  await tick();
-  assert.equal(find("html").dataset.theme, "dark");
-  window.Date.now = () => sunset - 1;
-  window.document.dispatchEvent(new window.Event("visibilitychange"));
-  assert.equal(find("html").dataset.theme, "light");
-  await tick();
-  window.Date.now = () => sunset;
+test("the watch stays dark and only loads todo data on open, resume and refresh", async t => {
+  const { find, requests, window } = await load(t);
+  assert.equal(find('meta[name="color-scheme"]').content, "dark");
+  assert.equal(find('meta[name="theme-color"]').content, "#000000");
+  assert.match(read("watch.css"), /color-scheme:\s*(?:only )?dark;/);
+  assert.doesNotMatch(read("watch.css"), /prefers-color-scheme|color-scheme:\s*light/);
   window.dispatchEvent(new window.PageTransitionEvent("pageshow", { persisted: true }));
   await tick();
-  assert.equal(find("html").dataset.theme, "dark");
+  window.document.dispatchEvent(new window.Event("visibilitychange"));
+  await tick();
+  find("#refresh").click();
+  await tick();
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(req => req.path === "/api/watch/todos" && req.method === "GET"));
 });
 
 test("the list and bounds preview follow the visible watch height when the toolbar changes", async t => {
@@ -166,9 +84,7 @@ test("the list and bounds preview follow the visible watch height when the toolb
 
 test("the bounds preview only renders sample rows and never reads or changes a personal list", async t => {
   for (const fragment of ["", "#t=" + token]) {
-    const { find, requests, themeRequests, navigations, window, advance } = await load(t, {
-      directory: "debug/", fragment, now: sunrise
-    });
+    const { find, requests, navigations, window } = await load(t, { directory: "debug/", fragment });
     assert.ok(find('script[src="./bounds.js"]'));
     assert.equal(find("dialog").open, false);
     assert.equal(find("#today .label").textContent, "示例待办");
@@ -178,9 +94,8 @@ test("the bounds preview only renders sample rows and never reads or changes a p
     window.dispatchEvent(new window.PageTransitionEvent("pageshow", { persisted: true }));
     window.document.dispatchEvent(new window.Event("visibilitychange"));
     find("#refresh").click();
-    await advance(expiresAt);
+    await tick();
     assert.deepEqual(requests, []);
-    assert.deepEqual(themeRequests, []);
     assert.deepEqual(navigations, []);
   }
 });
@@ -316,8 +231,7 @@ test("watch only submits the selected item once and leaves its row in place", as
 });
 
 test("an incomplete bookmark never requests data", async t => {
-  const { find, requests, themeRequests } = await load(t, { fragment: "" });
-  assert.equal(themeRequests.length, 0);
+  const { find, requests } = await load(t, { fragment: "" });
   assert.equal(requests.length, 0);
   assert.equal(find("dialog").open, true);
   assert.equal(find("li"), null);

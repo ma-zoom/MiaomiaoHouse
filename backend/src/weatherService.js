@@ -85,43 +85,6 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_TIMEOUT_M
   }
 }
 
-// 日预报里的日出日落是天气地点的当地时间。只采用对应日期，跨天可沿用多日预报。
-function daylightForToday(data) {
-  const daily = data?.daily;
-  if (!Array.isArray(daily?.time)) return null;
-  const offset = Number.isFinite(data.utc_offset_seconds) ? data.utc_offset_seconds : 8 * 3600;
-  const date = weatherDateAt(new Date(), data.timezone, offset);
-  const index = daily.time.indexOf(date);
-  if (index < 0) return null;
-
-  // Open-Meteo 可提供时区名，换夏令时的那天，日出和午夜可能使用不同的偏移量。
-  function instant(local) {
-    const wall = Date.parse(local + "Z");
-    let time = wall - offset * 1000;
-    if (data.timezone) {
-      try {
-        const zone = new Intl.DateTimeFormat("en-GB", { timeZone: data.timezone, timeZoneName: "longOffset" });
-        const name = zone.formatToParts(time).find(part => part.type === "timeZoneName").value;
-        if (name === "GMT") return wall;
-        if (/^GMT[+-]\d{2}:\d{2}$/.test(name)) time = Date.parse(local + name.slice(3));
-      } catch { /* 沿用预报提供的 UTC 偏移。 */ }
-    }
-    return time;
-  }
-
-  function clock(value) {
-    const match = /^(?:(\d{4}-\d{2}-\d{2})T)?([01]\d|2[0-3]):([0-5]\d)(?:[:+Z-]|$)/.exec(value);
-    if (!match || (match[1] && match[1] !== date)) return null;
-    return instant(date + "T" + match[2] + ":" + match[3]);
-  }
-  const sunrise = clock(daily.sunrise?.[index]);
-  const sunset = clock(daily.sunset?.[index]);
-  const expiresAt = instant(date + "T24:00");
-  if (sunrise !== null && sunset !== null && sunrise < sunset) return { sunrise, sunset, expiresAt };
-  // 当地缺少有效日照时间时，与天气预报页一致。
-  return { sunrise: instant(date + "T06:00"), sunset: instant(date + "T19:00"), expiresAt };
-}
-
 export function createWeatherService() {
   const forecastFlights = new Map(), recentForecasts = new Map(), retryDeadlines = new Map(), queryWindows = new Map();
   const activeForecastGrids = new Map();
@@ -188,35 +151,6 @@ export function createWeatherService() {
     })();
     forecastFlights.set(key, promise);
     return promise;
-  }
-
-  async function getDaylight(userId, latitude, longitude) {
-    const active = activeForecastGrids.get(userId);
-    if (active) {
-      const times = daylightForToday(recentForecasts.get(userId + ":" + active)?.data);
-      if (times) return times;
-    }
-
-    // 自动定位和搜索城市只保存在浏览器。服务重启后从该账号最近的预报恢复地点。
-    await ensureTablesExist();
-    const [rows] = await getPool().query(
-      "SELECT lat_lon_key, forecast_json FROM weather_forecast_cache WHERE user_id = ?" +
-      (active ? " AND lat_lon_key = ?" : " ORDER BY updated_at DESC") + " LIMIT 1",
-      active ? [userId, active] : [userId]
-    );
-    const cached = rows[0];
-    if (cached) {
-      try {
-        const times = daylightForToday(JSON.parse(cached.forecast_json));
-        if (times) return times;
-      } catch { /* 缓存损坏时交给原预报服务恢复。 */ }
-    }
-
-    // 无当日预报才走天气页的常规查询，沿用并发合并、限频和默认城市济南。
-    const [cachedLat, cachedLon] = (cached?.lat_lon_key || "").split(",");
-    const grid = active || weatherGridKey(cachedLat, cachedLon) || weatherGridKey(latitude, longitude) || "36.67,117.00";
-    const [lat, lon] = grid.split(",");
-    return daylightForToday(await getWeatherForecast(userId, lat, lon));
   }
 
   // 搜索城市
@@ -445,7 +379,6 @@ export function createWeatherService() {
 
   return {
     searchCities,
-    getDaylight,
     getWeatherForecast
   };
 }
