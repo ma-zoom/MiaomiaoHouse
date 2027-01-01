@@ -80,6 +80,30 @@ button:active { opacity: .65; }
 #refresh .base { opacity: .22; }
 #refresh path { stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
 button:disabled, #refresh[aria-busy="true"] { opacity: .6; }
+/* 刷新动画期间保持按钮清晰，忙碌和禁用状态仍由 aria-busy、disabled 表示。 */
+#refresh.is-spinning, #refresh.is-reloading { opacity: 1; }
+#refresh path { transform-box: view-box; transform-origin: 20px 20px; }
+#refresh.is-spinning path { animation: watch-refresh-spin .7s linear infinite; }
+#refresh.is-spin-held path { transform: var(--spin-held, none); }
+@keyframes watch-refresh-spin { to { transform: rotate(360deg); } }
+/* 三连点清除缓存：图标停住，按钮缩小再弹回，外圈亮一下，约半秒后重新加载。 */
+#refresh.is-reloading { animation: watch-refresh-pop .5s ease-out both; }
+#refresh.is-reloading .base { animation: watch-refresh-ring .5s ease-out both; }
+#refresh.is-reloading #arc { animation: watch-refresh-glow .5s ease-out both; }
+@keyframes watch-refresh-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(.82); }
+  70% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+@keyframes watch-refresh-ring {
+  0%, 100% { opacity: .22; }
+  40% { opacity: 1; stroke: var(--ink); }
+}
+@keyframes watch-refresh-glow {
+  0%, 100% { filter: none; }
+  40% { filter: drop-shadow(0 0 .18rem var(--accent)) brightness(1.4); }
+}
 
 /* 每项独立成行，完成前后保留相同的标记列和文字宽度。 */
 ul { margin: 0; padding: 0; list-style: none; }

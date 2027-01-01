@@ -52,6 +52,47 @@
     dialog.showModal();
   }
 
+  // 点按刷新时图标顺时针转圈；请求很快也至少转满一圈，并停在起始角度。
+  const spinTurn = 700;
+  const reloadMotion = 500;
+  const icon = refresh.querySelector("path");
+  let spinning = false, spinStarted = 0, spinTimer;
+
+  function startSpin() {
+    clearTimeout(spinTimer);
+    refresh.classList.remove("is-spin-held");
+    icon.style.removeProperty("--spin-held");
+    if (!spinning) {
+      spinning = true;
+      spinStarted = performance.now();
+      refresh.classList.add("is-spinning");
+    }
+  }
+
+  function stopSpin() {
+    if (!spinning) return;
+    const elapsed = performance.now() - spinStarted;
+    const rest = (spinTurn - elapsed % spinTurn) % spinTurn;
+    clearTimeout(spinTimer);
+    spinTimer = setTimeout(() => {
+      spinning = false;
+      refresh.classList.remove("is-spinning");
+    }, rest);
+  }
+
+  // 三连点时先让图标停在当前角度，再播放缩小弹回和外圈亮起。
+  function holdSpin() {
+    clearTimeout(spinTimer);
+    if (!spinning) return;
+    const angle = getComputedStyle(icon).transform;
+    spinning = false;
+    refresh.classList.remove("is-spinning");
+    if (angle && angle !== "none") {
+      icon.style.setProperty("--spin-held", angle);
+      refresh.classList.add("is-spin-held");
+    }
+  }
+
   function summary() {
     const done = model.items.filter(item => item.done).length;
     const total = model.items.length;
@@ -186,12 +227,14 @@
     el("empty").textContent = "尚未读取清单";
   }
 
-  async function sync(item, control, pickup) {
+  async function sync(item, control, pickup, animate = false) {
     if (pending || refresh.disabled) return;
+    if (animate) startSpin();
     const token = /^#t=([\w-]{43})$/.exec(location.hash)?.[1];
     if (!token) {
       clear();
       feedback("链接不完整，请从个人待办复制完整链接，保留 # 后的内容。", false);
+      stopSpin();
       return;
     }
     const controller = new AbortController();
@@ -244,6 +287,7 @@
         pending = null;
         refresh.removeAttribute("aria-busy");
         refresh.disabled = false;
+        stopSpin();
         if (control) control.disabled = false;
         refreshAtMidnight();
       }
@@ -271,14 +315,17 @@
     const now = performance.now();
     taps = taps.filter(time => now - time <= 2000);
     taps.push(now);
-    if (taps.length < 3) return sync();
+    if (taps.length < 3) return sync(undefined, undefined, undefined, true);
 
     // 第三次点击用新路径绕过页面、CSS 和 JS 缓存，凭证仅保留在片段中。
     taps = [];
     pending?.abort();
     pending = null;
     refresh.disabled = true;
-    location.replace("/api/watch/refresh/" + Date.now() + "/" + location.hash);
+    holdSpin();
+    refresh.classList.add("is-reloading");
+    const target = "/api/watch/refresh/" + Date.now() + "/" + location.hash;
+    setTimeout(() => location.replace(target), reloadMotion);
   };
   window.addEventListener("hashchange", () => {
     taps = [];

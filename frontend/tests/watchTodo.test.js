@@ -158,6 +158,11 @@ test("spaced refresh taps only read data, the third tap within two seconds reloa
   assert.deepEqual(navigations, []);
   time = 2800;
   refresh.click();
+  // 清除缓存前先播放约半秒的按钮动效，动效结束才跳转。
+  assert.equal(navigations.length, 0);
+  assert.equal(refresh.disabled, true);
+  assert.ok(refresh.classList.contains("is-reloading"));
+  await new Promise(resolve => setTimeout(resolve, 600));
   assert.equal(navigations.length, 1);
   const target = new URL(navigations[0], window.location.href);
   assert.match(target.pathname, /^\/api\/watch\/refresh\/\d{13}\/$/);
@@ -177,6 +182,8 @@ test("rapid taps work during a slow read without overlapping requests or reporti
   await tick();
   assert.equal(requests.length, 2);
   assert.equal(requests[1].signal.aborted, true);
+  assert.equal(navigations.length, 0);
+  await new Promise(resolve => setTimeout(resolve, 600));
   assert.equal(navigations.length, 1);
   assert.equal(find("dialog").open, false);
 });
