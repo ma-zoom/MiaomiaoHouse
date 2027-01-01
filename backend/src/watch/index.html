@@ -21,7 +21,6 @@
           <time id="date"></time>
           <span id="mode"></span>
         </div>
-        <h2 id="pickup-heading" hidden><span>取件码</span><span id="pickup-count" aria-live="polite"></span></h2>
       </div>
       <button id="refresh" aria-label="刷新待办" title="点按刷新数据，2 秒内连点 3 次重新加载页面和样式">
         <svg viewBox="0 0 40 40" aria-hidden="true">
@@ -32,17 +31,25 @@
         </svg>
       </button>
     </header>
+    <div id="empty">正在读取…</div>
+    <section id="active-todos" aria-labelledby="todo-heading" hidden>
+      <h2 id="todo-heading">待办</h2>
+      <ul id="today" aria-labelledby="heading"></ul>
+    </section>
     <section id="pickups" aria-labelledby="pickup-heading" hidden>
+      <h2 id="pickup-heading" hidden><span>取件码</span><span id="pickup-count" aria-live="polite"></span></h2>
       <ul id="packages" aria-label="取件码"></ul>
     </section>
-    <div id="empty">正在读取…</div>
-    <ul id="today" aria-labelledby="heading"></ul>
     <section id="persistent" hidden>
       <h2>
         <span>长期待办<span id="amount"></span></span>
         <span class="readonly"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="8" rx="2"/><path d="M5 7V4.5a3 3 0 0 1 6 0V7"/></svg>只读</span>
       </h2>
       <ul id="ongoing" aria-label="长期待办，只读"></ul>
+    </section>
+    <section id="done-section" aria-labelledby="done-heading" hidden>
+      <h2 id="done-heading"><span>已完成<span id="done-count" aria-live="polite"></span></span></h2>
+      <ul id="done-list" aria-labelledby="done-heading"></ul>
     </section>
   </main>
   <dialog id="feedback" aria-labelledby="message">

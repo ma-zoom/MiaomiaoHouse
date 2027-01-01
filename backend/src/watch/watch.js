@@ -101,6 +101,7 @@
     el("date").textContent = (day.getUTCMonth() + 1) + "/" + day.getUTCDate();
     setHeading(data.shared);
     el("today").replaceChildren();
+    el("done-list").replaceChildren();
     el("ongoing").replaceChildren();
     el("packages").replaceChildren();
     el("pickup-heading").hidden = el("pickups").hidden = !data.pickupItems?.length;
@@ -122,7 +123,7 @@
     }
     summary();
     // 顺延仍属于当日任务，长期项单独渲染，始终没有操作入口。
-    for (const item of data.items) {
+    data.items.forEach((item, index) => {
       const carried = item.since && item.since < data.date;
       const row = node("li", item.done ? "done" : "");
       const task = node("div", "task");
@@ -135,8 +136,10 @@
       if (carried) meta.push("顺延 " + Math.round((day - Date.parse(item.since)) / 86400000) + " 天");
       if (meta.length) task.append(node("span", "meta", meta.join(" · ")));
       row.append(mark(item), task);
-      el("today").append(row);
-    }
+      row.dataset.order = String(index);
+      el(item.done ? "done-list" : "today").append(row);
+    });
+    updateTodoSections();
     for (const item of data.persistentItems || []) {
       const row = node("li", "");
       const dot = node("span", "mark");
@@ -149,6 +152,13 @@
     el("amount").textContent = amount;
     el("empty").hidden = !!data.items.length || !!data.pickupItems?.length;
     el("empty").textContent = "今天没有待办";
+  }
+
+  function updateTodoSections() {
+    const completed = el("done-list").childElementCount;
+    el("active-todos").hidden = !el("today").childElementCount;
+    el("done-section").hidden = !completed;
+    el("done-count").textContent = String(completed);
   }
 
   function refreshAtMidnight() {
@@ -169,6 +179,8 @@
     el("arc").setAttribute("stroke-dasharray", "0 107");
     el("summary").hidden = el("persistent").hidden = true;
     el("today").replaceChildren();
+    el("done-list").replaceChildren();
+    updateTodoSections();
     el("ongoing").replaceChildren();
     el("empty").hidden = false;
     el("empty").textContent = "尚未读取清单";
@@ -208,10 +220,17 @@
         return;
       }
       if (item) {
-        // 原位更新，保留行高与表冠滚动位置。刷新仍按清单顺序显示。
+        // 取件码原位更新；待办移到已完成区域，并保持原清单顺序。
         item.done = true;
-        control.parentElement.classList.add("done");
+        const row = control.parentElement;
+        row.classList.add("done");
         control.replaceWith(mark(item, pickup));
+        if (!pickup) {
+          const list = el("done-list");
+          const next = [...list.children].find(other => Number(other.dataset.order) > Number(row.dataset.order));
+          list.insertBefore(row, next || null);
+          updateTodoSections();
+        }
         summary();
       } else {
         const result = await response.json();

@@ -229,16 +229,23 @@ test("a shared watch list shows progress, the date and permissions in the header
   assert.equal(find("#today button, #persistent button"), null);
 });
 
-test("watch keeps carried tasks in today, displays persistent titles at the bottom and renders plain text", async t => {
+test("watch keeps carried tasks in today, displays completed tasks at the bottom and renders plain text", async t => {
   const { find, requests } = await load(t);
   assert.equal(requests[0].path, "/api/watch/todos");
   assert.equal(requests[0].headers.Authorization, "Watch " + token);
-  assert.deepEqual([...find("#today").querySelectorAll(".label")].map(el => el.textContent), ["顺延", "今天", "完成", "<img src=x>"]);
+  assert.deepEqual([...find("#today").querySelectorAll(".label")].map(el => el.textContent), ["顺延", "今天", "<img src=x>"]);
   assert.equal(find("#ongoing .task").textContent, "长期保留");
-  assert.equal(find("#today + #persistent #amount").textContent, "1");
+  assert.deepEqual([...find("main").children].filter(el => ["active-todos", "pickups", "persistent", "done-section"].includes(el.id)).map(el => el.id),
+    ["active-todos", "pickups", "persistent", "done-section"]);
+  assert.equal(find("#persistent + #done-section").id, "done-section");
+  assert.equal(find("#persistent #amount").textContent, "1");
+  assert.equal(find("#todo-heading").textContent, "待办");
   assert.equal(find("#today .meta").textContent, "顺延 1 天");
   assert.equal(find("#today li:last-child .meta").textContent, "14:30");
-  assert.equal(find("#today .done .label").textContent, "完成");
+  assert.equal(find("#today .done"), null);
+  assert.equal(find("#done-list .done .label").textContent, "完成");
+  assert.equal(find("#done-heading").textContent, "已完成1");
+  assert.equal(find("#persistent + #done-section").hidden, false);
   assert.equal(find("img,button.mark"), null);
 });
 
@@ -259,7 +266,7 @@ test("an empty persistent group stays hidden", async t => {
   assert.equal(find("#ongoing li"), null);
 });
 
-test("watch only submits the selected item once and leaves its row in place", async t => {
+test("watch only submits the selected item once and moves its row to completed tasks in list order", async t => {
   const { find, requests } = await load(t, { allowComplete: true });
   assert.equal(find("#persistent button"), null);
   assert.equal(find("#ongoing .task").textContent, "长期保留");
@@ -271,8 +278,17 @@ test("watch only submits the selected item once and leaves its row in place", as
   assert.equal(requests.length, 2);
   assert.equal(requests[1].path, "/api/watch/todos/2/complete");
   assert.deepEqual(JSON.parse(requests[1].body), { revision: 3, instanceVersion: 0 });
-  assert.equal(find("#today .done"), row);
+  assert.equal(find("#today .done"), null);
+  assert.ok(row.classList.contains("done"));
+  assert.equal(find("#done-list li"), row);
+  assert.deepEqual([...find("#done-list").querySelectorAll(".label")].map(el => el.textContent), ["今天", "完成"]);
+  assert.equal(find("#done-count").textContent, "2");
   assert.equal(row.querySelector("button"), null);
+  row.querySelector(".mark").click();
+  row.click();
+  await tick();
+  assert.equal(requests.length, 2);
+  assert.equal(find("#done-list li"), row);
   assert.equal(find("#count").textContent, "已完成 2 / 4");
   assert.equal(find("header #arc").getAttribute("stroke-dasharray"), "53.405 107");
 });
@@ -281,15 +297,18 @@ test("Watch displays pickup codes separately and checks a package without changi
   const pickupItems = [{ id: "pickup-3", code: "001234", name: "<猫粮>", revision: 2, done: false }];
   const { find, requests } = await load(t, { pickupItems, allowComplete: true });
   assert.equal(find("header h1").textContent, "今日");
-  assert.equal(find("header #pickup-heading").hidden, false);
+  assert.equal(find("header #pickup-heading"), null);
+  assert.equal(find("#pickups > #pickup-heading").hidden, false);
+  assert.equal(find("#pickups").firstElementChild.id, "pickup-heading");
   assert.equal(find("#pickups").getAttribute("aria-labelledby"), "pickup-heading");
-  assert.equal(find("header #pickup-count").textContent, "待取 1");
+  assert.equal(find("#pickups #pickup-count").textContent, "待取 1");
   assert.equal(find("#packages .code").textContent, "001234");
   assert.equal(find("#packages .meta").textContent, "<猫粮>");
   const row = find("#packages li"), progress = find("#completed").textContent;
   find("#packages button").click();
   await tick();
   assert.equal(find("#packages .done"), row);
+  assert.equal(find("#done-list .code"), null);
   assert.equal(find("#pickup-count").textContent, "全部已取");
   assert.equal(find("#completed").textContent, progress);
   assert.equal(requests[1].path, "/api/watch/todos/pickups/pickup-3/complete");
@@ -343,4 +362,35 @@ test("an unsuccessful submission keeps the task open and enables a fresh read", 
   await tick();
   assert.equal(find("dialog").open, false);
   assert.equal(requests[2].method, "GET");
+});
+
+test("watch hides empty todo sections and does not move tasks after a failed or unauthorized check", async t => {
+  const failed = await load(t, { allowComplete: true, fail: true });
+  failed.find("#today button").click();
+  await tick();
+  assert.equal(failed.find("#today li .label").textContent, "顺延");
+  assert.equal(failed.find("#today li").classList.contains("done"), false);
+  assert.deepEqual([...failed.find("#done-list").querySelectorAll(".label")].map(el => el.textContent), ["完成"]);
+
+  const single = await load(t, { allowComplete: true, today: [{ id: "single", title: "顺延任务", since: "2026-12-29" }] });
+  assert.equal(single.find("#done-section").hidden, true);
+  single.find("#today button").click();
+  await tick();
+  assert.equal(single.find("#active-todos").hidden, true);
+  assert.equal(single.find("#today li"), null);
+  assert.equal(single.find("#done-section").hidden, false);
+  assert.equal(single.find("#done-list .label").textContent, "顺延任务");
+  assert.equal(single.find("#done-count").textContent, "1");
+
+  single.window.fetch = async () => Response.json({ message: "链接已失效" }, { status: 401 });
+  single.window.dispatchEvent(new single.window.Event("hashchange"));
+  await tick();
+  assert.equal(single.find("#active-todos").hidden, true);
+  assert.equal(single.find("#done-section").hidden, true);
+  assert.equal(single.find("li"), null);
+
+  const empty = await load(t, { today: [], persistentItems: [] });
+  assert.equal(empty.find("#active-todos").hidden, true);
+  assert.equal(empty.find("#done-section").hidden, true);
+  assert.equal(empty.find("#empty").hidden, false);
 });

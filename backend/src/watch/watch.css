@@ -42,7 +42,7 @@ main {
 }
 header, h2 { display: flex; align-items: center; justify-content: space-between; }
 header { padding-left: .3rem; column-gap: .125rem; }
-/* 取件标题与概览共用刷新按钮左侧，进度和权限在窄屏按组换行。 */
+/* 进度和权限在窄屏按组换行。 */
 .overview {
   min-width: 0; flex: 1; display: flex; flex-wrap: wrap; align-items: baseline;
   justify-content: space-between; gap: .12rem .25rem; padding-block: .125rem;
@@ -126,14 +126,18 @@ li:not(.done) span.mark::before { width: .5rem; height: .5rem; }
 .done .label { text-decoration: line-through; color: var(--muted); }
 .done .meta { color: var(--muted); }
 
-#pickups:not([hidden]) ~ #today:not(:empty) { margin-top: .375rem; }
-#pickup-heading { flex-basis: 100%; justify-content: flex-start; gap: .4rem; font-size: .94rem; color: var(--accent); }
+#todo-heading { padding: .35rem .3rem .22rem; color: var(--ink); font-size: .875rem; font-weight: 650; }
+#active-todos:not([hidden]) ~ #pickups { margin-top: .375rem; }
+#pickup-heading { justify-content: flex-start; gap: .4rem; padding: .15rem .3rem .28rem; font-size: .94rem; font-weight: 650; color: var(--accent); }
 #pickup-count { font-weight: 500; font-size: .8rem; }
 #packages .code { font-size: 1.17rem; line-height: 1.25; font-weight: 650; }
 #packages .done .code { color: var(--secondary); }
 #packages .task { word-break: break-word; }
 #persistent h2 { padding: .3rem .5rem .18rem; color: var(--warm); font-size: .9375rem; font-weight: 600; }
 #amount { margin-left: .35rem; font-size: .82rem; }
+#done-section { margin-top: .15rem; }
+#done-heading { padding: .3rem .5rem .18rem; color: #a2a2aa; font-size: .9375rem; font-weight: 600; }
+#done-count { margin-left: .3em; }
 .readonly { display: flex; align-items: center; gap: .2rem; font-size: .75rem; font-weight: 400; color: var(--secondary); }
 .readonly svg { width: 1em; height: 1em; stroke: currentColor; stroke-width: 1.6; fill: none; }
 #ongoing li { min-height: 2.375rem; border-radius: 1rem; }
